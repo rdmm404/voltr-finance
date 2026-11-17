@@ -5,9 +5,10 @@ Transactions are entered by hand today. SimpleFIN Bridge (about $15/year, read-o
 ## What Changes
 
 - Add a SimpleFIN adapter (`internal/simplefin`): claim a setup token once, then `GET {access_url}/accounts?version=2`. Configured with `SIMPLEFIN_ACCESS_URL`.
-- Add a bank-sync use case (`internal/app/banksync`) behind an application-owned `Provider` port. It upserts transactions idempotently by `simplefin:<account_id>:<txn_id>`, not by the content hash, so identical same-day purchases don't collide.
+- Add a bank-sync use case (`internal/app/banksync`) behind an application-owned `Provider` port. It upserts transactions idempotently by `simplefin:<account_id>:<txn_id>`, not by the content hash, so identical same-day purchases don't collide. Keep a fallback match on account, amount, date and description, because the Bridge has re-issued transaction IDs before (bridge-issues #28).
 - Poll once or twice a day and re-read a 30–60 day window each time, because the Bridge exposes late transactions. Run it from a ticker in `cmd/api`, plus a `sync` CLI command and endpoint for manual runs.
-- Skip pending transactions at first.
+- Scotiabank (via MX) doesn't list pending transactions, even with `pending=1`, but `available-balance` already subtracts them. Show the pending total for each account as `balance - available-balance`. For credit cards, check the sign and meaning against the Scotia app first. Holds and deposits also affect this number.
+- Follow-up: get itemized pending transactions by parsing Scotia purchase alerts (push or email). Match each to SimpleFIN's posted transaction (account, amount, date within a few days, merchant) and replace it when it arrives.
 - Map bank accounts to the author and household that own them.
 - Store raw transaction JSON. Record `category_source` and the predicted category, so labels exist for a future System 1 categorizer.
 - Surface `errlist` errors (`con.auth` means re-login in the Bridge).
