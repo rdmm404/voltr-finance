@@ -1,0 +1,213 @@
+package webui
+
+templ CashPanel(view *CashView) {
+	<section class="panel cash-panel" aria-labelledby="cash-title">
+		<header class="scope-head">
+			<h2 id="cash-title">Cash position</h2>
+			<span class="label">{ view.Owner }</span>
+		</header>
+		switch view.Status {
+			case CashUnavailable:
+				<p class="empty-copy">The cash position couldn't be loaded. The rest of the dashboard is unaffected.</p>
+			case CashFirstRun:
+				<div class="cash-block">
+					<p>No balances recorded yet.</p>
+					<p class="sub">Record your chequing and card balances, and the date your spending is entered through, with <code>voltr cash</code>. What you have free to spend then shows here.</p>
+				</div>
+			case CashNeedsUpdate:
+				<div class="cash-block">
+					<h3>Needs an update</h3>
+					<p class="sub">No figures until these are done:</p>
+					<ul class="todo-list">
+						for _, item := range view.Missing {
+							<li>{ item }</li>
+						}
+					</ul>
+				</div>
+			default:
+				@cashFigures(view)
+		}
+	</section>
+}
+
+templ cashFigure(label string, value Figure, main bool) {
+	<div class={ "figure", templ.KV("figure-main", main), templ.KV("figure-negative", value.Negative) }>
+		<dt>{ label }</dt>
+		<dd>
+			<span class="figure-value">{ value.Amount }</span>
+			if value.Negative {
+				<span class="figure-note">Below zero</span>
+			}
+		</dd>
+	</div>
+}
+
+templ cashFigures(view *CashView) {
+	<div class="cash-grid">
+		<div class="cash-column">
+			<div class="cash-block">
+				<dl class="figures">
+					@cashFigure("Wiggle room", view.Wiggle, true)
+					@cashFigure("Free to spend", view.Free, false)
+				</dl>
+				if len(view.Caveats) > 0 {
+					<ul class="caveats" aria-label="Why the figures may be off">
+						for _, caveat := range view.Caveats {
+							<li>{ caveat }</li>
+						}
+					</ul>
+				}
+				<p class="freshness">
+					for _, line := range view.Fresh {
+						<span>{ line }</span>
+					}
+				</p>
+			</div>
+			<table class="sum">
+				<caption class="sr-only">How wiggle room and free to spend are worked out</caption>
+				<tbody>
+					for _, row := range view.Sum {
+						@sumRow(row)
+					}
+					@sumResult("Wiggle room", view.Wiggle)
+				</tbody>
+				<tbody>
+					for _, row := range view.FreeRows {
+						@sumRow(row)
+					}
+					@sumResult("Free to spend", view.Free)
+				</tbody>
+			</table>
+		</div>
+		<div class="cash-column">
+			<div class="cash-block">
+				<h3>Coming up to { view.Horizon }</h3>
+				if len(view.Upcoming) == 0 {
+					<p class="sub">No pays or planned costs.</p>
+				} else {
+					<ol class="upcoming">
+						for _, item := range view.Upcoming {
+							<li>
+								<time datetime={ item.ISODate }>{ item.Date }</time>
+								<span class="upcoming-name">
+									{ item.Name }
+									if item.Overdue {
+										<span class="overdue">overdue</span>
+									}
+									if item.Note != "" {
+										<small>{ item.Note }</small>
+									}
+								</span>
+								<span class="upcoming-amount">
+									@signed(item.Sign)
+									{ item.Amount }
+								</span>
+							</li>
+						}
+					</ol>
+				}
+				for _, note := range view.Notes {
+					<p class="caveat-line">{ note }</p>
+				}
+			</div>
+			if view.Chart != nil {
+				@projectionChart(view.Chart)
+			}
+			if len(view.Savings) > 0 {
+				<div class="cash-block">
+					<h3>Savings <span class="label">not counted above</span></h3>
+					<ul class="savings">
+						for _, account := range view.Savings {
+							<li>
+								<span>{ account.Name } <small>{ account.Freshness }</small></span>
+								<span>{ account.Amount }</span>
+							</li>
+						}
+					</ul>
+				</div>
+			}
+		</div>
+	</div>
+}
+
+templ signed(sign string) {
+	switch sign {
+		case "+":
+			<span aria-hidden="true">+</span><span class="sr-only">plus </span>
+		case "-":
+			<span aria-hidden="true">−</span><span class="sr-only">minus </span>
+	}
+}
+
+templ sumRow(row SumRow) {
+	<tr>
+		<th scope="row">{ row.Label }</th>
+		<td class="sum-sign">
+			@signed(row.Sign)
+		</td>
+		<td class="sum-amount">{ row.Amount }</td>
+	</tr>
+}
+
+templ sumResult(label string, value Figure) {
+	<tr class="sum-result">
+		<th scope="row">{ label }</th>
+		<td class="sum-sign"><span aria-hidden="true">=</span><span class="sr-only">equals </span></td>
+		<td class="sum-amount">{ value.Amount }</td>
+	</tr>
+}
+
+templ projectionChart(c *Chart) {
+	<figure class="cash-block chart">
+		<figcaption>
+			<h3>Projected chequing, 6 weeks</h3>
+			<p class="sub">
+				Lowest { c.Lowest } on { c.LowestDate }
+				if c.BelowZero {
+					<strong class="text-problem">· below zero</strong>
+				} else if c.BelowCushion {
+					<strong class="text-warning">· below your cushion</strong>
+				}
+			</p>
+			<p class="label">Assumes cards are paid today and budgets are spent evenly.</p>
+		</figcaption>
+		<div class="chart-scale" aria-hidden="true">{ c.Top }</div>
+		<svg class="chart-plot" role="img" aria-label={ "Projected chequing balance from " + c.Start + " to " + c.End + ". Lowest " + c.Lowest + " on " + c.LowestDate + "." }>
+			<line class="chart-zero" x1="0" x2="100%" y1={ c.ZeroY } y2={ c.ZeroY }></line>
+			if c.CushionY != "" {
+				<line class="chart-cushion" x1="0" x2="100%" y1={ c.CushionY } y2={ c.CushionY }></line>
+			}
+			for _, s := range c.Segments {
+				<line class="chart-line" x1={ s.X1 } y1={ s.Y1 } x2={ s.X2 } y2={ s.Y2 }></line>
+			}
+			<circle class="chart-lowest" cx={ c.LowestX } cy={ c.LowestY } r="5"></circle>
+			for _, day := range c.Days {
+				<rect class="chart-hit" aria-hidden="true" x={ day.X } y="0" width={ day.Width } height="100%">
+					<title>{ day.Date + ": " + day.Balance }</title>
+				</rect>
+			}
+		</svg>
+		<div class="chart-scale chart-axis" aria-hidden="true">
+			<span>{ c.Start }</span>
+			<span>{ c.Bottom } at bottom</span>
+			<span>{ c.End }</span>
+		</div>
+		<ul class="chart-legend">
+			<li><span class="key key-lowest" aria-hidden="true"></span>Lowest point</li>
+			if c.CushionY != "" {
+				<li><span class="key key-cushion" aria-hidden="true"></span>Cushion { c.Cushion }</li>
+			}
+		</ul>
+		<details class="chart-table">
+			<summary class="link">Daily figures</summary>
+			<table>
+				<thead><tr><th scope="col">Day</th><th scope="col">Balance</th></tr></thead>
+				<tbody>
+					for _, day := range c.Days {
+						<tr><th scope="row">{ day.Date }</th><td>{ day.Balance }</td></tr>
+					}
+				</tbody>
+			</table>
+		</details>
+	</figure>
+}

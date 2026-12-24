@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	appbudgets "rdmm404/voltr-finance/internal/app/budgets"
+	appcash "rdmm404/voltr-finance/internal/app/cash"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
 	apphouseholds "rdmm404/voltr-finance/internal/app/households"
 	appusers "rdmm404/voltr-finance/internal/app/users"
@@ -41,12 +43,15 @@ type UserReader interface {
 type HouseholdReader interface {
 	List(context.Context) ([]apphouseholds.Household, error)
 	Get(context.Context, int64) (apphouseholds.Household, error)
+	ListUsers(context.Context, int64) ([]apphouseholds.User, error)
 }
 
 type Services struct {
 	Budgets    BudgetReader
 	Users      UserReader
 	Households HouseholdReader
+	Cash       CashReader // optional
+	Plan       PlanReader // optional
 }
 
 type RequestState struct {
@@ -93,9 +98,15 @@ func StateURL(state RequestState) string {
 	return "/?" + values.Encode()
 }
 
-type Dashboard struct{ services Services }
+type Dashboard struct {
+	services Services
+	logger   *slog.Logger
+	now      func() time.Time
+}
 
-func NewDashboard(services Services) *Dashboard { return &Dashboard{services: services} }
+func NewDashboard(services Services) *Dashboard {
+	return &Dashboard{services: services, logger: slog.Default(), now: time.Now}
+}
 
 func (d *Dashboard) Assemble(ctx context.Context, state RequestState) (PageView, error) {
 	users, err := d.services.Users.List(ctx)
@@ -133,6 +144,10 @@ func (d *Dashboard) Assemble(ctx context.Context, state RequestState) (PageView,
 		AllEmpty: personalMissing && householdMissing,
 	}
 	view.Combined = combineScopes(personal, householdReport)
+	// A cash position is about now, so other months have none.
+	if d.services.Cash != nil && view.MonthValue == string(appcash.DateOf(d.now()))[:7] {
+		view.Cash = d.cash(ctx, state.UserID, user.Name, households)
+	}
 	return view, nil
 }
 

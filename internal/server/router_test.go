@@ -113,7 +113,15 @@ func (budgetServiceStub) CreateLine(context.Context, appbudgets.CreateLineInput)
 func (budgetServiceStub) UpdateLine(context.Context, appbudgets.UpdateLineInput) (appbudgets.Line, error) {
 	panic("unexpected UpdateLine")
 }
-func (budgetServiceStub) DeleteLine(context.Context, int64) error { panic("unexpected DeleteLine") }
+func (budgetServiceStub) DeleteLine(context.Context, int64, appbudgets.Attribution) error {
+	panic("unexpected DeleteLine")
+}
+func (budgetServiceStub) Move(context.Context, appbudgets.MoveInput) (appbudgets.Change, error) {
+	panic("unexpected Move")
+}
+func (budgetServiceStub) ListChanges(context.Context, int64) ([]appbudgets.Change, error) {
+	panic("unexpected ListChanges")
+}
 func (budgetServiceStub) Report(context.Context, int64) (appbudgets.Report, error) {
 	panic("unexpected Report")
 }
@@ -131,6 +139,8 @@ func TestCompositionExecutesEveryFeatureFlow(t *testing.T) {
 		householdServiceStub{calls: &householdCalls},
 		categoryServiceStub{calls: &categoryCalls},
 		budgetServiceStub{calls: &budgetCalls},
+		nil,
+		nil,
 	)
 	if err != nil {
 		t.Fatal(err)

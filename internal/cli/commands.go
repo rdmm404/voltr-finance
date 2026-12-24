@@ -54,7 +54,9 @@ type budgetClient interface {
 	EnsureMonthlyBudget(context.Context, api.EnsureMonthlyBudgetRequest) (api.Budget, error)
 	CreateBudgetLine(context.Context, int64, api.CreateBudgetLineRequest) (api.BudgetLine, error)
 	UpdateBudgetLine(context.Context, int64, api.UpdateBudgetLineRequest) (api.BudgetLine, error)
-	DeleteBudgetLine(context.Context, int64) error
+	DeleteBudgetLine(context.Context, int64, ...api.Attribution) error
+	MoveBudget(context.Context, int64, api.MoveBudgetRequest) (api.BudgetMove, error)
+	ListBudgetChanges(context.Context, int64) ([]api.BudgetChange, error)
 	GetBudgetReport(context.Context, int64) (api.BudgetReport, error)
 }
 
@@ -64,6 +66,8 @@ type APIClient interface {
 	householdClient
 	categoryClient
 	budgetClient
+	cashClient
+	planClient
 }
 
 var _ APIClient = (*restclient.Client)(nil)
@@ -74,6 +78,15 @@ type CLI struct {
 	Households   HouseholdsCmd   `cmd:"" help:"Read households."`
 	Categories   CategoriesCmd   `cmd:"" help:"Manage transaction categories."`
 	Budgets      BudgetsCmd      `cmd:"" help:"Manage budgets."`
+	Cash         CashCmd         `cmd:"" help:"Free-to-spend cash position."`
+	Accounts     AccountsCmd     `cmd:"" help:"Manage cash accounts."`
+	Balances     BalancesCmd     `cmd:"" help:"Record account balances."`
+	Pay          PayCmd          `cmd:"" help:"Manage pay and set-asides."`
+	Costs        CostsCmd        `cmd:"" help:"Manage planned costs."`
+	Goals        GoalsCmd        `cmd:"" help:"Manage goals."`
+	Forecast     ForecastCmd     `cmd:"" help:"Project the plan."`
+	Scenarios    ScenariosCmd    `cmd:"" help:"Manage saved what-ifs."`
+	Plan         PlanCmd         `cmd:"" help:"Plan documents, assumptions and baselines."`
 }
 
 type runContext struct {
@@ -86,9 +99,12 @@ type runContext struct {
 	households   householdClient
 	categories   categoryClient
 	budgets      budgetClient
+	cash         cashClient
+	plan         planClient
+	defaults     Defaults
 }
 
-func Run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, client APIClient) int {
+func Run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, client APIClient, defaults ...Defaults) int {
 	if stdin == nil {
 		stdin = os.Stdin
 	}
@@ -115,7 +131,11 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, 
 	if isHelpArgs(args) {
 		return 0
 	}
-	if err := kctx.Run(&runContext{Context: ctx, stdin: stdin, stdout: stdout, stderr: stderr, transactions: client, users: client, households: client, categories: client, budgets: client}); err != nil {
+	run := &runContext{Context: ctx, stdin: stdin, stdout: stdout, stderr: stderr, transactions: client, users: client, households: client, categories: client, budgets: client, cash: client, plan: client}
+	if len(defaults) > 0 {
+		run.defaults = defaults[0]
+	}
+	if err := kctx.Run(run); err != nil {
 		if isExpectedError(err) {
 			fmt.Fprintln(stderr, expectedErrorMessage(err))
 			return 2

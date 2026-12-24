@@ -24,6 +24,11 @@ type fakeRepository struct {
 	updateLine       UpdateLineInput
 	deleteErr        error
 	deletedID        int64
+	deletedBy        Attribution
+	lines            []ReportLineData
+	moved            Move
+	movedBy          Attribution
+	changes          []Change
 	snapshot         ReportSnapshot
 	reportErr        error
 	detailedSnapshot DetailedReportSnapshot
@@ -58,8 +63,8 @@ func (f *fakeRepository) UpdateLineWithCategories(_ context.Context, input Updat
 	f.updateLine = input
 	return f.updatedLine, f.updateLineErr
 }
-func (f *fakeRepository) DeleteLine(_ context.Context, id int64) error {
-	f.deletedID = id
+func (f *fakeRepository) DeleteLine(_ context.Context, id int64, by Attribution) error {
+	f.deletedID, f.deletedBy = id, by
 	return f.deleteErr
 }
 func (f *fakeRepository) LoadReportSnapshot(context.Context, int64) (ReportSnapshot, error) {
@@ -70,13 +75,20 @@ func (f *fakeRepository) LoadDetailedMonthlySnapshot(_ context.Context, owner Ow
 	return f.detailedSnapshot, f.detailedErr
 }
 
+func (f *fakeRepository) MoveAllocation(_ context.Context, _ int64, by Attribution, plan func([]ReportLineData) (Move, error)) (Change, error) {
+	move, err := plan(f.lines)
+	f.moved, f.movedBy = move, by
+	return Change{Kind: ChangeMove}, err
+}
+func (f *fakeRepository) ListChanges(context.Context, int64) ([]Change, error) { return f.changes, nil }
+
 func TestRepositoryPortExposesOnlyCohesiveOperations(t *testing.T) {
 	port := reflect.TypeOf((*Repository)(nil)).Elem()
 	got := make([]string, port.NumMethod())
 	for i := range port.NumMethod() {
 		got[i] = port.Method(i).Name
 	}
-	want := []string{"CreateLineWithCategories", "CreateMonthlyFromTemplate", "DeleteLine", "FindMonthly", "LoadDetailedMonthlySnapshot", "LoadReportSnapshot", "UpdateLineWithCategories"}
+	want := []string{"CreateLineWithCategories", "CreateMonthlyFromTemplate", "DeleteLine", "FindMonthly", "ListChanges", "LoadDetailedMonthlySnapshot", "LoadReportSnapshot", "MoveAllocation", "UpdateLineWithCategories"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("repository methods=%v want=%v", got, want)
 	}
@@ -182,7 +194,7 @@ func TestLineInputValidationAndDelete(t *testing.T) {
 			}
 		})
 	}
-	if err := service.DeleteLine(context.Background(), 9); err != nil || repo.deletedID != 9 {
+	if err := service.DeleteLine(context.Background(), 9, Attribution{}); err != nil || repo.deletedID != 9 {
 		t.Fatalf("deletedID=%d error=%v", repo.deletedID, err)
 	}
 }

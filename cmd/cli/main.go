@@ -39,7 +39,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, 
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	return cli.Run(ctx, cliArgs, stdin, stdout, stderr, client)
+	return cli.Run(ctx, cliArgs, stdin, stdout, stderr, client, cfg.Defaults)
 }
 
 func extractConfigArg(args []string) (string, []string, error) {

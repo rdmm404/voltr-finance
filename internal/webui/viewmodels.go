@@ -27,6 +27,7 @@ type PageView struct {
 	Combined                                SummaryView
 	Personal, Household                     ScopeView
 	AllEmpty                                bool
+	Cash                                    *CashView // nil leaves the panel out
 }
 
 type SummaryView struct {

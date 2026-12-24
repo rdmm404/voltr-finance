@@ -50,6 +50,7 @@ type CreateLineInput struct {
 	CategoryIDs      []int64
 	CategoryCodes    []string
 	SortOrder        *int32
+	By               Attribution // recorded in the budget history
 }
 
 type UpdateLineInput struct {
@@ -59,6 +60,7 @@ type UpdateLineInput struct {
 	CategoryIDs      *[]int64
 	CategoryCodes    *[]string
 	SortOrder        *int32
+	By               Attribution // recorded in the budget history
 }
 
 type ReportLineData struct {

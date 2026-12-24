@@ -65,7 +65,7 @@ func (s *Service) CreateLine(ctx context.Context, input CreateLineInput) (Line, 
 	if err != nil {
 		return Line{}, err
 	}
-	input.Name, input.AllocationAmount = name, amount
+	input.Name, input.AllocationAmount, input.By = name, amount, input.By.trimmed()
 	line, err := s.repo.CreateLineWithCategories(ctx, input)
 	if err != nil {
 		return Line{}, apperrors.WrapInternal("create budget line", err)
@@ -92,6 +92,7 @@ func (s *Service) UpdateLine(ctx context.Context, input UpdateLineInput) (Line, 
 		}
 		input.AllocationAmount = &amount
 	}
+	input.By = input.By.trimmed()
 	line, err := s.repo.UpdateLineWithCategories(ctx, input)
 	if err != nil {
 		return Line{}, apperrors.WrapInternal("update budget line", err)
@@ -100,11 +101,12 @@ func (s *Service) UpdateLine(ctx context.Context, input UpdateLineInput) (Line, 
 	return line, nil
 }
 
-func (s *Service) DeleteLine(ctx context.Context, id int64) error {
+// DeleteLine removes a line and records who did it and why.
+func (s *Service) DeleteLine(ctx context.Context, id int64, by Attribution) error {
 	if id == 0 {
 		return apperrors.Validation("budget line id is required")
 	}
-	return apperrors.WrapInternal("delete budget line", s.repo.DeleteLine(ctx, id))
+	return apperrors.WrapInternal("delete budget line", s.repo.DeleteLine(ctx, id, by.trimmed()))
 }
 
 func (s *Service) Report(ctx context.Context, budgetID int64) (Report, error) {

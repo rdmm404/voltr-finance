@@ -1,11 +1,17 @@
 package cli
 
-import "rdmm404/voltr-finance/internal/api"
+import (
+	"strconv"
+
+	"rdmm404/voltr-finance/internal/api"
+)
 
 type BudgetsCmd struct {
-	Get    BudgetGetCmd    `cmd:"" help:"Get a monthly budget."`
-	Report BudgetReportCmd `cmd:"" help:"Show a budget report."`
-	Lines  BudgetLinesCmd  `cmd:"" help:"Manage budget lines."`
+	Get     BudgetGetCmd     `cmd:"" help:"Get a monthly budget."`
+	Report  BudgetReportCmd  `cmd:"" help:"Show a budget report."`
+	Lines   BudgetLinesCmd   `cmd:"" help:"Manage budget lines."`
+	Move    BudgetMoveCmd    `cmd:"" help:"Move money from one line to another."`
+	Changes BudgetChangesCmd `cmd:"" help:"Show a budget's history, newest first."`
 }
 
 type BudgetGetCmd struct {
@@ -46,6 +52,52 @@ func (c *BudgetReportCmd) Run(ctx *runContext) error {
 	return RenderJSON(ctx.stdout, report)
 }
 
+// byFlags say who changed a budget and why, for its history.
+type byFlags struct {
+	Reason string `help:"Why, kept in the budget history."`
+	By     string `default:"cli" help:"Who is making the change."`
+}
+
+type BudgetMoveCmd struct {
+	Budget int64  `required:"" placeholder:"INT-64" help:"Budget ID."`
+	From   string `required:"" placeholder:"LINE" help:"Line id or name to take from."`
+	To     string `required:"" placeholder:"LINE" help:"Line id or name to add to."`
+	Amount string `required:"" help:"Amount to move."`
+	Reason string `required:"" help:"Why, kept in the budget history."`
+	By     string `default:"cli" help:"Who is making the change."`
+}
+
+// lineSelector reads a number as a line id and anything else as its name.
+func lineSelector(value string) api.LineSelector {
+	if id, err := strconv.ParseInt(value, 10, 64); err == nil && id > 0 {
+		return api.LineSelector{ID: id}
+	}
+	return api.LineSelector{Name: value}
+}
+
+func (c *BudgetMoveCmd) Run(ctx *runContext) error {
+	moved, err := ctx.budgets.MoveBudget(ctx.Context, c.Budget, api.MoveBudgetRequest{
+		From: lineSelector(c.From), To: lineSelector(c.To), Amount: c.Amount, Reason: c.Reason, By: c.By,
+	})
+	return render(ctx, moved, err)
+}
+
+type BudgetChangesCmd struct {
+	Budget int64  `required:"" placeholder:"INT-64" help:"Budget ID."`
+	Format string `enum:"json,text" default:"json" help:"json or text."`
+}
+
+func (c *BudgetChangesCmd) Run(ctx *runContext) error {
+	changes, err := ctx.budgets.ListBudgetChanges(ctx.Context, c.Budget)
+	if err != nil {
+		return err
+	}
+	if c.Format == "json" {
+		return RenderJSON(ctx.stdout, changes)
+	}
+	return RenderBudgetChanges(ctx.stdout, c.Budget, changes)
+}
+
 type BudgetLinesCmd struct {
 	Add    BudgetLineAddCmd    `cmd:"" help:"Add a budget line."`
 	Update BudgetLineUpdateCmd `cmd:"" help:"Update a budget line."`
@@ -58,6 +110,7 @@ type BudgetLineAddCmd struct {
 	Amount     string  `required:"" help:"Allocation amount."`
 	Categories *string `help:"Comma-separated category codes."`
 	SortOrder  *int32  `help:"Display sort order."`
+	byFlags
 }
 
 func (c *BudgetLineAddCmd) Run(ctx *runContext) error {
@@ -66,6 +119,8 @@ func (c *BudgetLineAddCmd) Run(ctx *runContext) error {
 		AllocationAmount: c.Amount,
 		CategoryCodes:    parseOptionalCSV(c.Categories),
 		SortOrder:        c.SortOrder,
+		Reason:           c.Reason,
+		By:               c.By,
 	})
 	if err != nil {
 		return err
@@ -79,6 +134,7 @@ type BudgetLineUpdateCmd struct {
 	Amount     *string `help:"Replacement allocation amount."`
 	Categories *string `help:"Replacement comma-separated category codes."`
 	SortOrder  *int32  `help:"Replacement display sort order."`
+	byFlags
 }
 
 func (c *BudgetLineUpdateCmd) Run(ctx *runContext) error {
@@ -92,6 +148,8 @@ func (c *BudgetLineUpdateCmd) Run(ctx *runContext) error {
 		AllocationAmount: c.Amount,
 		CategoryCodes:    categoryCodes,
 		SortOrder:        c.SortOrder,
+		Reason:           c.Reason,
+		By:               c.By,
 	})
 	if err != nil {
 		return err
@@ -101,8 +159,9 @@ func (c *BudgetLineUpdateCmd) Run(ctx *runContext) error {
 
 type BudgetLineDeleteCmd struct {
 	ID int64 `arg:"" required:"" help:"Budget line ID."`
+	byFlags
 }
 
 func (c *BudgetLineDeleteCmd) Run(ctx *runContext) error {
-	return ctx.budgets.DeleteBudgetLine(ctx.Context, c.ID)
+	return ctx.budgets.DeleteBudgetLine(ctx.Context, c.ID, api.Attribution{By: c.By, Reason: c.Reason})
 }

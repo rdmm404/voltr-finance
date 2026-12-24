@@ -20,6 +20,7 @@ var assetFiles embed.FS
 type Handler struct {
 	config    Config
 	dashboard *Dashboard
+	plan      PlanReader // optional
 	logger    *slog.Logger
 	now       func() time.Time
 }
@@ -34,12 +35,17 @@ func New(config Config, services Services, logger *slog.Logger) (*Handler, error
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{config: config, dashboard: NewDashboard(services), logger: logger, now: time.Now}, nil
+	handler := &Handler{config: config, dashboard: NewDashboard(services), plan: services.Plan, logger: logger, now: time.Now}
+	handler.dashboard.logger = logger
+	handler.dashboard.now = func() time.Time { return handler.now() }
+	return handler, nil
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("GET /assets/", embeddedAssets("/assets/", "assets/dist"))
 	mux.Handle("GET /assets/fonts/", embeddedAssets("/assets/fonts/", "assets/fonts"))
+	mux.HandleFunc("GET /assets/forecast.js", h.forecastScript)
+	mux.HandleFunc("GET /forecast", h.forecastPage)
 	mux.HandleFunc("GET /", h.dashboardPage)
 }
 

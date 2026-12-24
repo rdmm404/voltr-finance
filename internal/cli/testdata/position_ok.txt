@@ -1,0 +1,21 @@
+Cash position, Tue Dec 22
+
+Wiggle room: 6310.00
+Free to spend: 2810.00
+Next pay: Jan 8, 2500.00 (not counted)
+
+Warnings:
+! Bike tax was due 2026-12-15 and is still marked unpaid
+
+How:
+Chequing: 5000.00 (2 days old)
++ Pay still coming this month: 2500.00
+- Card TD Visa: 500.00 (read today)
++ Card amex credit: 20.00 (1 day old)
++ Spending logged since those balances: 10.00
+- Unspent budget: 410.00
+- Set aside from pay: 300.00
+= Wiggle room: 6310.00
+- Planned costs to Tue Jan 5: 2000.00
+- Cushion: 1500.00
+= Free to spend: 2810.00

@@ -33,6 +33,14 @@ func TestBudgetMethods(t *testing.T) {
 			return err
 		}},
 		{"delete line", http.MethodDelete, "/v1/budget-lines/6", ``, http.StatusNoContent, func(c *Client) error { return c.DeleteBudgetLine(context.Background(), 6) }},
+		{"delete line by", http.MethodDelete, "/v1/budget-lines/6?by=cli&reason=old+line", ``, http.StatusNoContent, func(c *Client) error {
+			return c.DeleteBudgetLine(context.Background(), 6, api.Attribution{By: "cli", Reason: "old line"})
+		}},
+		{"move", http.MethodPost, "/v1/budgets/5/moves", `{}`, http.StatusOK, func(c *Client) error {
+			_, err := c.MoveBudget(context.Background(), 5, api.MoveBudgetRequest{})
+			return err
+		}},
+		{"changes", http.MethodGet, "/v1/budgets/5/changes", `[]`, http.StatusOK, func(c *Client) error { _, err := c.ListBudgetChanges(context.Background(), 5); return err }},
 		{"report", http.MethodGet, "/v1/budgets/5/report", `{"budget":{},"lines":[],"unmappedTransactions":[],"totals":{}}`, http.StatusOK, func(c *Client) error { _, err := c.GetBudgetReport(context.Background(), 5); return err }},
 	}
 	for _, test := range tests {

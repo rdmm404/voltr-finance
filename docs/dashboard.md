@@ -2,6 +2,12 @@
 
 The read-only monthly dashboard is served at `https://finance.homelab.voltr.org/`. The canonical URL includes `month=YYYY-MM`; optional `userId` and `householdId` query parameters select bookmarkable report owners. Missing monthly budgets are shown as empty states and are never created by the UI.
 
+## Cash position
+
+For the current month, a panel above the budgets shows the selected user's wiggle room and free to spend, the sum behind them, how old the balances are, what is coming up, savings (not counted) and the projected chequing balance for six weeks. It covers the households the selected user belongs to, whichever household is on screen. Other months have no panel.
+
+While something is missing or out of date the panel shows no figures, only what to do. If the position cannot be loaded, the panel says so and the rest of the page renders. Like the rest of the dashboard it is view-only; balances, pay and planned costs are recorded with `voltr cash`.
+
 ## Access and trust boundary
 
 Traefik BasicAuth protects the complete human-facing hostname. Set `VOLTR_UI_BASIC_AUTH_USERS` through deployment secret configuration to a bcrypt/MD5/SHA1-formatted Traefik users value; never commit credentials. BasicAuth grants installation-wide read access. Its username is not an application identity and does not select or authorize a finance owner.
@@ -31,3 +37,9 @@ make verify-generated  # verify committed templ output
 Local Compose defaults the owner IDs to `1` and timezone to `America/Toronto`; override them through environment variables when your seed data differs. Compiled CSS and `.tools/tailwindcss` are generated artifacts and are not committed.
 
 JetBrains Mono is committed under `internal/webui/assets/fonts/` (SIL Open Font License) and served from the same origin, so the dashboard makes no third-party requests. Only the Latin subset is included; other scripts fall back to the system monospace font.
+
+## Goals and forecast
+
+`/forecast` shows the default user's goals and where the stored plan leads. It reads and never writes. Scenario, corrections and what-if settings live only in the query string, are bounded on the server, and can be bookmarked. Without JavaScript the form's Update button does what dragging does. A setting in the address is explicit, even when it equals the plan's, and overrides the chosen scenario; a missing one leaves the scenario as it is. Sliders start at the chosen scenario's values.
+
+Private goals show as "Private goal" with no amounts, and are not drawn. A scenario whose name contains a private goal's name is numbered instead. Totals such as the chequing balance still include them.

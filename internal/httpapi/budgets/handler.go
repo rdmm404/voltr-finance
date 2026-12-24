@@ -14,7 +14,9 @@ type Service interface {
 	EnsureMonthly(context.Context, appbudgets.MonthlyInput) (appbudgets.EnsureResult, error)
 	CreateLine(context.Context, appbudgets.CreateLineInput) (appbudgets.Line, error)
 	UpdateLine(context.Context, appbudgets.UpdateLineInput) (appbudgets.Line, error)
-	DeleteLine(context.Context, int64) error
+	DeleteLine(context.Context, int64, appbudgets.Attribution) error
+	Move(context.Context, appbudgets.MoveInput) (appbudgets.Change, error)
+	ListChanges(context.Context, int64) ([]appbudgets.Change, error)
 	Report(context.Context, int64) (appbudgets.Report, error)
 }
 
@@ -34,6 +36,8 @@ func (h *Handler) Register(router *httpapi.Router) {
 	router.HandleFunc(http.MethodPost, api.BudgetLinesPath, h.createLine)
 	router.HandleFunc(http.MethodPatch, api.BudgetLinePath, h.updateLine)
 	router.HandleFunc(http.MethodDelete, api.BudgetLinePath, h.deleteLine)
+	router.HandleFunc(http.MethodPost, api.BudgetMovesPath, h.move)
+	router.HandleFunc(http.MethodGet, api.BudgetChangesPath, h.changes)
 }
 
 func (h *Handler) getMonthly(w http.ResponseWriter, request *http.Request) {
@@ -79,7 +83,7 @@ func (h *Handler) createLine(w http.ResponseWriter, request *http.Request) {
 	}
 	item, err := h.service.CreateLine(request.Context(), appbudgets.CreateLineInput{
 		BudgetID: budgetID, Name: body.Name, AllocationAmount: body.AllocationAmount,
-		CategoryIDs: body.CategoryIDs, CategoryCodes: body.CategoryCodes, SortOrder: body.SortOrder,
+		CategoryIDs: body.CategoryIDs, CategoryCodes: body.CategoryCodes, SortOrder: body.SortOrder, By: attribution(body.By, body.Reason),
 	})
 	if err != nil {
 		h.support.Fail(w, request, err)
@@ -100,7 +104,7 @@ func (h *Handler) updateLine(w http.ResponseWriter, request *http.Request) {
 	}
 	item, err := h.service.UpdateLine(request.Context(), appbudgets.UpdateLineInput{
 		LineID: lineID, Name: body.Name, AllocationAmount: body.AllocationAmount,
-		CategoryIDs: body.CategoryIDs, CategoryCodes: body.CategoryCodes, SortOrder: body.SortOrder,
+		CategoryIDs: body.CategoryIDs, CategoryCodes: body.CategoryCodes, SortOrder: body.SortOrder, By: attribution(body.By, body.Reason),
 	})
 	if err != nil {
 		h.support.Fail(w, request, err)
@@ -115,7 +119,7 @@ func (h *Handler) deleteLine(w http.ResponseWriter, request *http.Request) {
 		httpapi.WriteValidationError(w, err.Error())
 		return
 	}
-	if err := h.service.DeleteLine(request.Context(), lineID); err != nil {
+	if err := h.service.DeleteLine(request.Context(), lineID, attribution(request.URL.Query().Get("by"), request.URL.Query().Get("reason"))); err != nil {
 		h.support.Fail(w, request, err)
 		return
 	}

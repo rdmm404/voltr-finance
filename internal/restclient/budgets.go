@@ -33,8 +33,29 @@ func (c *Client) UpdateBudgetLine(ctx context.Context, lineID int64, request api
 	return response, err
 }
 
-func (c *Client) DeleteBudgetLine(ctx context.Context, lineID int64) error {
-	return c.do(ctx, http.MethodDelete, replace(api.BudgetLinePath, "{id}", lineID), nil, nil, nil)
+func (c *Client) DeleteBudgetLine(ctx context.Context, lineID int64, by ...api.Attribution) error {
+	query := url.Values{}
+	for _, value := range by {
+		if value.By != "" {
+			query.Set("by", value.By)
+		}
+		if value.Reason != "" {
+			query.Set("reason", value.Reason)
+		}
+	}
+	return c.do(ctx, http.MethodDelete, replace(api.BudgetLinePath, "{id}", lineID), query, nil, nil)
+}
+
+func (c *Client) MoveBudget(ctx context.Context, budgetID int64, request api.MoveBudgetRequest) (api.BudgetMove, error) {
+	var response api.BudgetMove
+	err := c.do(ctx, http.MethodPost, replace(api.BudgetMovesPath, "{id}", budgetID), nil, request, &response)
+	return response, err
+}
+
+func (c *Client) ListBudgetChanges(ctx context.Context, budgetID int64) ([]api.BudgetChange, error) {
+	var response []api.BudgetChange
+	err := c.do(ctx, http.MethodGet, replace(api.BudgetChangesPath, "{id}", budgetID), nil, nil, &response)
+	return response, err
 }
 
 func (c *Client) GetBudgetReport(ctx context.Context, budgetID int64) (api.BudgetReport, error) {

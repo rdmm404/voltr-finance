@@ -1,0 +1,43 @@
+Cash position, Tue Dec 22: NEEDS UPDATE
+Wiggle room and free to spend are unknown until this is done.
+
+1. add a chequing account and record its balance
+Run: voltr-finance accounts add NAME --kind chequing --user-id 1
+
+2. record a new balance for Chequing: the last one is from 2026-12-17
+Run, with what each account shows now: voltr-finance balances set Chequing=AMOUNT 'TD Visa'=AMOUNT amex=AMOUNT 'paid off'=AMOUNT --user-id 1
+
+3. record a balance for TD Visa
+The balances command above covers this.
+
+4. Job was due to pay on 2026-12-18: record the receipt and a new chequing balance
+If it landed, run: voltr-finance pay receive 2026-12-18 --amount AMOUNT --on YYYY-MM-DD --source Job --user-id 1
+The balances command above covers this.
+If it has not landed yet, run: voltr-finance pay waiting 2026-12-18 --source Job --user-id 1
+
+5. did the Bob's job pay due 2026-12-20 arrive?
+If it landed, run: voltr-finance pay receive 2026-12-20 --amount AMOUNT --on YYYY-MM-DD --source 'Bob'\''s job' --user-id 1
+If it has not landed yet, run: voltr-finance pay waiting 2026-12-20 --source 'Bob'\''s job' --user-id 1
+
+6. has Bike tax (due 2026-12-15) been paid?
+If that transaction paid it, run: voltr-finance costs link 'Bike tax' 2026-12-15 --transaction-id 41 --user-id 1
+If it is paid, run: voltr-finance costs pay 'Bike tax' 2026-12-15 --on YYYY-MM-DD --user-id 1
+If it is not paid yet, run: voltr-finance costs change 'Bike tax' 2026-12-15 --to YYYY-MM-DD --user-id 1
+
+7. create the Home budget for 2026-12
+Run: voltr-finance budgets get --household-id 2 --month 2026-12 --create
+
+8. create the personal budget for 2026-12
+Run: voltr-finance budgets get --user-id 1 --month 2026-12 --create
+
+9. create a budget for 2026-12
+Household 2 budget, run: voltr-finance budgets get --household-id 2 --month 2026-12 --create
+Personal budget, run: voltr-finance budgets get --user-id 1 --month 2026-12 --create
+
+10. transactions are complete only through 2026-12-12
+Log any missing transactions, then run: voltr-finance cash reviewed --through 2026-12-22 --user-id 1
+
+11. a reason this client does not know
+
+Also:
+! amex and chequing were not recorded together

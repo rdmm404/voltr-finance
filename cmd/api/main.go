@@ -14,16 +14,20 @@ import (
 	"time"
 
 	appbudgets "rdmm404/voltr-finance/internal/app/budgets"
+	appcash "rdmm404/voltr-finance/internal/app/cash"
 	appcategories "rdmm404/voltr-finance/internal/app/categories"
 	apphouseholds "rdmm404/voltr-finance/internal/app/households"
+	appplan "rdmm404/voltr-finance/internal/app/plan"
 	apptransactions "rdmm404/voltr-finance/internal/app/transactions"
 	appusers "rdmm404/voltr-finance/internal/app/users"
 	"rdmm404/voltr-finance/internal/database"
 	"rdmm404/voltr-finance/internal/database/sqlc"
 	"rdmm404/voltr-finance/internal/httpapi"
 	budgetpostgres "rdmm404/voltr-finance/internal/postgres/budgets"
+	cashpostgres "rdmm404/voltr-finance/internal/postgres/cash"
 	categorypostgres "rdmm404/voltr-finance/internal/postgres/categories"
 	householdpostgres "rdmm404/voltr-finance/internal/postgres/households"
+	planpostgres "rdmm404/voltr-finance/internal/postgres/plan"
 	transactionpostgres "rdmm404/voltr-finance/internal/postgres/transactions"
 	userpostgres "rdmm404/voltr-finance/internal/postgres/users"
 	"rdmm404/voltr-finance/internal/server"
@@ -81,8 +85,11 @@ func run(ctx context.Context, cfg config) error {
 		categoryResolver{categories: categoryService},
 	)
 	budgetService := appbudgets.NewService(budgetpostgres.NewRepository(pool))
+	cashService := appcash.NewService(cashpostgres.NewRepository(pool), time.Now)
 
-	httpServer, err := server.New(cfg.API, cfg.UI, transactionService, userService, householdService, categoryService, budgetService)
+	planService := appplan.NewService(planpostgres.NewRepository(pool), time.Now)
+
+	httpServer, err := server.New(cfg.API, cfg.UI, transactionService, userService, householdService, categoryService, budgetService, cashService, planService)
 	if err != nil {
 		return fmt.Errorf("configure HTTP server: %w", err)
 	}

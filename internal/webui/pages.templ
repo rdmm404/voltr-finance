@@ -23,6 +23,24 @@ templ Shell(title string) {
 						</span>
 						<span>Voltr Finance</span>
 					</a>
+					<ul class="nav-links">
+						<li>
+							<a
+								href="/"
+								if title != "Forecast" {
+									aria-current="page"
+								}
+							>Dashboard</a>
+						</li>
+						<li>
+							<a
+								href="/forecast"
+								if title == "Forecast" {
+									aria-current="page"
+								}
+							>Forecast</a>
+						</li>
+					</ul>
 					<span class="private-label">Private dashboard</span>
 				</nav>
 			</header>
@@ -167,6 +185,9 @@ templ DashboardPage(view PageView) {
 				<a href={ templ.SafeURL(view.NextURL) } aria-label="Next month">&gt;</a>
 			</nav>
 		</section>
+		if view.Cash != nil {
+			@CashPanel(view.Cash)
+		}
 		<details class="panel filter-panel">
 			<summary><span><strong>Report owners</strong><small>Personal and household views</small></span><span class="marker" aria-hidden="true"></span></summary>
 			<form method="get" action="/" class="owner-form">
@@ -215,4 +236,11 @@ templ StatusPage(status int, title, message string) {
 			<a class="link mt-1.5 inline-block" href="/">Return to dashboard</a>
 		}
 	}
+}
+
+func boolText(v bool) string {
+	if v {
+		return "true"
+	}
+	return "false"
 }
