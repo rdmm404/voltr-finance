@@ -8,6 +8,7 @@ import (
 	"github.com/cespare/xxhash"
 	"github.com/jxskiss/base62"
 
+	appcash "rdmm404/voltr-finance/internal/app/cash"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
 	"rdmm404/voltr-finance/internal/app/patch"
 )
@@ -143,11 +144,16 @@ func (s *Service) prepareCreate(ctx context.Context, input CreateInput) (NewTran
 	if err != nil {
 		return NewTransaction{}, err
 	}
-	return NewTransaction{Hash: hash, Amount: input.Amount, TransactionDate: input.TransactionDate, Description: input.Description, Notes: input.Notes, CategoryID: categoryID, HouseholdID: input.HouseholdID, AuthorID: authorID}, nil
+	return NewTransaction{Hash: hash, Amount: input.Amount, TransactionDate: storedDate(input.TransactionDate), Description: input.Description, Notes: input.Notes, CategoryID: categoryID, HouseholdID: input.HouseholdID, AuthorID: authorID}, nil
 }
 
 func (s *Service) prepareUpdate(ctx context.Context, input UpdateInput) (Mutation, error) {
-	mutation := Mutation{Amount: input.Amount, TransactionDate: input.TransactionDate, Description: input.Description, Notes: input.Notes, HouseholdID: input.HouseholdID}
+	date := input.TransactionDate
+	if date != nil {
+		stored := storedDate(*date)
+		date = &stored
+	}
+	mutation := Mutation{Amount: input.Amount, TransactionDate: date, Description: input.Description, Notes: input.Notes, HouseholdID: input.HouseholdID}
 	if input.Amount != nil && *input.Amount == 0 {
 		return Mutation{}, apperrors.Validation("amount is required")
 	}
@@ -178,6 +184,18 @@ func (s *Service) prepareUpdate(ctx context.Context, input UpdateInput) (Mutatio
 		mutation.AuthorID = &authorID
 	}
 	return mutation, nil
+}
+
+// storedDate moves a date without a time, sent as midnight UTC, to noon Toronto:
+// read as an instant it would be the evening before. The duplicate hash is made
+// from the date as sent, so it matches rows stored before this rule.
+func storedDate(sent time.Time) time.Time {
+	_, offset := sent.Zone()
+	hour, minute, second := sent.Clock()
+	if offset != 0 || hour != 0 || minute != 0 || second != 0 || sent.Nanosecond() != 0 {
+		return sent
+	}
+	return appcash.Noon(appcash.Date(sent.Format(time.DateOnly)))
 }
 
 func Hash(description *string, transactionDate time.Time, authorID int64, householdID, categoryID *int64, amount float32) (string, error) {
