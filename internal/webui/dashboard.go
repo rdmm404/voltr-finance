@@ -51,6 +51,7 @@ type Services struct {
 	Users      UserReader
 	Households HouseholdReader
 	Cash       CashReader // optional
+	Plan       PlanReader // optional
 }
 
 type RequestState struct {

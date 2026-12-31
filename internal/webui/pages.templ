@@ -23,6 +23,24 @@ templ Shell(title string) {
 						</span>
 						<span>Voltr Finance</span>
 					</a>
+					<ul class="nav-links">
+						<li>
+							<a
+								href="/"
+								if title != "Forecast" {
+									aria-current="page"
+								}
+							>Dashboard</a>
+						</li>
+						<li>
+							<a
+								href="/forecast"
+								if title == "Forecast" {
+									aria-current="page"
+								}
+							>Forecast</a>
+						</li>
+					</ul>
 					<span class="private-label">Private dashboard</span>
 				</nav>
 			</header>

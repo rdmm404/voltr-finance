@@ -111,6 +111,64 @@ type Category struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updatedAt"`
 }
 
+type Goal struct {
+	ID            int64              `json:"id"`
+	UserID        int64              `json:"userId"`
+	Name          string             `json:"name"`
+	Kind          string             `json:"kind"`
+	Priority      int32              `json:"priority"`
+	SpendRule     *string            `json:"spendRule"`
+	SpendOn       pgtype.Date        `json:"spendOn"`
+	AdvanceAmount pgtype.Numeric     `json:"advanceAmount"`
+	AdvanceOn     pgtype.Date        `json:"advanceOn"`
+	MonthlyCost   pgtype.Numeric     `json:"monthlyCost"`
+	PaysShortfall bool               `json:"paysShortfall"`
+	AccountID     *int64             `json:"accountId"`
+	Registered    bool               `json:"registered"`
+	BorrowRank    *int16             `json:"borrowRank"`
+	Private       bool               `json:"private"`
+	Status        string             `json:"status"`
+	Confidence    string             `json:"confidence"`
+	Note          string             `json:"note"`
+	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type GoalEarmark struct {
+	ID          int64              `json:"id"`
+	GoalID      int64              `json:"goalId"`
+	Amount      pgtype.Numeric     `json:"amount"`
+	EffectiveOn pgtype.Date        `json:"effectiveOn"`
+	Note        string             `json:"note"`
+	RecordedAt  pgtype.Timestamptz `json:"recordedAt"`
+}
+
+type GoalFollowCost struct {
+	ID          int64          `json:"id"`
+	UserID      int64          `json:"userId"`
+	GoalID      int64          `json:"goalId"`
+	Name        string         `json:"name"`
+	Amount      pgtype.Numeric `json:"amount"`
+	MonthsAfter int32          `json:"monthsAfter"`
+	NotBefore   pgtype.Date    `json:"notBefore"`
+	Confidence  string         `json:"confidence"`
+	Note        string         `json:"note"`
+}
+
+type GoalPart struct {
+	GoalID     int64          `json:"goalId"`
+	Position   int16          `json:"position"`
+	Name       string         `json:"name"`
+	Amount     pgtype.Numeric `json:"amount"`
+	Confidence string         `json:"confidence"`
+	Note       string         `json:"note"`
+}
+
+type GoalPrerequisite struct {
+	GoalID        int64 `json:"goalId"`
+	PlannedCostID int64 `json:"plannedCostId"`
+}
+
 // Groups users together into a shared financial unit, linked to a Discord server.
 type Household struct {
 	// Internal unique identifier for the household.
@@ -168,6 +226,20 @@ type LlmSession struct {
 	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
 }
 
+type MatchTier struct {
+	IncomeSourceID int64          `json:"incomeSourceId"`
+	UpToPercent    pgtype.Numeric `json:"upToPercent"`
+	Rate           pgtype.Numeric `json:"rate"`
+}
+
+type PayDeduction struct {
+	IncomeSourceID int64          `json:"incomeSourceId"`
+	Name           string         `json:"name"`
+	PerPay         pgtype.Numeric `json:"perPay"`
+	Confidence     string         `json:"confidence"`
+	Note           string         `json:"note"`
+}
+
 type Paycheque struct {
 	ID                 int64              `json:"id"`
 	IncomeSourceID     int64              `json:"incomeSourceId"`
@@ -182,6 +254,86 @@ type Paycheque struct {
 	WaitingAsOf        pgtype.Timestamptz `json:"waitingAsOf"`
 	CreatedAt          pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt          pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type Payroll struct {
+	IncomeSourceID    int64              `json:"incomeSourceId"`
+	RetirementPercent pgtype.Numeric     `json:"retirementPercent"`
+	RetirementFrom    pgtype.Date        `json:"retirementFrom"`
+	TaxAtSource       bool               `json:"taxAtSource"`
+	RefundMonth       *int16             `json:"refundMonth"`
+	WithholdingScale  pgtype.Numeric     `json:"withholdingScale"`
+	SharedHouseholdID *int64             `json:"sharedHouseholdId"`
+	Confidence        string             `json:"confidence"`
+	Note              string             `json:"note"`
+	UpdatedAt         pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type PayrollYearToDate struct {
+	IncomeSourceID   int64          `json:"incomeSourceId"`
+	ThroughOn        pgtype.Date    `json:"throughOn"`
+	Gross            pgtype.Numeric `json:"gross"`
+	Cpp              pgtype.Numeric `json:"cpp"`
+	Cpp2             pgtype.Numeric `json:"cpp2"`
+	Ei               pgtype.Numeric `json:"ei"`
+	Retirement       pgtype.Numeric `json:"retirement"`
+	TaxSaved         pgtype.Numeric `json:"taxSaved"`
+	LastYearTaxSaved pgtype.Numeric `json:"lastYearTaxSaved"`
+	Confidence       string         `json:"confidence"`
+	Note             string         `json:"note"`
+}
+
+type PlanAssumption struct {
+	UserID     int64              `json:"userId"`
+	Name       string             `json:"name"`
+	Value      pgtype.Numeric     `json:"value"`
+	Confidence string             `json:"confidence"`
+	Note       string             `json:"note"`
+	UpdatedAt  pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type PlanCorrectionOff struct {
+	UserID int64  `json:"userId"`
+	Name   string `json:"name"`
+}
+
+type PlanSnapshot struct {
+	ID        int64              `json:"id"`
+	UserID    int64              `json:"userId"`
+	Name      string             `json:"name"`
+	Origin    string             `json:"origin"`
+	Rough     bool               `json:"rough"`
+	TakenOn   pgtype.Date        `json:"takenOn"`
+	Inputs    []byte             `json:"inputs"`
+	CreatedAt pgtype.Timestamptz `json:"createdAt"`
+}
+
+type PlanSnapshotGoal struct {
+	PlanSnapshotID int64          `json:"planSnapshotId"`
+	Month          pgtype.Date    `json:"month"`
+	GoalID         int64          `json:"goalId"`
+	Balance        pgtype.Numeric `json:"balance"`
+}
+
+type PlanSnapshotMonth struct {
+	PlanSnapshotID int64          `json:"planSnapshotId"`
+	Month          pgtype.Date    `json:"month"`
+	TakeHome       pgtype.Numeric `json:"takeHome"`
+	Spending       pgtype.Numeric `json:"spending"`
+	Chequing       pgtype.Numeric `json:"chequing"`
+	Saved          pgtype.Numeric `json:"saved"`
+	SavingsTarget  pgtype.Numeric `json:"savingsTarget"`
+}
+
+type PlanSnapshotOutcome struct {
+	PlanSnapshotID int64          `json:"planSnapshotId"`
+	GoalID         int64          `json:"goalId"`
+	Name           string         `json:"name"`
+	Private        bool           `json:"private"`
+	Target         pgtype.Numeric `json:"target"`
+	FundedMonth    pgtype.Date    `json:"fundedMonth"`
+	SpentMonth     pgtype.Date    `json:"spentMonth"`
+	Shortfall      pgtype.Numeric `json:"shortfall"`
 }
 
 type PlannedCost struct {
@@ -228,6 +380,41 @@ type PlannedCostPrice struct {
 	Amount        pgtype.Numeric `json:"amount"`
 }
 
+type RegisteredLimit struct {
+	UserID     int64          `json:"userId"`
+	Year       int32          `json:"year"`
+	Amount     pgtype.Numeric `json:"amount"`
+	Confidence string         `json:"confidence"`
+	Note       string         `json:"note"`
+}
+
+type RegisteredRoom struct {
+	UserID            int64          `json:"userId"`
+	AsOf              pgtype.Date    `json:"asOf"`
+	Amount            pgtype.Numeric `json:"amount"`
+	WithdrawnThisYear pgtype.Numeric `json:"withdrawnThisYear"`
+	Confidence        string         `json:"confidence"`
+	Note              string         `json:"note"`
+}
+
+type SalaryRate struct {
+	IncomeSourceID int64          `json:"incomeSourceId"`
+	EffectiveOn    pgtype.Date    `json:"effectiveOn"`
+	Annual         pgtype.Numeric `json:"annual"`
+	Confidence     string         `json:"confidence"`
+	Note           string         `json:"note"`
+}
+
+type Scenario struct {
+	ID        int64              `json:"id"`
+	UserID    int64              `json:"userId"`
+	Name      string             `json:"name"`
+	Note      string             `json:"note"`
+	Changes   []byte             `json:"changes"`
+	CreatedAt pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
+}
+
 type SetAsideRule struct {
 	ID             int64          `json:"id"`
 	IncomeSourceID int64          `json:"incomeSourceId"`
@@ -235,6 +422,57 @@ type SetAsideRule struct {
 	Amount         pgtype.Numeric `json:"amount"`
 	StartsOn       pgtype.Date    `json:"startsOn"`
 	EndsOn         pgtype.Date    `json:"endsOn"`
+}
+
+type SpendingRise struct {
+	ID               int64  `json:"id"`
+	UserID           int64  `json:"userId"`
+	CategoryID       *int64 `json:"categoryId"`
+	AnniversaryMonth int16  `json:"anniversaryMonth"`
+	FirstYear        int32  `json:"firstYear"`
+}
+
+type SpendingRiseRate struct {
+	SpendingRiseID int64          `json:"spendingRiseId"`
+	FromYear       int32          `json:"fromYear"`
+	Percent        pgtype.Numeric `json:"percent"`
+	Confidence     string         `json:"confidence"`
+	Note           string         `json:"note"`
+}
+
+type TaxBracket struct {
+	Year      int32          `json:"year"`
+	Schedule  string         `json:"schedule"`
+	Threshold pgtype.Numeric `json:"threshold"`
+	Rate      pgtype.Numeric `json:"rate"`
+	Frozen    bool           `json:"frozen"`
+}
+
+type TaxHealthPremium struct {
+	Year       int32          `json:"year"`
+	OverIncome pgtype.Numeric `json:"overIncome"`
+	Base       pgtype.Numeric `json:"base"`
+	Rate       pgtype.Numeric `json:"rate"`
+	Maximum    pgtype.Numeric `json:"maximum"`
+}
+
+type TaxYear struct {
+	Year                  int32          `json:"year"`
+	CppRate               pgtype.Numeric `json:"cppRate"`
+	CppBaseRate           pgtype.Numeric `json:"cppBaseRate"`
+	CppExemption          pgtype.Numeric `json:"cppExemption"`
+	CppMaximum            pgtype.Numeric `json:"cppMaximum"`
+	Ympe                  pgtype.Numeric `json:"ympe"`
+	Cpp2Rate              pgtype.Numeric `json:"cpp2Rate"`
+	Cpp2Maximum           pgtype.Numeric `json:"cpp2Maximum"`
+	Yampe                 pgtype.Numeric `json:"yampe"`
+	EiRate                pgtype.Numeric `json:"eiRate"`
+	EiMaximum             pgtype.Numeric `json:"eiMaximum"`
+	EiInsurable           pgtype.Numeric `json:"eiInsurable"`
+	EmploymentAmount      pgtype.Numeric `json:"employmentAmount"`
+	FederalBasicAmount    pgtype.Numeric `json:"federalBasicAmount"`
+	ProvincialBasicAmount pgtype.Numeric `json:"provincialBasicAmount"`
+	SourceUrl             string         `json:"sourceUrl"`
 }
 
 // Records individual financial movements including amount, author, and categorization.
@@ -286,4 +524,15 @@ type User struct {
 	TelegramID  *string            `json:"telegramId"`
 	PhoneNumber *string            `json:"phoneNumber"`
 	WhatsappID  *string            `json:"whatsappId"`
+}
+
+type YearlyRefund struct {
+	ID         int64          `json:"id"`
+	UserID     int64          `json:"userId"`
+	Name       string         `json:"name"`
+	Month      int16          `json:"month"`
+	Amount     pgtype.Numeric `json:"amount"`
+	PhaseOut   pgtype.Numeric `json:"phaseOut"`
+	Confidence string         `json:"confidence"`
+	Note       string         `json:"note"`
 }

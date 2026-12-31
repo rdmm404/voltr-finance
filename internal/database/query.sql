@@ -957,3 +957,254 @@ RETURNING *;
 
 -- name: ListBudgetChanges :many
 SELECT * FROM budget_change WHERE budget_id = sqlc.arg(budget_id)::BIGINT ORDER BY id DESC;
+
+-- ******************* plan *******************
+
+-- name: ListGoals :many
+SELECT * FROM goal WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY priority, id;
+
+-- name: InsertGoal :one
+INSERT INTO goal (user_id, name, kind, priority, spend_rule, spend_on, advance_amount, advance_on, monthly_cost,
+    pays_shortfall, account_id, registered, borrow_rank, private, status, confidence, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+RETURNING id;
+
+-- name: UpdateGoal :execrows
+UPDATE goal SET name = $3, kind = $4, priority = $5, spend_rule = $6, spend_on = $7, advance_amount = $8,
+    advance_on = $9, monthly_cost = $10, pays_shortfall = $11, account_id = $12, registered = $13,
+    borrow_rank = $14, private = $15, status = $16, confidence = $17, note = $18, updated_at = CURRENT_TIMESTAMP
+WHERE id = $1 AND user_id = $2;
+
+-- name: LockGoal :one
+SELECT id FROM goal WHERE id = $1 AND user_id = $2 FOR UPDATE;
+
+-- name: DeleteGoal :execrows
+DELETE FROM goal WHERE id = $1 AND user_id = $2;
+
+-- name: ListGoalParts :many
+SELECT p.* FROM goal_part p JOIN goal g ON g.id = p.goal_id
+WHERE g.user_id = sqlc.arg(user_id)::BIGINT ORDER BY p.goal_id, p.position;
+
+-- name: DeleteGoalParts :exec
+DELETE FROM goal_part WHERE goal_id = sqlc.arg(goal_id)::BIGINT;
+
+-- name: InsertGoalPart :exec
+INSERT INTO goal_part (goal_id, position, name, amount, confidence, note) VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: ListGoalEarmarks :many
+SELECT e.* FROM goal_earmark e JOIN goal g ON g.id = e.goal_id
+WHERE g.user_id = sqlc.arg(user_id)::BIGINT ORDER BY e.effective_on, e.id;
+
+-- name: InsertGoalEarmark :exec
+INSERT INTO goal_earmark (goal_id, amount, effective_on, note) VALUES ($1, $2, $3, $4);
+
+-- name: ListGoalFollowCosts :many
+SELECT * FROM goal_follow_cost WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY id;
+
+-- name: UpsertGoalFollowCost :one
+INSERT INTO goal_follow_cost (user_id, goal_id, name, amount, months_after, not_before, confidence, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (goal_id, lower(name)) DO UPDATE SET name = EXCLUDED.name, amount = EXCLUDED.amount,
+    months_after = EXCLUDED.months_after, not_before = EXCLUDED.not_before,
+    confidence = EXCLUDED.confidence, note = EXCLUDED.note
+RETURNING id;
+
+-- name: DeleteGoalFollowCost :execrows
+DELETE FROM goal_follow_cost WHERE id = $1 AND user_id = $2;
+
+-- name: ListGoalPrerequisites :many
+SELECT p.* FROM goal_prerequisite p JOIN goal g ON g.id = p.goal_id
+WHERE g.user_id = sqlc.arg(user_id)::BIGINT ORDER BY p.goal_id, p.planned_cost_id;
+
+-- name: DeleteGoalPrerequisites :exec
+DELETE FROM goal_prerequisite WHERE goal_id = sqlc.arg(goal_id)::BIGINT;
+
+-- name: InsertGoalPrerequisite :exec
+INSERT INTO goal_prerequisite (goal_id, planned_cost_id) VALUES ($1, $2);
+
+-- name: ListVisiblePayrolls :many
+-- The user's own, and those shared with one of the user's households.
+SELECT sqlc.embed(p), sqlc.embed(s) FROM payroll p JOIN income_source s ON s.id = p.income_source_id
+WHERE s.user_id = sqlc.arg(user_id)::BIGINT OR p.shared_household_id = ANY(sqlc.arg(household_ids)::BIGINT[])
+ORDER BY s.id;
+
+-- name: ListSalaryRates :many
+SELECT * FROM salary_rate WHERE income_source_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY income_source_id, effective_on;
+
+-- name: ListMatchTiers :many
+SELECT * FROM match_tier WHERE income_source_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY income_source_id, up_to_percent;
+
+-- name: ListPayDeductions :many
+SELECT * FROM pay_deduction WHERE income_source_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY income_source_id, name;
+
+-- name: ListPayrollYearToDate :many
+SELECT * FROM payroll_year_to_date WHERE income_source_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY income_source_id, through_on;
+
+-- name: UpsertPayroll :exec
+INSERT INTO payroll (income_source_id, retirement_percent, retirement_from, tax_at_source, refund_month,
+    withholding_scale, shared_household_id, confidence, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (income_source_id) DO UPDATE SET retirement_percent = EXCLUDED.retirement_percent,
+    retirement_from = EXCLUDED.retirement_from, tax_at_source = EXCLUDED.tax_at_source,
+    refund_month = EXCLUDED.refund_month, withholding_scale = EXCLUDED.withholding_scale,
+    shared_household_id = EXCLUDED.shared_household_id, confidence = EXCLUDED.confidence, note = EXCLUDED.note,
+    updated_at = CURRENT_TIMESTAMP;
+
+-- name: DeleteSalaryRates :exec
+DELETE FROM salary_rate WHERE income_source_id = sqlc.arg(id)::BIGINT;
+
+-- name: InsertSalaryRate :exec
+INSERT INTO salary_rate (income_source_id, effective_on, annual, confidence, note) VALUES ($1, $2, $3, $4, $5);
+
+-- name: DeleteMatchTiers :exec
+DELETE FROM match_tier WHERE income_source_id = sqlc.arg(id)::BIGINT;
+
+-- name: InsertMatchTier :exec
+INSERT INTO match_tier (income_source_id, up_to_percent, rate) VALUES ($1, $2, $3);
+
+-- name: DeletePayDeductions :exec
+DELETE FROM pay_deduction WHERE income_source_id = sqlc.arg(id)::BIGINT;
+
+-- name: InsertPayDeduction :exec
+INSERT INTO pay_deduction (income_source_id, name, per_pay, confidence, note) VALUES ($1, $2, $3, $4, $5);
+
+-- name: DeletePayrollYearToDate :exec
+DELETE FROM payroll_year_to_date WHERE income_source_id = sqlc.arg(id)::BIGINT;
+
+-- name: InsertPayrollYearToDate :exec
+INSERT INTO payroll_year_to_date (income_source_id, through_on, gross, cpp, cpp2, ei, retirement, tax_saved,
+    last_year_tax_saved, confidence, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);
+
+-- name: ListPlanAssumptions :many
+SELECT * FROM plan_assumption WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY name;
+
+-- name: DeletePlanAssumptions :exec
+DELETE FROM plan_assumption WHERE user_id = sqlc.arg(user_id)::BIGINT;
+
+-- name: InsertPlanAssumption :exec
+INSERT INTO plan_assumption (user_id, name, value, confidence, note) VALUES ($1, $2, $3, $4, $5);
+
+-- name: ListPlanCorrectionsOff :many
+SELECT name FROM plan_correction_off WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY name;
+
+-- name: DeletePlanCorrectionsOff :exec
+DELETE FROM plan_correction_off WHERE user_id = sqlc.arg(user_id)::BIGINT;
+
+-- name: InsertPlanCorrectionOff :exec
+INSERT INTO plan_correction_off (user_id, name) VALUES ($1, $2);
+
+-- name: ListSpendingRises :many
+SELECT * FROM spending_rise WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY category_id NULLS LAST;
+
+-- name: ListSpendingRiseRates :many
+SELECT r.* FROM spending_rise_rate r JOIN spending_rise s ON s.id = r.spending_rise_id
+WHERE s.user_id = sqlc.arg(user_id)::BIGINT ORDER BY r.spending_rise_id, r.from_year;
+
+-- name: DeleteSpendingRises :exec
+DELETE FROM spending_rise WHERE user_id = sqlc.arg(user_id)::BIGINT;
+
+-- name: InsertSpendingRise :one
+INSERT INTO spending_rise (user_id, category_id, anniversary_month, first_year) VALUES ($1, $2, $3, $4) RETURNING id;
+
+-- name: InsertSpendingRiseRate :exec
+INSERT INTO spending_rise_rate (spending_rise_id, from_year, percent, confidence, note) VALUES ($1, $2, $3, $4, $5);
+
+-- name: ListRegisteredRooms :many
+SELECT * FROM registered_room WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY as_of DESC;
+
+-- name: DeleteRegisteredRooms :exec
+DELETE FROM registered_room WHERE user_id = sqlc.arg(user_id)::BIGINT;
+
+-- name: InsertRegisteredRoom :exec
+INSERT INTO registered_room (user_id, as_of, amount, withdrawn_this_year, confidence, note) VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: ListRegisteredLimits :many
+SELECT * FROM registered_limit WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY year;
+
+-- name: DeleteRegisteredLimits :exec
+DELETE FROM registered_limit WHERE user_id = sqlc.arg(user_id)::BIGINT;
+
+-- name: InsertRegisteredLimit :exec
+INSERT INTO registered_limit (user_id, year, amount, confidence, note) VALUES ($1, $2, $3, $4, $5);
+
+-- name: ListYearlyRefunds :many
+SELECT * FROM yearly_refund WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY id;
+
+-- name: UpsertYearlyRefund :one
+INSERT INTO yearly_refund (user_id, name, month, amount, phase_out, confidence, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (user_id, lower(name)) DO UPDATE SET name = EXCLUDED.name, month = EXCLUDED.month,
+    amount = EXCLUDED.amount, phase_out = EXCLUDED.phase_out, confidence = EXCLUDED.confidence, note = EXCLUDED.note
+RETURNING id;
+
+-- name: DeleteYearlyRefund :exec
+DELETE FROM yearly_refund WHERE id = $1 AND user_id = $2;
+
+-- name: ListScenarios :many
+SELECT * FROM scenario WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY id;
+
+-- name: InsertScenario :one
+INSERT INTO scenario (user_id, name, note, changes) VALUES ($1, $2, $3, $4) RETURNING id;
+
+-- name: UpdateScenario :execrows
+UPDATE scenario SET name = $3, note = $4, changes = $5, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND user_id = $2;
+
+-- name: DeleteScenario :execrows
+DELETE FROM scenario WHERE id = $1 AND user_id = $2;
+
+-- name: InsertPlanSnapshot :one
+INSERT INTO plan_snapshot (user_id, name, origin, rough, taken_on, inputs) VALUES ($1, $2, $3, $4, $5, $6)
+-- Two requests may save the same automatic one; the first is enough.
+ON CONFLICT DO NOTHING
+RETURNING id;
+
+-- name: InsertPlanSnapshotOutcome :exec
+INSERT INTO plan_snapshot_outcome (plan_snapshot_id, goal_id, name, private, target, funded_month, spent_month, shortfall)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+
+-- name: ListPlanSnapshotOutcomes :many
+SELECT * FROM plan_snapshot_outcome WHERE plan_snapshot_id = sqlc.arg(id)::BIGINT ORDER BY goal_id;
+
+-- name: HasPlanSnapshot :one
+SELECT EXISTS (
+    SELECT 1 FROM plan_snapshot WHERE user_id = $1 AND origin = $2 AND taken_on >= sqlc.arg(since)::DATE
+);
+
+-- name: ListPlanUsers :many
+-- Everyone with a goal still to reach, and their households.
+SELECT u.id, ARRAY(SELECT hu.household_id FROM household_user hu WHERE hu.user_id = u.id ORDER BY hu.household_id)::BIGINT[] AS household_ids
+FROM users u
+WHERE EXISTS (SELECT 1 FROM goal g WHERE g.user_id = u.id AND g.status <> 'done')
+ORDER BY u.id;
+
+-- name: InsertPlanSnapshotMonth :exec
+INSERT INTO plan_snapshot_month (plan_snapshot_id, month, take_home, spending, chequing, saved, savings_target)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: InsertPlanSnapshotGoal :exec
+INSERT INTO plan_snapshot_goal (plan_snapshot_id, month, goal_id, balance) VALUES ($1, $2, $3, $4);
+
+-- name: ListPlanSnapshots :many
+SELECT * FROM plan_snapshot WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY taken_on DESC, id DESC;
+
+-- name: ListPlanSnapshotMonths :many
+SELECT * FROM plan_snapshot_month WHERE plan_snapshot_id = sqlc.arg(id)::BIGINT ORDER BY month;
+
+-- name: ListPlanSnapshotGoals :many
+SELECT * FROM plan_snapshot_goal WHERE plan_snapshot_id = sqlc.arg(id)::BIGINT ORDER BY month, goal_id;
+
+-- name: ListTaxYears :many
+SELECT * FROM tax_year ORDER BY year;
+
+-- name: ListTaxBrackets :many
+SELECT * FROM tax_bracket ORDER BY year, schedule, threshold;
+
+-- name: ListTaxHealthPremiums :many
+SELECT * FROM tax_health_premium ORDER BY year, over_income;
+
+-- name: ListPlanTransactions :many
+SELECT * FROM transaction
+WHERE deleted_at IS NULL
+  AND ((household_id IS NULL AND author_id = sqlc.arg(user_id)::BIGINT) OR household_id = ANY(sqlc.arg(household_ids)::BIGINT[]))
+  AND transaction_date >= sqlc.arg(since)::TIMESTAMPTZ AND transaction_date < sqlc.arg(before)::TIMESTAMPTZ;

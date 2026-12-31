@@ -67,6 +67,7 @@ type APIClient interface {
 	categoryClient
 	budgetClient
 	cashClient
+	planClient
 }
 
 var _ APIClient = (*restclient.Client)(nil)
@@ -83,6 +84,10 @@ type CLI struct {
 	Pay          PayCmd          `cmd:"" help:"Manage pay and set-asides."`
 	Recurring    RecurringCmd    `cmd:"" help:"Manage bills and subscriptions."`
 	Costs        CostsCmd        `cmd:"" help:"Manage one-off planned costs."`
+	Goals        GoalsCmd        `cmd:"" help:"Manage goals."`
+	Forecast     ForecastCmd     `cmd:"" help:"Project the plan."`
+	Scenarios    ScenariosCmd    `cmd:"" help:"Manage saved what-ifs."`
+	Plan         PlanCmd         `cmd:"" help:"Plan documents, assumptions and saved forecasts."`
 }
 
 type runContext struct {
@@ -96,6 +101,7 @@ type runContext struct {
 	categories   categoryClient
 	budgets      budgetClient
 	cash         cashClient
+	plan         planClient
 	defaults     Defaults
 }
 
@@ -126,7 +132,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, 
 	if isHelpArgs(args) {
 		return 0
 	}
-	run := &runContext{Context: ctx, stdin: stdin, stdout: stdout, stderr: stderr, transactions: client, users: client, households: client, categories: client, budgets: client, cash: client}
+	run := &runContext{Context: ctx, stdin: stdin, stdout: stdout, stderr: stderr, transactions: client, users: client, households: client, categories: client, budgets: client, cash: client, plan: client}
 	if len(defaults) > 0 {
 		run.defaults = defaults[0]
 	}

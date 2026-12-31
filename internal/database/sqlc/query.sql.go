@@ -447,6 +447,67 @@ func (q *Queries) DeleteBudgetLineCategories(ctx context.Context, budgetLineID i
 	return err
 }
 
+const deleteGoal = `-- name: DeleteGoal :execrows
+DELETE FROM goal WHERE id = $1 AND user_id = $2
+`
+
+type DeleteGoalParams struct {
+	ID     int64 `json:"id"`
+	UserID int64 `json:"userId"`
+}
+
+func (q *Queries) DeleteGoal(ctx context.Context, arg DeleteGoalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteGoal, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteGoalFollowCost = `-- name: DeleteGoalFollowCost :execrows
+DELETE FROM goal_follow_cost WHERE id = $1 AND user_id = $2
+`
+
+type DeleteGoalFollowCostParams struct {
+	ID     int64 `json:"id"`
+	UserID int64 `json:"userId"`
+}
+
+func (q *Queries) DeleteGoalFollowCost(ctx context.Context, arg DeleteGoalFollowCostParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteGoalFollowCost, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteGoalParts = `-- name: DeleteGoalParts :exec
+DELETE FROM goal_part WHERE goal_id = $1::BIGINT
+`
+
+func (q *Queries) DeleteGoalParts(ctx context.Context, goalID int64) error {
+	_, err := q.db.Exec(ctx, deleteGoalParts, goalID)
+	return err
+}
+
+const deleteGoalPrerequisites = `-- name: DeleteGoalPrerequisites :exec
+DELETE FROM goal_prerequisite WHERE goal_id = $1::BIGINT
+`
+
+func (q *Queries) DeleteGoalPrerequisites(ctx context.Context, goalID int64) error {
+	_, err := q.db.Exec(ctx, deleteGoalPrerequisites, goalID)
+	return err
+}
+
+const deleteMatchTiers = `-- name: DeleteMatchTiers :exec
+DELETE FROM match_tier WHERE income_source_id = $1::BIGINT
+`
+
+func (q *Queries) DeleteMatchTiers(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteMatchTiers, id)
+	return err
+}
+
 const deleteOccurrence = `-- name: DeleteOccurrence :exec
 DELETE FROM planned_cost_occurrence o USING planned_cost c
 WHERE c.id = o.planned_cost_id AND c.user_id = $1::BIGINT
@@ -461,6 +522,15 @@ type DeleteOccurrenceParams struct {
 
 func (q *Queries) DeleteOccurrence(ctx context.Context, arg DeleteOccurrenceParams) error {
 	_, err := q.db.Exec(ctx, deleteOccurrence, arg.UserID, arg.PlannedCostID, arg.DueOn)
+	return err
+}
+
+const deletePayDeductions = `-- name: DeletePayDeductions :exec
+DELETE FROM pay_deduction WHERE income_source_id = $1::BIGINT
+`
+
+func (q *Queries) DeletePayDeductions(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deletePayDeductions, id)
 	return err
 }
 
@@ -481,6 +551,33 @@ func (q *Queries) DeletePaycheque(ctx context.Context, arg DeletePaychequeParams
 	return err
 }
 
+const deletePayrollYearToDate = `-- name: DeletePayrollYearToDate :exec
+DELETE FROM payroll_year_to_date WHERE income_source_id = $1::BIGINT
+`
+
+func (q *Queries) DeletePayrollYearToDate(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deletePayrollYearToDate, id)
+	return err
+}
+
+const deletePlanAssumptions = `-- name: DeletePlanAssumptions :exec
+DELETE FROM plan_assumption WHERE user_id = $1::BIGINT
+`
+
+func (q *Queries) DeletePlanAssumptions(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, deletePlanAssumptions, userID)
+	return err
+}
+
+const deletePlanCorrectionsOff = `-- name: DeletePlanCorrectionsOff :exec
+DELETE FROM plan_correction_off WHERE user_id = $1::BIGINT
+`
+
+func (q *Queries) DeletePlanCorrectionsOff(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, deletePlanCorrectionsOff, userID)
+	return err
+}
+
 const deletePlannedCostNames = `-- name: DeletePlannedCostNames :exec
 DELETE FROM planned_cost_name WHERE planned_cost_id = $1::BIGINT
 `
@@ -497,6 +594,73 @@ DELETE FROM planned_cost_price WHERE planned_cost_id = $1::BIGINT
 
 func (q *Queries) DeletePlannedCostPrices(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, deletePlannedCostPrices, id)
+	return err
+}
+
+const deleteRegisteredLimits = `-- name: DeleteRegisteredLimits :exec
+DELETE FROM registered_limit WHERE user_id = $1::BIGINT
+`
+
+func (q *Queries) DeleteRegisteredLimits(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, deleteRegisteredLimits, userID)
+	return err
+}
+
+const deleteRegisteredRooms = `-- name: DeleteRegisteredRooms :exec
+DELETE FROM registered_room WHERE user_id = $1::BIGINT
+`
+
+func (q *Queries) DeleteRegisteredRooms(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, deleteRegisteredRooms, userID)
+	return err
+}
+
+const deleteSalaryRates = `-- name: DeleteSalaryRates :exec
+DELETE FROM salary_rate WHERE income_source_id = $1::BIGINT
+`
+
+func (q *Queries) DeleteSalaryRates(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteSalaryRates, id)
+	return err
+}
+
+const deleteScenario = `-- name: DeleteScenario :execrows
+DELETE FROM scenario WHERE id = $1 AND user_id = $2
+`
+
+type DeleteScenarioParams struct {
+	ID     int64 `json:"id"`
+	UserID int64 `json:"userId"`
+}
+
+func (q *Queries) DeleteScenario(ctx context.Context, arg DeleteScenarioParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteScenario, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSpendingRises = `-- name: DeleteSpendingRises :exec
+DELETE FROM spending_rise WHERE user_id = $1::BIGINT
+`
+
+func (q *Queries) DeleteSpendingRises(ctx context.Context, userID int64) error {
+	_, err := q.db.Exec(ctx, deleteSpendingRises, userID)
+	return err
+}
+
+const deleteYearlyRefund = `-- name: DeleteYearlyRefund :exec
+DELETE FROM yearly_refund WHERE id = $1 AND user_id = $2
+`
+
+type DeleteYearlyRefundParams struct {
+	ID     int64 `json:"id"`
+	UserID int64 `json:"userId"`
+}
+
+func (q *Queries) DeleteYearlyRefund(ctx context.Context, arg DeleteYearlyRefundParams) error {
+	_, err := q.db.Exec(ctx, deleteYearlyRefund, arg.ID, arg.UserID)
 	return err
 }
 
@@ -1481,6 +1645,25 @@ func (q *Queries) GetUserDetailsByDiscordId(ctx context.Context, discordID *stri
 	return i, err
 }
 
+const hasPlanSnapshot = `-- name: HasPlanSnapshot :one
+SELECT EXISTS (
+    SELECT 1 FROM plan_snapshot WHERE user_id = $1 AND origin = $2 AND taken_on >= $3::DATE
+)
+`
+
+type HasPlanSnapshotParams struct {
+	UserID int64       `json:"userId"`
+	Origin string      `json:"origin"`
+	Since  pgtype.Date `json:"since"`
+}
+
+func (q *Queries) HasPlanSnapshot(ctx context.Context, arg HasPlanSnapshotParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasPlanSnapshot, arg.UserID, arg.Origin, arg.Since)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertAccountReading = `-- name: InsertAccountReading :execrows
 INSERT INTO account_reading (account_id, kind, amount, as_of, source)
 SELECT a.id, $1::VARCHAR, $2::NUMERIC, $3::TIMESTAMPTZ, $4::VARCHAR
@@ -1643,6 +1826,118 @@ func (q *Queries) InsertCheckpoint(ctx context.Context, arg InsertCheckpointPara
 	return err
 }
 
+const insertGoal = `-- name: InsertGoal :one
+INSERT INTO goal (user_id, name, kind, priority, spend_rule, spend_on, advance_amount, advance_on, monthly_cost,
+    pays_shortfall, account_id, registered, borrow_rank, private, status, confidence, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+RETURNING id
+`
+
+type InsertGoalParams struct {
+	UserID        int64          `json:"userId"`
+	Name          string         `json:"name"`
+	Kind          string         `json:"kind"`
+	Priority      int32          `json:"priority"`
+	SpendRule     *string        `json:"spendRule"`
+	SpendOn       pgtype.Date    `json:"spendOn"`
+	AdvanceAmount pgtype.Numeric `json:"advanceAmount"`
+	AdvanceOn     pgtype.Date    `json:"advanceOn"`
+	MonthlyCost   pgtype.Numeric `json:"monthlyCost"`
+	PaysShortfall bool           `json:"paysShortfall"`
+	AccountID     *int64         `json:"accountId"`
+	Registered    bool           `json:"registered"`
+	BorrowRank    *int16         `json:"borrowRank"`
+	Private       bool           `json:"private"`
+	Status        string         `json:"status"`
+	Confidence    string         `json:"confidence"`
+	Note          string         `json:"note"`
+}
+
+func (q *Queries) InsertGoal(ctx context.Context, arg InsertGoalParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertGoal,
+		arg.UserID,
+		arg.Name,
+		arg.Kind,
+		arg.Priority,
+		arg.SpendRule,
+		arg.SpendOn,
+		arg.AdvanceAmount,
+		arg.AdvanceOn,
+		arg.MonthlyCost,
+		arg.PaysShortfall,
+		arg.AccountID,
+		arg.Registered,
+		arg.BorrowRank,
+		arg.Private,
+		arg.Status,
+		arg.Confidence,
+		arg.Note,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertGoalEarmark = `-- name: InsertGoalEarmark :exec
+INSERT INTO goal_earmark (goal_id, amount, effective_on, note) VALUES ($1, $2, $3, $4)
+`
+
+type InsertGoalEarmarkParams struct {
+	GoalID      int64          `json:"goalId"`
+	Amount      pgtype.Numeric `json:"amount"`
+	EffectiveOn pgtype.Date    `json:"effectiveOn"`
+	Note        string         `json:"note"`
+}
+
+func (q *Queries) InsertGoalEarmark(ctx context.Context, arg InsertGoalEarmarkParams) error {
+	_, err := q.db.Exec(ctx, insertGoalEarmark,
+		arg.GoalID,
+		arg.Amount,
+		arg.EffectiveOn,
+		arg.Note,
+	)
+	return err
+}
+
+const insertGoalPart = `-- name: InsertGoalPart :exec
+INSERT INTO goal_part (goal_id, position, name, amount, confidence, note) VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertGoalPartParams struct {
+	GoalID     int64          `json:"goalId"`
+	Position   int16          `json:"position"`
+	Name       string         `json:"name"`
+	Amount     pgtype.Numeric `json:"amount"`
+	Confidence string         `json:"confidence"`
+	Note       string         `json:"note"`
+}
+
+func (q *Queries) InsertGoalPart(ctx context.Context, arg InsertGoalPartParams) error {
+	_, err := q.db.Exec(ctx, insertGoalPart,
+		arg.GoalID,
+		arg.Position,
+		arg.Name,
+		arg.Amount,
+		arg.Confidence,
+		arg.Note,
+	)
+	return err
+}
+
+const insertGoalPrerequisite = `-- name: InsertGoalPrerequisite :exec
+INSERT INTO goal_prerequisite (goal_id, planned_cost_id) VALUES ($1, $2)
+`
+
+type InsertGoalPrerequisiteParams struct {
+	GoalID        int64 `json:"goalId"`
+	PlannedCostID int64 `json:"plannedCostId"`
+}
+
+func (q *Queries) InsertGoalPrerequisite(ctx context.Context, arg InsertGoalPrerequisiteParams) error {
+	_, err := q.db.Exec(ctx, insertGoalPrerequisite, arg.GoalID, arg.PlannedCostID)
+	return err
+}
+
 const insertIncomeSource = `-- name: InsertIncomeSource :one
 INSERT INTO income_source (user_id, name, pattern, anchor_on, second_day, amount, ends_on)
 VALUES ($1::BIGINT, $2::VARCHAR, $3::VARCHAR,
@@ -1683,6 +1978,227 @@ func (q *Queries) InsertIncomeSource(ctx context.Context, arg InsertIncomeSource
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const insertMatchTier = `-- name: InsertMatchTier :exec
+INSERT INTO match_tier (income_source_id, up_to_percent, rate) VALUES ($1, $2, $3)
+`
+
+type InsertMatchTierParams struct {
+	IncomeSourceID int64          `json:"incomeSourceId"`
+	UpToPercent    pgtype.Numeric `json:"upToPercent"`
+	Rate           pgtype.Numeric `json:"rate"`
+}
+
+func (q *Queries) InsertMatchTier(ctx context.Context, arg InsertMatchTierParams) error {
+	_, err := q.db.Exec(ctx, insertMatchTier, arg.IncomeSourceID, arg.UpToPercent, arg.Rate)
+	return err
+}
+
+const insertPayDeduction = `-- name: InsertPayDeduction :exec
+INSERT INTO pay_deduction (income_source_id, name, per_pay, confidence, note) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertPayDeductionParams struct {
+	IncomeSourceID int64          `json:"incomeSourceId"`
+	Name           string         `json:"name"`
+	PerPay         pgtype.Numeric `json:"perPay"`
+	Confidence     string         `json:"confidence"`
+	Note           string         `json:"note"`
+}
+
+func (q *Queries) InsertPayDeduction(ctx context.Context, arg InsertPayDeductionParams) error {
+	_, err := q.db.Exec(ctx, insertPayDeduction,
+		arg.IncomeSourceID,
+		arg.Name,
+		arg.PerPay,
+		arg.Confidence,
+		arg.Note,
+	)
+	return err
+}
+
+const insertPayrollYearToDate = `-- name: InsertPayrollYearToDate :exec
+INSERT INTO payroll_year_to_date (income_source_id, through_on, gross, cpp, cpp2, ei, retirement, tax_saved,
+    last_year_tax_saved, confidence, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+`
+
+type InsertPayrollYearToDateParams struct {
+	IncomeSourceID   int64          `json:"incomeSourceId"`
+	ThroughOn        pgtype.Date    `json:"throughOn"`
+	Gross            pgtype.Numeric `json:"gross"`
+	Cpp              pgtype.Numeric `json:"cpp"`
+	Cpp2             pgtype.Numeric `json:"cpp2"`
+	Ei               pgtype.Numeric `json:"ei"`
+	Retirement       pgtype.Numeric `json:"retirement"`
+	TaxSaved         pgtype.Numeric `json:"taxSaved"`
+	LastYearTaxSaved pgtype.Numeric `json:"lastYearTaxSaved"`
+	Confidence       string         `json:"confidence"`
+	Note             string         `json:"note"`
+}
+
+func (q *Queries) InsertPayrollYearToDate(ctx context.Context, arg InsertPayrollYearToDateParams) error {
+	_, err := q.db.Exec(ctx, insertPayrollYearToDate,
+		arg.IncomeSourceID,
+		arg.ThroughOn,
+		arg.Gross,
+		arg.Cpp,
+		arg.Cpp2,
+		arg.Ei,
+		arg.Retirement,
+		arg.TaxSaved,
+		arg.LastYearTaxSaved,
+		arg.Confidence,
+		arg.Note,
+	)
+	return err
+}
+
+const insertPlanAssumption = `-- name: InsertPlanAssumption :exec
+INSERT INTO plan_assumption (user_id, name, value, confidence, note) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertPlanAssumptionParams struct {
+	UserID     int64          `json:"userId"`
+	Name       string         `json:"name"`
+	Value      pgtype.Numeric `json:"value"`
+	Confidence string         `json:"confidence"`
+	Note       string         `json:"note"`
+}
+
+func (q *Queries) InsertPlanAssumption(ctx context.Context, arg InsertPlanAssumptionParams) error {
+	_, err := q.db.Exec(ctx, insertPlanAssumption,
+		arg.UserID,
+		arg.Name,
+		arg.Value,
+		arg.Confidence,
+		arg.Note,
+	)
+	return err
+}
+
+const insertPlanCorrectionOff = `-- name: InsertPlanCorrectionOff :exec
+INSERT INTO plan_correction_off (user_id, name) VALUES ($1, $2)
+`
+
+type InsertPlanCorrectionOffParams struct {
+	UserID int64  `json:"userId"`
+	Name   string `json:"name"`
+}
+
+func (q *Queries) InsertPlanCorrectionOff(ctx context.Context, arg InsertPlanCorrectionOffParams) error {
+	_, err := q.db.Exec(ctx, insertPlanCorrectionOff, arg.UserID, arg.Name)
+	return err
+}
+
+const insertPlanSnapshot = `-- name: InsertPlanSnapshot :one
+INSERT INTO plan_snapshot (user_id, name, origin, rough, taken_on, inputs) VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT DO NOTHING
+RETURNING id
+`
+
+type InsertPlanSnapshotParams struct {
+	UserID  int64       `json:"userId"`
+	Name    string      `json:"name"`
+	Origin  string      `json:"origin"`
+	Rough   bool        `json:"rough"`
+	TakenOn pgtype.Date `json:"takenOn"`
+	Inputs  []byte      `json:"inputs"`
+}
+
+// Two requests may save the same automatic one; the first is enough.
+func (q *Queries) InsertPlanSnapshot(ctx context.Context, arg InsertPlanSnapshotParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertPlanSnapshot,
+		arg.UserID,
+		arg.Name,
+		arg.Origin,
+		arg.Rough,
+		arg.TakenOn,
+		arg.Inputs,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertPlanSnapshotGoal = `-- name: InsertPlanSnapshotGoal :exec
+INSERT INTO plan_snapshot_goal (plan_snapshot_id, month, goal_id, balance) VALUES ($1, $2, $3, $4)
+`
+
+type InsertPlanSnapshotGoalParams struct {
+	PlanSnapshotID int64          `json:"planSnapshotId"`
+	Month          pgtype.Date    `json:"month"`
+	GoalID         int64          `json:"goalId"`
+	Balance        pgtype.Numeric `json:"balance"`
+}
+
+func (q *Queries) InsertPlanSnapshotGoal(ctx context.Context, arg InsertPlanSnapshotGoalParams) error {
+	_, err := q.db.Exec(ctx, insertPlanSnapshotGoal,
+		arg.PlanSnapshotID,
+		arg.Month,
+		arg.GoalID,
+		arg.Balance,
+	)
+	return err
+}
+
+const insertPlanSnapshotMonth = `-- name: InsertPlanSnapshotMonth :exec
+INSERT INTO plan_snapshot_month (plan_snapshot_id, month, take_home, spending, chequing, saved, savings_target)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertPlanSnapshotMonthParams struct {
+	PlanSnapshotID int64          `json:"planSnapshotId"`
+	Month          pgtype.Date    `json:"month"`
+	TakeHome       pgtype.Numeric `json:"takeHome"`
+	Spending       pgtype.Numeric `json:"spending"`
+	Chequing       pgtype.Numeric `json:"chequing"`
+	Saved          pgtype.Numeric `json:"saved"`
+	SavingsTarget  pgtype.Numeric `json:"savingsTarget"`
+}
+
+func (q *Queries) InsertPlanSnapshotMonth(ctx context.Context, arg InsertPlanSnapshotMonthParams) error {
+	_, err := q.db.Exec(ctx, insertPlanSnapshotMonth,
+		arg.PlanSnapshotID,
+		arg.Month,
+		arg.TakeHome,
+		arg.Spending,
+		arg.Chequing,
+		arg.Saved,
+		arg.SavingsTarget,
+	)
+	return err
+}
+
+const insertPlanSnapshotOutcome = `-- name: InsertPlanSnapshotOutcome :exec
+INSERT INTO plan_snapshot_outcome (plan_snapshot_id, goal_id, name, private, target, funded_month, spent_month, shortfall)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+`
+
+type InsertPlanSnapshotOutcomeParams struct {
+	PlanSnapshotID int64          `json:"planSnapshotId"`
+	GoalID         int64          `json:"goalId"`
+	Name           string         `json:"name"`
+	Private        bool           `json:"private"`
+	Target         pgtype.Numeric `json:"target"`
+	FundedMonth    pgtype.Date    `json:"fundedMonth"`
+	SpentMonth     pgtype.Date    `json:"spentMonth"`
+	Shortfall      pgtype.Numeric `json:"shortfall"`
+}
+
+func (q *Queries) InsertPlanSnapshotOutcome(ctx context.Context, arg InsertPlanSnapshotOutcomeParams) error {
+	_, err := q.db.Exec(ctx, insertPlanSnapshotOutcome,
+		arg.PlanSnapshotID,
+		arg.GoalID,
+		arg.Name,
+		arg.Private,
+		arg.Target,
+		arg.FundedMonth,
+		arg.SpentMonth,
+		arg.Shortfall,
+	)
+	return err
 }
 
 const insertPlannedCost = `-- name: InsertPlannedCost :one
@@ -1784,6 +2300,100 @@ func (q *Queries) InsertPlannedCostPrice(ctx context.Context, arg InsertPlannedC
 	return err
 }
 
+const insertRegisteredLimit = `-- name: InsertRegisteredLimit :exec
+INSERT INTO registered_limit (user_id, year, amount, confidence, note) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertRegisteredLimitParams struct {
+	UserID     int64          `json:"userId"`
+	Year       int32          `json:"year"`
+	Amount     pgtype.Numeric `json:"amount"`
+	Confidence string         `json:"confidence"`
+	Note       string         `json:"note"`
+}
+
+func (q *Queries) InsertRegisteredLimit(ctx context.Context, arg InsertRegisteredLimitParams) error {
+	_, err := q.db.Exec(ctx, insertRegisteredLimit,
+		arg.UserID,
+		arg.Year,
+		arg.Amount,
+		arg.Confidence,
+		arg.Note,
+	)
+	return err
+}
+
+const insertRegisteredRoom = `-- name: InsertRegisteredRoom :exec
+INSERT INTO registered_room (user_id, as_of, amount, withdrawn_this_year, confidence, note) VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertRegisteredRoomParams struct {
+	UserID            int64          `json:"userId"`
+	AsOf              pgtype.Date    `json:"asOf"`
+	Amount            pgtype.Numeric `json:"amount"`
+	WithdrawnThisYear pgtype.Numeric `json:"withdrawnThisYear"`
+	Confidence        string         `json:"confidence"`
+	Note              string         `json:"note"`
+}
+
+func (q *Queries) InsertRegisteredRoom(ctx context.Context, arg InsertRegisteredRoomParams) error {
+	_, err := q.db.Exec(ctx, insertRegisteredRoom,
+		arg.UserID,
+		arg.AsOf,
+		arg.Amount,
+		arg.WithdrawnThisYear,
+		arg.Confidence,
+		arg.Note,
+	)
+	return err
+}
+
+const insertSalaryRate = `-- name: InsertSalaryRate :exec
+INSERT INTO salary_rate (income_source_id, effective_on, annual, confidence, note) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertSalaryRateParams struct {
+	IncomeSourceID int64          `json:"incomeSourceId"`
+	EffectiveOn    pgtype.Date    `json:"effectiveOn"`
+	Annual         pgtype.Numeric `json:"annual"`
+	Confidence     string         `json:"confidence"`
+	Note           string         `json:"note"`
+}
+
+func (q *Queries) InsertSalaryRate(ctx context.Context, arg InsertSalaryRateParams) error {
+	_, err := q.db.Exec(ctx, insertSalaryRate,
+		arg.IncomeSourceID,
+		arg.EffectiveOn,
+		arg.Annual,
+		arg.Confidence,
+		arg.Note,
+	)
+	return err
+}
+
+const insertScenario = `-- name: InsertScenario :one
+INSERT INTO scenario (user_id, name, note, changes) VALUES ($1, $2, $3, $4) RETURNING id
+`
+
+type InsertScenarioParams struct {
+	UserID  int64  `json:"userId"`
+	Name    string `json:"name"`
+	Note    string `json:"note"`
+	Changes []byte `json:"changes"`
+}
+
+func (q *Queries) InsertScenario(ctx context.Context, arg InsertScenarioParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertScenario,
+		arg.UserID,
+		arg.Name,
+		arg.Note,
+		arg.Changes,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertSetAsideRule = `-- name: InsertSetAsideRule :one
 INSERT INTO set_aside_rule (income_source_id, pay_of_month, amount, starts_on, ends_on)
 SELECT s.id, $1::SMALLINT, $2::NUMERIC,
@@ -1821,6 +2431,52 @@ func (q *Queries) InsertSetAsideRule(ctx context.Context, arg InsertSetAsideRule
 		&i.EndsOn,
 	)
 	return i, err
+}
+
+const insertSpendingRise = `-- name: InsertSpendingRise :one
+INSERT INTO spending_rise (user_id, category_id, anniversary_month, first_year) VALUES ($1, $2, $3, $4) RETURNING id
+`
+
+type InsertSpendingRiseParams struct {
+	UserID           int64  `json:"userId"`
+	CategoryID       *int64 `json:"categoryId"`
+	AnniversaryMonth int16  `json:"anniversaryMonth"`
+	FirstYear        int32  `json:"firstYear"`
+}
+
+func (q *Queries) InsertSpendingRise(ctx context.Context, arg InsertSpendingRiseParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertSpendingRise,
+		arg.UserID,
+		arg.CategoryID,
+		arg.AnniversaryMonth,
+		arg.FirstYear,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSpendingRiseRate = `-- name: InsertSpendingRiseRate :exec
+INSERT INTO spending_rise_rate (spending_rise_id, from_year, percent, confidence, note) VALUES ($1, $2, $3, $4, $5)
+`
+
+type InsertSpendingRiseRateParams struct {
+	SpendingRiseID int64          `json:"spendingRiseId"`
+	FromYear       int32          `json:"fromYear"`
+	Percent        pgtype.Numeric `json:"percent"`
+	Confidence     string         `json:"confidence"`
+	Note           string         `json:"note"`
+}
+
+func (q *Queries) InsertSpendingRiseRate(ctx context.Context, arg InsertSpendingRiseRateParams) error {
+	_, err := q.db.Exec(ctx, insertSpendingRiseRate,
+		arg.SpendingRiseID,
+		arg.FromYear,
+		arg.Percent,
+		arg.Confidence,
+		arg.Note,
+	)
+	return err
 }
 
 const isHouseholdMember = `-- name: IsHouseholdMember :one
@@ -2381,6 +3037,176 @@ func (q *Queries) ListDetailedBudgetTransactions(ctx context.Context, budgetID i
 	return items, nil
 }
 
+const listGoalEarmarks = `-- name: ListGoalEarmarks :many
+SELECT e.id, e.goal_id, e.amount, e.effective_on, e.note, e.recorded_at FROM goal_earmark e JOIN goal g ON g.id = e.goal_id
+WHERE g.user_id = $1::BIGINT ORDER BY e.effective_on, e.id
+`
+
+func (q *Queries) ListGoalEarmarks(ctx context.Context, userID int64) ([]GoalEarmark, error) {
+	rows, err := q.db.Query(ctx, listGoalEarmarks, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GoalEarmark
+	for rows.Next() {
+		var i GoalEarmark
+		if err := rows.Scan(
+			&i.ID,
+			&i.GoalID,
+			&i.Amount,
+			&i.EffectiveOn,
+			&i.Note,
+			&i.RecordedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGoalFollowCosts = `-- name: ListGoalFollowCosts :many
+SELECT id, user_id, goal_id, name, amount, months_after, not_before, confidence, note FROM goal_follow_cost WHERE user_id = $1::BIGINT ORDER BY id
+`
+
+func (q *Queries) ListGoalFollowCosts(ctx context.Context, userID int64) ([]GoalFollowCost, error) {
+	rows, err := q.db.Query(ctx, listGoalFollowCosts, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GoalFollowCost
+	for rows.Next() {
+		var i GoalFollowCost
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.GoalID,
+			&i.Name,
+			&i.Amount,
+			&i.MonthsAfter,
+			&i.NotBefore,
+			&i.Confidence,
+			&i.Note,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGoalParts = `-- name: ListGoalParts :many
+SELECT p.goal_id, p.position, p.name, p.amount, p.confidence, p.note FROM goal_part p JOIN goal g ON g.id = p.goal_id
+WHERE g.user_id = $1::BIGINT ORDER BY p.goal_id, p.position
+`
+
+func (q *Queries) ListGoalParts(ctx context.Context, userID int64) ([]GoalPart, error) {
+	rows, err := q.db.Query(ctx, listGoalParts, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GoalPart
+	for rows.Next() {
+		var i GoalPart
+		if err := rows.Scan(
+			&i.GoalID,
+			&i.Position,
+			&i.Name,
+			&i.Amount,
+			&i.Confidence,
+			&i.Note,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGoalPrerequisites = `-- name: ListGoalPrerequisites :many
+SELECT p.goal_id, p.planned_cost_id FROM goal_prerequisite p JOIN goal g ON g.id = p.goal_id
+WHERE g.user_id = $1::BIGINT ORDER BY p.goal_id, p.planned_cost_id
+`
+
+func (q *Queries) ListGoalPrerequisites(ctx context.Context, userID int64) ([]GoalPrerequisite, error) {
+	rows, err := q.db.Query(ctx, listGoalPrerequisites, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GoalPrerequisite
+	for rows.Next() {
+		var i GoalPrerequisite
+		if err := rows.Scan(&i.GoalID, &i.PlannedCostID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGoals = `-- name: ListGoals :many
+
+SELECT id, user_id, name, kind, priority, spend_rule, spend_on, advance_amount, advance_on, monthly_cost, pays_shortfall, account_id, registered, borrow_rank, private, status, confidence, note, created_at, updated_at FROM goal WHERE user_id = $1::BIGINT ORDER BY priority, id
+`
+
+// ******************* plan *******************
+func (q *Queries) ListGoals(ctx context.Context, userID int64) ([]Goal, error) {
+	rows, err := q.db.Query(ctx, listGoals, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Goal
+	for rows.Next() {
+		var i Goal
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Name,
+			&i.Kind,
+			&i.Priority,
+			&i.SpendRule,
+			&i.SpendOn,
+			&i.AdvanceAmount,
+			&i.AdvanceOn,
+			&i.MonthlyCost,
+			&i.PaysShortfall,
+			&i.AccountID,
+			&i.Registered,
+			&i.BorrowRank,
+			&i.Private,
+			&i.Status,
+			&i.Confidence,
+			&i.Note,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listHouseholds = `-- name: ListHouseholds :many
 SELECT id, name, guild_id, created_at, updated_at FROM household
 ORDER BY name ASC, id ASC
@@ -2545,6 +3371,30 @@ func (q *Queries) ListLlmMessagesBySessionId(ctx context.Context, sessionID int6
 	return items, nil
 }
 
+const listMatchTiers = `-- name: ListMatchTiers :many
+SELECT income_source_id, up_to_percent, rate FROM match_tier WHERE income_source_id = ANY($1::BIGINT[]) ORDER BY income_source_id, up_to_percent
+`
+
+func (q *Queries) ListMatchTiers(ctx context.Context, ids []int64) ([]MatchTier, error) {
+	rows, err := q.db.Query(ctx, listMatchTiers, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MatchTier
+	for rows.Next() {
+		var i MatchTier
+		if err := rows.Scan(&i.IncomeSourceID, &i.UpToPercent, &i.Rate); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOccurrences = `-- name: ListOccurrences :many
 SELECT planned_cost_id, due_on, moved_to, amount, status, paid_on, paid_at, paid_from_account_id, transaction_id, updated_at FROM planned_cost_occurrence WHERE planned_cost_id = ANY($1::BIGINT[]) ORDER BY planned_cost_id, due_on
 `
@@ -2617,6 +3467,342 @@ func (q *Queries) ListOwnTransactions(ctx context.Context, arg ListOwnTransactio
 			&i.CategoryID,
 			&i.AccountID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPayDeductions = `-- name: ListPayDeductions :many
+SELECT income_source_id, name, per_pay, confidence, note FROM pay_deduction WHERE income_source_id = ANY($1::BIGINT[]) ORDER BY income_source_id, name
+`
+
+func (q *Queries) ListPayDeductions(ctx context.Context, ids []int64) ([]PayDeduction, error) {
+	rows, err := q.db.Query(ctx, listPayDeductions, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PayDeduction
+	for rows.Next() {
+		var i PayDeduction
+		if err := rows.Scan(
+			&i.IncomeSourceID,
+			&i.Name,
+			&i.PerPay,
+			&i.Confidence,
+			&i.Note,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPayrollYearToDate = `-- name: ListPayrollYearToDate :many
+SELECT income_source_id, through_on, gross, cpp, cpp2, ei, retirement, tax_saved, last_year_tax_saved, confidence, note FROM payroll_year_to_date WHERE income_source_id = ANY($1::BIGINT[]) ORDER BY income_source_id, through_on
+`
+
+func (q *Queries) ListPayrollYearToDate(ctx context.Context, ids []int64) ([]PayrollYearToDate, error) {
+	rows, err := q.db.Query(ctx, listPayrollYearToDate, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PayrollYearToDate
+	for rows.Next() {
+		var i PayrollYearToDate
+		if err := rows.Scan(
+			&i.IncomeSourceID,
+			&i.ThroughOn,
+			&i.Gross,
+			&i.Cpp,
+			&i.Cpp2,
+			&i.Ei,
+			&i.Retirement,
+			&i.TaxSaved,
+			&i.LastYearTaxSaved,
+			&i.Confidence,
+			&i.Note,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlanAssumptions = `-- name: ListPlanAssumptions :many
+SELECT user_id, name, value, confidence, note, updated_at FROM plan_assumption WHERE user_id = $1::BIGINT ORDER BY name
+`
+
+func (q *Queries) ListPlanAssumptions(ctx context.Context, userID int64) ([]PlanAssumption, error) {
+	rows, err := q.db.Query(ctx, listPlanAssumptions, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlanAssumption
+	for rows.Next() {
+		var i PlanAssumption
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Name,
+			&i.Value,
+			&i.Confidence,
+			&i.Note,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlanCorrectionsOff = `-- name: ListPlanCorrectionsOff :many
+SELECT name FROM plan_correction_off WHERE user_id = $1::BIGINT ORDER BY name
+`
+
+func (q *Queries) ListPlanCorrectionsOff(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := q.db.Query(ctx, listPlanCorrectionsOff, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlanSnapshotGoals = `-- name: ListPlanSnapshotGoals :many
+SELECT plan_snapshot_id, month, goal_id, balance FROM plan_snapshot_goal WHERE plan_snapshot_id = $1::BIGINT ORDER BY month, goal_id
+`
+
+func (q *Queries) ListPlanSnapshotGoals(ctx context.Context, id int64) ([]PlanSnapshotGoal, error) {
+	rows, err := q.db.Query(ctx, listPlanSnapshotGoals, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlanSnapshotGoal
+	for rows.Next() {
+		var i PlanSnapshotGoal
+		if err := rows.Scan(
+			&i.PlanSnapshotID,
+			&i.Month,
+			&i.GoalID,
+			&i.Balance,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlanSnapshotMonths = `-- name: ListPlanSnapshotMonths :many
+SELECT plan_snapshot_id, month, take_home, spending, chequing, saved, savings_target FROM plan_snapshot_month WHERE plan_snapshot_id = $1::BIGINT ORDER BY month
+`
+
+func (q *Queries) ListPlanSnapshotMonths(ctx context.Context, id int64) ([]PlanSnapshotMonth, error) {
+	rows, err := q.db.Query(ctx, listPlanSnapshotMonths, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlanSnapshotMonth
+	for rows.Next() {
+		var i PlanSnapshotMonth
+		if err := rows.Scan(
+			&i.PlanSnapshotID,
+			&i.Month,
+			&i.TakeHome,
+			&i.Spending,
+			&i.Chequing,
+			&i.Saved,
+			&i.SavingsTarget,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlanSnapshotOutcomes = `-- name: ListPlanSnapshotOutcomes :many
+SELECT plan_snapshot_id, goal_id, name, private, target, funded_month, spent_month, shortfall FROM plan_snapshot_outcome WHERE plan_snapshot_id = $1::BIGINT ORDER BY goal_id
+`
+
+func (q *Queries) ListPlanSnapshotOutcomes(ctx context.Context, id int64) ([]PlanSnapshotOutcome, error) {
+	rows, err := q.db.Query(ctx, listPlanSnapshotOutcomes, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlanSnapshotOutcome
+	for rows.Next() {
+		var i PlanSnapshotOutcome
+		if err := rows.Scan(
+			&i.PlanSnapshotID,
+			&i.GoalID,
+			&i.Name,
+			&i.Private,
+			&i.Target,
+			&i.FundedMonth,
+			&i.SpentMonth,
+			&i.Shortfall,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlanSnapshots = `-- name: ListPlanSnapshots :many
+SELECT id, user_id, name, origin, rough, taken_on, inputs, created_at FROM plan_snapshot WHERE user_id = $1::BIGINT ORDER BY taken_on DESC, id DESC
+`
+
+func (q *Queries) ListPlanSnapshots(ctx context.Context, userID int64) ([]PlanSnapshot, error) {
+	rows, err := q.db.Query(ctx, listPlanSnapshots, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlanSnapshot
+	for rows.Next() {
+		var i PlanSnapshot
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Name,
+			&i.Origin,
+			&i.Rough,
+			&i.TakenOn,
+			&i.Inputs,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlanTransactions = `-- name: ListPlanTransactions :many
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id FROM transaction
+WHERE deleted_at IS NULL
+  AND ((household_id IS NULL AND author_id = $1::BIGINT) OR household_id = ANY($2::BIGINT[]))
+  AND transaction_date >= $3::TIMESTAMPTZ AND transaction_date < $4::TIMESTAMPTZ
+`
+
+type ListPlanTransactionsParams struct {
+	UserID       int64              `json:"userId"`
+	HouseholdIds []int64            `json:"householdIds"`
+	Since        pgtype.Timestamptz `json:"since"`
+	Before       pgtype.Timestamptz `json:"before"`
+}
+
+func (q *Queries) ListPlanTransactions(ctx context.Context, arg ListPlanTransactionsParams) ([]Transaction, error) {
+	rows, err := q.db.Query(ctx, listPlanTransactions,
+		arg.UserID,
+		arg.HouseholdIds,
+		arg.Since,
+		arg.Before,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Transaction
+	for rows.Next() {
+		var i Transaction
+		if err := rows.Scan(
+			&i.ID,
+			&i.Amount,
+			&i.AuthorID,
+			&i.Description,
+			&i.TransactionDate,
+			&i.TransactionID,
+			&i.HouseholdID,
+			&i.Notes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.DeletedByUserID,
+			&i.DeleteReason,
+			&i.CategoryID,
+			&i.AccountID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlanUsers = `-- name: ListPlanUsers :many
+SELECT u.id, ARRAY(SELECT hu.household_id FROM household_user hu WHERE hu.user_id = u.id ORDER BY hu.household_id)::BIGINT[] AS household_ids
+FROM users u
+WHERE EXISTS (SELECT 1 FROM goal g WHERE g.user_id = u.id AND g.status <> 'done')
+ORDER BY u.id
+`
+
+type ListPlanUsersRow struct {
+	ID           int64   `json:"id"`
+	HouseholdIds []int64 `json:"householdIds"`
+}
+
+// Everyone with a goal still to reach, and their households.
+func (q *Queries) ListPlanUsers(ctx context.Context) ([]ListPlanUsersRow, error) {
+	rows, err := q.db.Query(ctx, listPlanUsers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPlanUsersRow
+	for rows.Next() {
+		var i ListPlanUsersRow
+		if err := rows.Scan(&i.ID, &i.HouseholdIds); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2717,6 +3903,67 @@ func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]Planned
 	return items, nil
 }
 
+const listRegisteredLimits = `-- name: ListRegisteredLimits :many
+SELECT user_id, year, amount, confidence, note FROM registered_limit WHERE user_id = $1::BIGINT ORDER BY year
+`
+
+func (q *Queries) ListRegisteredLimits(ctx context.Context, userID int64) ([]RegisteredLimit, error) {
+	rows, err := q.db.Query(ctx, listRegisteredLimits, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RegisteredLimit
+	for rows.Next() {
+		var i RegisteredLimit
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Year,
+			&i.Amount,
+			&i.Confidence,
+			&i.Note,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRegisteredRooms = `-- name: ListRegisteredRooms :many
+SELECT user_id, as_of, amount, withdrawn_this_year, confidence, note FROM registered_room WHERE user_id = $1::BIGINT ORDER BY as_of DESC
+`
+
+func (q *Queries) ListRegisteredRooms(ctx context.Context, userID int64) ([]RegisteredRoom, error) {
+	rows, err := q.db.Query(ctx, listRegisteredRooms, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RegisteredRoom
+	for rows.Next() {
+		var i RegisteredRoom
+		if err := rows.Scan(
+			&i.UserID,
+			&i.AsOf,
+			&i.Amount,
+			&i.WithdrawnThisYear,
+			&i.Confidence,
+			&i.Note,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRepeatingCosts = `-- name: ListRepeatingCosts :many
 SELECT id, user_id, name, kind, amount, varies, first_due_on, every_count, every_unit, save_up, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at FROM planned_cost
 WHERE every_count IS NOT NULL AND category_id IS NOT NULL
@@ -2758,6 +4005,230 @@ func (q *Queries) ListRepeatingCosts(ctx context.Context, arg ListRepeatingCosts
 			&i.BudgetMonthOffset,
 			&i.Notes,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSalaryRates = `-- name: ListSalaryRates :many
+SELECT income_source_id, effective_on, annual, confidence, note FROM salary_rate WHERE income_source_id = ANY($1::BIGINT[]) ORDER BY income_source_id, effective_on
+`
+
+func (q *Queries) ListSalaryRates(ctx context.Context, ids []int64) ([]SalaryRate, error) {
+	rows, err := q.db.Query(ctx, listSalaryRates, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SalaryRate
+	for rows.Next() {
+		var i SalaryRate
+		if err := rows.Scan(
+			&i.IncomeSourceID,
+			&i.EffectiveOn,
+			&i.Annual,
+			&i.Confidence,
+			&i.Note,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScenarios = `-- name: ListScenarios :many
+SELECT id, user_id, name, note, changes, created_at, updated_at FROM scenario WHERE user_id = $1::BIGINT ORDER BY id
+`
+
+func (q *Queries) ListScenarios(ctx context.Context, userID int64) ([]Scenario, error) {
+	rows, err := q.db.Query(ctx, listScenarios, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Scenario
+	for rows.Next() {
+		var i Scenario
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Name,
+			&i.Note,
+			&i.Changes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSpendingRiseRates = `-- name: ListSpendingRiseRates :many
+SELECT r.spending_rise_id, r.from_year, r.percent, r.confidence, r.note FROM spending_rise_rate r JOIN spending_rise s ON s.id = r.spending_rise_id
+WHERE s.user_id = $1::BIGINT ORDER BY r.spending_rise_id, r.from_year
+`
+
+func (q *Queries) ListSpendingRiseRates(ctx context.Context, userID int64) ([]SpendingRiseRate, error) {
+	rows, err := q.db.Query(ctx, listSpendingRiseRates, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SpendingRiseRate
+	for rows.Next() {
+		var i SpendingRiseRate
+		if err := rows.Scan(
+			&i.SpendingRiseID,
+			&i.FromYear,
+			&i.Percent,
+			&i.Confidence,
+			&i.Note,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSpendingRises = `-- name: ListSpendingRises :many
+SELECT id, user_id, category_id, anniversary_month, first_year FROM spending_rise WHERE user_id = $1::BIGINT ORDER BY category_id NULLS LAST
+`
+
+func (q *Queries) ListSpendingRises(ctx context.Context, userID int64) ([]SpendingRise, error) {
+	rows, err := q.db.Query(ctx, listSpendingRises, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SpendingRise
+	for rows.Next() {
+		var i SpendingRise
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.CategoryID,
+			&i.AnniversaryMonth,
+			&i.FirstYear,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaxBrackets = `-- name: ListTaxBrackets :many
+SELECT year, schedule, threshold, rate, frozen FROM tax_bracket ORDER BY year, schedule, threshold
+`
+
+func (q *Queries) ListTaxBrackets(ctx context.Context) ([]TaxBracket, error) {
+	rows, err := q.db.Query(ctx, listTaxBrackets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TaxBracket
+	for rows.Next() {
+		var i TaxBracket
+		if err := rows.Scan(
+			&i.Year,
+			&i.Schedule,
+			&i.Threshold,
+			&i.Rate,
+			&i.Frozen,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaxHealthPremiums = `-- name: ListTaxHealthPremiums :many
+SELECT year, over_income, base, rate, maximum FROM tax_health_premium ORDER BY year, over_income
+`
+
+func (q *Queries) ListTaxHealthPremiums(ctx context.Context) ([]TaxHealthPremium, error) {
+	rows, err := q.db.Query(ctx, listTaxHealthPremiums)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TaxHealthPremium
+	for rows.Next() {
+		var i TaxHealthPremium
+		if err := rows.Scan(
+			&i.Year,
+			&i.OverIncome,
+			&i.Base,
+			&i.Rate,
+			&i.Maximum,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaxYears = `-- name: ListTaxYears :many
+SELECT year, cpp_rate, cpp_base_rate, cpp_exemption, cpp_maximum, ympe, cpp2_rate, cpp2_maximum, yampe, ei_rate, ei_maximum, ei_insurable, employment_amount, federal_basic_amount, provincial_basic_amount, source_url FROM tax_year ORDER BY year
+`
+
+func (q *Queries) ListTaxYears(ctx context.Context) ([]TaxYear, error) {
+	rows, err := q.db.Query(ctx, listTaxYears)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TaxYear
+	for rows.Next() {
+		var i TaxYear
+		if err := rows.Scan(
+			&i.Year,
+			&i.CppRate,
+			&i.CppBaseRate,
+			&i.CppExemption,
+			&i.CppMaximum,
+			&i.Ympe,
+			&i.Cpp2Rate,
+			&i.Cpp2Maximum,
+			&i.Yampe,
+			&i.EiRate,
+			&i.EiMaximum,
+			&i.EiInsurable,
+			&i.EmploymentAmount,
+			&i.FederalBasicAmount,
+			&i.ProvincialBasicAmount,
+			&i.SourceUrl,
 		); err != nil {
 			return nil, err
 		}
@@ -3124,6 +4595,96 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 	return items, nil
 }
 
+const listVisiblePayrolls = `-- name: ListVisiblePayrolls :many
+SELECT p.income_source_id, p.retirement_percent, p.retirement_from, p.tax_at_source, p.refund_month, p.withholding_scale, p.shared_household_id, p.confidence, p.note, p.updated_at, s.id, s.user_id, s.name, s.pattern, s.anchor_on, s.second_day, s.amount, s.ends_on, s.created_at FROM payroll p JOIN income_source s ON s.id = p.income_source_id
+WHERE s.user_id = $1::BIGINT OR p.shared_household_id = ANY($2::BIGINT[])
+ORDER BY s.id
+`
+
+type ListVisiblePayrollsParams struct {
+	UserID       int64   `json:"userId"`
+	HouseholdIds []int64 `json:"householdIds"`
+}
+
+type ListVisiblePayrollsRow struct {
+	Payroll      Payroll      `json:"payroll"`
+	IncomeSource IncomeSource `json:"incomeSource"`
+}
+
+// The user's own, and those shared with one of the user's households.
+func (q *Queries) ListVisiblePayrolls(ctx context.Context, arg ListVisiblePayrollsParams) ([]ListVisiblePayrollsRow, error) {
+	rows, err := q.db.Query(ctx, listVisiblePayrolls, arg.UserID, arg.HouseholdIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListVisiblePayrollsRow
+	for rows.Next() {
+		var i ListVisiblePayrollsRow
+		if err := rows.Scan(
+			&i.Payroll.IncomeSourceID,
+			&i.Payroll.RetirementPercent,
+			&i.Payroll.RetirementFrom,
+			&i.Payroll.TaxAtSource,
+			&i.Payroll.RefundMonth,
+			&i.Payroll.WithholdingScale,
+			&i.Payroll.SharedHouseholdID,
+			&i.Payroll.Confidence,
+			&i.Payroll.Note,
+			&i.Payroll.UpdatedAt,
+			&i.IncomeSource.ID,
+			&i.IncomeSource.UserID,
+			&i.IncomeSource.Name,
+			&i.IncomeSource.Pattern,
+			&i.IncomeSource.AnchorOn,
+			&i.IncomeSource.SecondDay,
+			&i.IncomeSource.Amount,
+			&i.IncomeSource.EndsOn,
+			&i.IncomeSource.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listYearlyRefunds = `-- name: ListYearlyRefunds :many
+SELECT id, user_id, name, month, amount, phase_out, confidence, note FROM yearly_refund WHERE user_id = $1::BIGINT ORDER BY id
+`
+
+func (q *Queries) ListYearlyRefunds(ctx context.Context, userID int64) ([]YearlyRefund, error) {
+	rows, err := q.db.Query(ctx, listYearlyRefunds, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []YearlyRefund
+	for rows.Next() {
+		var i YearlyRefund
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Name,
+			&i.Month,
+			&i.Amount,
+			&i.PhaseOut,
+			&i.Confidence,
+			&i.Note,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockBudgetForUpdate = `-- name: LockBudgetForUpdate :one
 SELECT id FROM budget
 WHERE id = $1::BIGINT
@@ -3156,6 +4717,22 @@ SELECT id FROM users WHERE id = $1::BIGINT FOR NO KEY UPDATE
 func (q *Queries) LockCashSettings(ctx context.Context, userID int64) error {
 	_, err := q.db.Exec(ctx, lockCashSettings, userID)
 	return err
+}
+
+const lockGoal = `-- name: LockGoal :one
+SELECT id FROM goal WHERE id = $1 AND user_id = $2 FOR UPDATE
+`
+
+type LockGoalParams struct {
+	ID     int64 `json:"id"`
+	UserID int64 `json:"userId"`
+}
+
+func (q *Queries) LockGoal(ctx context.Context, arg LockGoalParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lockGoal, arg.ID, arg.UserID)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const lockIncomeSources = `-- name: LockIncomeSources :exec
@@ -3610,6 +5187,61 @@ func (q *Queries) UpdateCategory(ctx context.Context, arg UpdateCategoryParams) 
 	return i, err
 }
 
+const updateGoal = `-- name: UpdateGoal :execrows
+UPDATE goal SET name = $3, kind = $4, priority = $5, spend_rule = $6, spend_on = $7, advance_amount = $8,
+    advance_on = $9, monthly_cost = $10, pays_shortfall = $11, account_id = $12, registered = $13,
+    borrow_rank = $14, private = $15, status = $16, confidence = $17, note = $18, updated_at = CURRENT_TIMESTAMP
+WHERE id = $1 AND user_id = $2
+`
+
+type UpdateGoalParams struct {
+	ID            int64          `json:"id"`
+	UserID        int64          `json:"userId"`
+	Name          string         `json:"name"`
+	Kind          string         `json:"kind"`
+	Priority      int32          `json:"priority"`
+	SpendRule     *string        `json:"spendRule"`
+	SpendOn       pgtype.Date    `json:"spendOn"`
+	AdvanceAmount pgtype.Numeric `json:"advanceAmount"`
+	AdvanceOn     pgtype.Date    `json:"advanceOn"`
+	MonthlyCost   pgtype.Numeric `json:"monthlyCost"`
+	PaysShortfall bool           `json:"paysShortfall"`
+	AccountID     *int64         `json:"accountId"`
+	Registered    bool           `json:"registered"`
+	BorrowRank    *int16         `json:"borrowRank"`
+	Private       bool           `json:"private"`
+	Status        string         `json:"status"`
+	Confidence    string         `json:"confidence"`
+	Note          string         `json:"note"`
+}
+
+func (q *Queries) UpdateGoal(ctx context.Context, arg UpdateGoalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateGoal,
+		arg.ID,
+		arg.UserID,
+		arg.Name,
+		arg.Kind,
+		arg.Priority,
+		arg.SpendRule,
+		arg.SpendOn,
+		arg.AdvanceAmount,
+		arg.AdvanceOn,
+		arg.MonthlyCost,
+		arg.PaysShortfall,
+		arg.AccountID,
+		arg.Registered,
+		arg.BorrowRank,
+		arg.Private,
+		arg.Status,
+		arg.Confidence,
+		arg.Note,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateIncomeSource = `-- name: UpdateIncomeSource :execrows
 UPDATE income_source
 SET name = $1::VARCHAR, pattern = $2::VARCHAR, anchor_on = $3::DATE,
@@ -3709,6 +5341,32 @@ func (q *Queries) UpdatePlannedCost(ctx context.Context, arg UpdatePlannedCostPa
 		arg.Notes,
 		arg.ID,
 		arg.UserID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateScenario = `-- name: UpdateScenario :execrows
+UPDATE scenario SET name = $3, note = $4, changes = $5, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND user_id = $2
+`
+
+type UpdateScenarioParams struct {
+	ID      int64  `json:"id"`
+	UserID  int64  `json:"userId"`
+	Name    string `json:"name"`
+	Note    string `json:"note"`
+	Changes []byte `json:"changes"`
+}
+
+func (q *Queries) UpdateScenario(ctx context.Context, arg UpdateScenarioParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateScenario,
+		arg.ID,
+		arg.UserID,
+		arg.Name,
+		arg.Note,
+		arg.Changes,
 	)
 	if err != nil {
 		return 0, err
@@ -3888,4 +5546,111 @@ func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, e
 		&i.WhatsappID,
 	)
 	return i, err
+}
+
+const upsertGoalFollowCost = `-- name: UpsertGoalFollowCost :one
+INSERT INTO goal_follow_cost (user_id, goal_id, name, amount, months_after, not_before, confidence, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (goal_id, lower(name)) DO UPDATE SET name = EXCLUDED.name, amount = EXCLUDED.amount,
+    months_after = EXCLUDED.months_after, not_before = EXCLUDED.not_before,
+    confidence = EXCLUDED.confidence, note = EXCLUDED.note
+RETURNING id
+`
+
+type UpsertGoalFollowCostParams struct {
+	UserID      int64          `json:"userId"`
+	GoalID      int64          `json:"goalId"`
+	Name        string         `json:"name"`
+	Amount      pgtype.Numeric `json:"amount"`
+	MonthsAfter int32          `json:"monthsAfter"`
+	NotBefore   pgtype.Date    `json:"notBefore"`
+	Confidence  string         `json:"confidence"`
+	Note        string         `json:"note"`
+}
+
+func (q *Queries) UpsertGoalFollowCost(ctx context.Context, arg UpsertGoalFollowCostParams) (int64, error) {
+	row := q.db.QueryRow(ctx, upsertGoalFollowCost,
+		arg.UserID,
+		arg.GoalID,
+		arg.Name,
+		arg.Amount,
+		arg.MonthsAfter,
+		arg.NotBefore,
+		arg.Confidence,
+		arg.Note,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const upsertPayroll = `-- name: UpsertPayroll :exec
+INSERT INTO payroll (income_source_id, retirement_percent, retirement_from, tax_at_source, refund_month,
+    withholding_scale, shared_household_id, confidence, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (income_source_id) DO UPDATE SET retirement_percent = EXCLUDED.retirement_percent,
+    retirement_from = EXCLUDED.retirement_from, tax_at_source = EXCLUDED.tax_at_source,
+    refund_month = EXCLUDED.refund_month, withholding_scale = EXCLUDED.withholding_scale,
+    shared_household_id = EXCLUDED.shared_household_id, confidence = EXCLUDED.confidence, note = EXCLUDED.note,
+    updated_at = CURRENT_TIMESTAMP
+`
+
+type UpsertPayrollParams struct {
+	IncomeSourceID    int64          `json:"incomeSourceId"`
+	RetirementPercent pgtype.Numeric `json:"retirementPercent"`
+	RetirementFrom    pgtype.Date    `json:"retirementFrom"`
+	TaxAtSource       bool           `json:"taxAtSource"`
+	RefundMonth       *int16         `json:"refundMonth"`
+	WithholdingScale  pgtype.Numeric `json:"withholdingScale"`
+	SharedHouseholdID *int64         `json:"sharedHouseholdId"`
+	Confidence        string         `json:"confidence"`
+	Note              string         `json:"note"`
+}
+
+func (q *Queries) UpsertPayroll(ctx context.Context, arg UpsertPayrollParams) error {
+	_, err := q.db.Exec(ctx, upsertPayroll,
+		arg.IncomeSourceID,
+		arg.RetirementPercent,
+		arg.RetirementFrom,
+		arg.TaxAtSource,
+		arg.RefundMonth,
+		arg.WithholdingScale,
+		arg.SharedHouseholdID,
+		arg.Confidence,
+		arg.Note,
+	)
+	return err
+}
+
+const upsertYearlyRefund = `-- name: UpsertYearlyRefund :one
+INSERT INTO yearly_refund (user_id, name, month, amount, phase_out, confidence, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (user_id, lower(name)) DO UPDATE SET name = EXCLUDED.name, month = EXCLUDED.month,
+    amount = EXCLUDED.amount, phase_out = EXCLUDED.phase_out, confidence = EXCLUDED.confidence, note = EXCLUDED.note
+RETURNING id
+`
+
+type UpsertYearlyRefundParams struct {
+	UserID     int64          `json:"userId"`
+	Name       string         `json:"name"`
+	Month      int16          `json:"month"`
+	Amount     pgtype.Numeric `json:"amount"`
+	PhaseOut   pgtype.Numeric `json:"phaseOut"`
+	Confidence string         `json:"confidence"`
+	Note       string         `json:"note"`
+}
+
+func (q *Queries) UpsertYearlyRefund(ctx context.Context, arg UpsertYearlyRefundParams) (int64, error) {
+	row := q.db.QueryRow(ctx, upsertYearlyRefund,
+		arg.UserID,
+		arg.Name,
+		arg.Month,
+		arg.Amount,
+		arg.PhaseOut,
+		arg.Confidence,
+		arg.Note,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }

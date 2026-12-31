@@ -37,3 +37,11 @@ make verify-generated  # verify committed templ output
 Local Compose defaults the owner IDs to `1` and timezone to `America/Toronto`; override them through environment variables when your seed data differs. Compiled CSS and `.tools/tailwindcss` are generated artifacts and are not committed.
 
 JetBrains Mono is committed under `internal/webui/assets/fonts/` (SIL Open Font License) and served from the same origin, so the dashboard makes no third-party requests. Only the Latin subset is included; other scripts fall back to the system monospace font.
+
+## Goals and forecast
+
+`/forecast` shows the default user's goals and where the stored plan leads. It reads and never writes. Scenario, corrections and what-if settings live only in the query string, are bounded on the server, and can be bookmarked. Without JavaScript the form's Update button does what dragging does. A setting in the address is explicit, even when it equals the plan's, and overrides the chosen scenario; a missing one leaves the scenario as it is. Sliders start at the chosen scenario's values.
+
+Private goals show as "Private goal" with no amounts, and are not drawn. A scenario whose name contains a private goal's name is numbered instead. Totals such as the chequing balance still include them.
+
+When a forecast was saved before, a panel compares the latest one with today's: when each goal is funded then and now, and what changed in the plan. What-ifs do not change it.

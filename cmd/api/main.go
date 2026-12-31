@@ -17,6 +17,7 @@ import (
 	appcash "rdmm404/voltr-finance/internal/app/cash"
 	appcategories "rdmm404/voltr-finance/internal/app/categories"
 	apphouseholds "rdmm404/voltr-finance/internal/app/households"
+	appplan "rdmm404/voltr-finance/internal/app/plan"
 	apptransactions "rdmm404/voltr-finance/internal/app/transactions"
 	appusers "rdmm404/voltr-finance/internal/app/users"
 	"rdmm404/voltr-finance/internal/database"
@@ -26,6 +27,7 @@ import (
 	cashpostgres "rdmm404/voltr-finance/internal/postgres/cash"
 	categorypostgres "rdmm404/voltr-finance/internal/postgres/categories"
 	householdpostgres "rdmm404/voltr-finance/internal/postgres/households"
+	planpostgres "rdmm404/voltr-finance/internal/postgres/plan"
 	transactionpostgres "rdmm404/voltr-finance/internal/postgres/transactions"
 	userpostgres "rdmm404/voltr-finance/internal/postgres/users"
 	"rdmm404/voltr-finance/internal/server"
@@ -85,11 +87,14 @@ func run(ctx context.Context, cfg config) error {
 		accountKeeper{cashService},
 	)
 	budgetService := appbudgets.NewService(budgetpostgres.NewRepository(pool))
+	planService := appplan.NewService(planpostgres.NewRepository(pool), time.Now)
 
-	httpServer, err := server.New(cfg.API, cfg.UI, transactionService, userService, householdService, categoryService, budgetService, cashService)
+	httpServer, err := server.New(cfg.API, cfg.UI, transactionService, userService, householdService, categoryService, budgetService, cashService, planService)
 	if err != nil {
 		return fmt.Errorf("configure HTTP server: %w", err)
 	}
+
+	go saveMonthly(ctx, planService)
 
 	result := make(chan error, 1)
 	go func() {
@@ -114,6 +119,27 @@ func run(ctx context.Context, cfg config) error {
 			return err
 		}
 		return nil
+	}
+}
+
+// saveMonthly keeps one forecast a month to compare later ones with. Asking often
+// costs one small query a user, and a failure is only tried again.
+func saveMonthly(ctx context.Context, plans *appplan.Service) {
+	ticker := time.NewTicker(6 * time.Hour)
+	defer ticker.Stop()
+	for {
+		saved, err := plans.SaveMonthly(ctx)
+		switch {
+		case err != nil && ctx.Err() == nil:
+			slog.Error("save monthly forecasts", "error", err)
+		case saved > 0:
+			slog.Info("saved monthly forecasts", "count", saved)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 
