@@ -3,7 +3,6 @@ package cash
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -24,8 +23,9 @@ const (
 //   - an account holds its opening balance and everything recorded on it since;
 //   - when a record can be read two ways, the reading with the lower answer wins
 //     or a warning says so;
-//   - a bill or subscription is paid when a transaction of its name, amount and
-//     date says so. Any other likely match only asks;
+//   - only transactions pay a cost: those a person linked, and for a bill or
+//     subscription those of its name, amount and date. Any other likely match
+//     only asks;
 //   - money is subtracted once. A budget line holds a cost planned in it, so only
 //     the uncovered rest is a planned cost.
 func Calculate(snapshot Snapshot, now time.Time) Position {
@@ -53,8 +53,10 @@ type calculation struct {
 	p        Position
 
 	dues  []*due
-	used  map[int64]bool    // transactions that are some cost's payment
+	pays  map[int64]*due    // the cost each transaction pays, for those that do
 	moves map[int64][]entry // by account
+
+	months map[int64]Date // the budget month of each transaction linked to a cost
 
 	lines  []*line
 	events []movement // projected
@@ -75,13 +77,13 @@ type movement struct {
 
 func newCalculation(in Snapshot, now time.Time) *calculation {
 	today := DateOf(now)
-	c := &calculation{in: in, now: now, today: today, monthEnd: today.MonthEnd(), used: map[int64]bool{}}
+	c := &calculation{in: in, now: now, today: today, monthEnd: today.MonthEnd(), pays: map[int64]*due{}, months: map[int64]Date{}}
 	c.horizon = max(c.monthEnd, today.AddDays(in.Settings.HorizonDays))
 	c.until = max(c.horizon, today.AddDays(projectionDays-1))
 	c.p = Position{
 		Status: StatusOK, Reasons: []Notice{}, Warnings: []Notice{}, Today: today, Horizon: c.horizon,
 		Accounts: nonNil(slices.Clone(in.Accounts)), CompleteThrough: in.CompleteThrough, Settings: in.Settings,
-		Pays: []PayItem{}, SetAsides: []SetAsideItem{}, Costs: []CostItem{}, BudgetLines: []LineItem{},
+		Pays: []PayItem{}, Costs: []CostItem{}, BudgetLines: []LineItem{},
 		Unmapped: []Transaction{}, Unassigned: []Transaction{}, SavedForBills: []SavedBill{},
 	}
 	c.p.Totals.CushionCents = in.Settings.CushionCents
@@ -163,57 +165,76 @@ func (c *calculation) accounts() {
 	}
 }
 
-// tracked is the day the first of chequing and the cards was opened: from then
-// on, spending has to name an account.
-func (c *calculation) tracked() Date {
-	first := Date("")
+// tracked is when the first and the last of chequing and the cards were opened.
+// From the first on, spending should name an account; after the last it has to.
+func (c *calculation) tracked() (first, last Date) {
 	for _, a := range c.p.Accounts {
-		if o := a.Opening(); o != nil && a.spends() && (first == "" || DateOf(o.AsOf) < first) {
-			first = DateOf(o.AsOf)
+		o := a.Opening()
+		if o == nil || !a.spends() {
+			continue
 		}
+		day := DateOf(o.AsOf)
+		if first == "" || day < first {
+			first = day
+		}
+		last = max(last, day)
 	}
-	return first
+	return first, last
 }
 
 // unassigned takes off the user's spending that names no account. Money that
-// came in without one is not added.
+// came in without one is not added. Until the last account was added, spending
+// without one may have used an account that was not here yet, so it is taken to
+// be in that account's opening balance.
 func (c *calculation) unassigned() {
-	first := c.tracked()
+	first, last := c.tracked()
 	if first == "" {
 		return
 	}
-	claimed := map[int64]bool{}
-	for _, d := range c.dues {
-		if d.o.Status == Paid && d.payment != nil && d.payer != nil && d.movesMoney(c.in.UserID) {
-			claimed[d.payment.ID] = true // counted where the cost was paid from
-		}
-	}
-	var onOpening int64
+	var inOpening int64
 	for _, t := range c.in.Transactions {
-		if t.AuthorID != c.in.UserID || t.AccountID != nil || claimed[t.ID] {
+		if t.AuthorID != c.in.UserID || t.AccountID != nil {
 			continue
 		}
 		switch day := DateOf(t.At); {
-		case day == first && t.AmountCents > 0:
+		case day > last:
+			c.p.Unassigned = append(c.p.Unassigned, t)
+			c.p.Totals.UnassignedCents += max(t.AmountCents, 0)
+		case t.AmountCents <= 0:
+		case day == first:
+			// Logged after the opening was read, it may not be in it.
 			for _, a := range c.p.Accounts {
 				if o := a.Opening(); o != nil && DateOf(o.AsOf) == day && t.RecordedAt.After(o.RecordedAt) {
-					onOpening += t.AmountCents
+					inOpening += t.AmountCents
 					break
 				}
 			}
-		case day > first:
-			c.p.Unassigned = append(c.p.Unassigned, t)
-			c.p.Totals.UnassignedCents += max(t.AmountCents, 0)
+		case day > first && !c.agreedSince(day):
+			inOpening += t.AmountCents
 		}
 	}
 	if n := len(c.p.Unassigned); n > 0 {
 		c.warn(Notice{Code: CodeNoAccount, AmountCents: c.p.Totals.UnassignedCents},
 			"%d of your transactions name no account, so their spending (%s) is taken off: say which account each used", n, money(c.p.Totals.UnassignedCents))
 	}
-	if onOpening > 0 {
-		c.warn(Notice{Code: CodeOpeningDay, Date: first, AmountCents: onOpening},
-			"%s logged for %s names no account and is taken to be in the opening balance: name the account if it came after", money(onOpening), first)
+	if inOpening > 0 {
+		c.warn(Notice{Code: CodeOpeningDay, Date: last, AmountCents: inOpening},
+			"%s logged up to %s names no account and is taken to be in an opening balance: name the account if it came after", money(inOpening), last)
 	}
+}
+
+// agreedSince reports that every account open on a day has matched the bank
+// since, so nothing spent from one of them that day is missing.
+func (c *calculation) agreedSince(day Date) bool {
+	for _, a := range c.p.Accounts {
+		if o := a.Opening(); o == nil || !a.spends() || DateOf(o.AsOf) > day {
+			continue
+		}
+		if a.LastCheck == nil || a.LastCheck.Kind != Check || DateOf(a.LastCheck.AsOf) <= day || a.DifferenceCents != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *calculation) checkpoint() {
@@ -249,15 +270,14 @@ func (c *calculation) budgetLines() {
 				categories: l.CategoryIDs,
 			}
 			for _, t := range c.in.Transactions {
-				if c.ownedBy(t, budget.HouseholdID) && t.CategoryID != nil && slices.Contains(l.CategoryIDs, *t.CategoryID) &&
-					DateOf(t.At).MonthStart() == month {
+				if c.ownedBy(t, budget.HouseholdID) && t.CategoryID != nil && slices.Contains(l.CategoryIDs, *t.CategoryID) && c.budgetMonth(t) == month {
 					item.SpentCents += t.AmountCents
 				}
 			}
 			c.lines = append(c.lines, item)
 		}
 		for _, t := range c.in.Transactions {
-			if c.ownedBy(t, budget.HouseholdID) && DateOf(t.At).MonthStart() == month &&
+			if c.ownedBy(t, budget.HouseholdID) && c.budgetMonth(t) == month &&
 				(t.CategoryID == nil || !slices.Contains(mapped, *t.CategoryID)) {
 				c.p.Unmapped = append(c.p.Unmapped, t)
 			}
@@ -268,10 +288,25 @@ func (c *calculation) budgetLines() {
 	}
 }
 
+// budgetMonth is the month a transaction counts in: for a payment the one its
+// cost is budgeted in, whatever day the money left, else its own.
+func (c *calculation) budgetMonth(t Transaction) Date {
+	if month := c.months[t.ID]; month != "" {
+		return month
+	}
+	if d := c.pays[t.ID]; d != nil && d.budgetMonth != "" {
+		return d.budgetMonth
+	}
+	return DateOf(t.At).MonthStart()
+}
+
 // ownedBy follows the budget report: a household's spending, or personal spending
 // of the user. What savings paid for did not use up a line.
 func (c *calculation) ownedBy(t Transaction, household *int64) bool {
 	if a := c.account(t.AccountID); a != nil && !a.spends() {
+		return false
+	}
+	if d := c.pays[t.ID]; d != nil && d.item.FromSavings && t.AccountID == nil {
 		return false
 	}
 	return sameID(t.HouseholdID, household) && (household != nil || t.AuthorID == c.in.UserID)
@@ -287,31 +322,22 @@ func (c *calculation) lineFor(household, category *int64) *line {
 }
 
 func (l *line) room() int64 {
-	return max(l.AllocationCents-l.SpentCents-l.PaidUnloggedCents-l.covered, 0)
+	return max(l.AllocationCents-l.SpentCents-l.covered, 0)
 }
 
-// ---- pay and set-asides ----
+// ---- pay ----
 
 func (c *calculation) pay() {
 	for _, source := range c.in.Sources {
-		from := c.today.AddMonths(-2)
-		for _, rule := range source.Rules {
-			from = min(from, rule.StartsOn)
-		}
-		ordinal, month := 0, Date("")
-		for _, pay := range pays(source, from, c.until) {
-			if pay.PayOn.MonthStart() != month {
-				month, ordinal = pay.PayOn.MonthStart(), 0
-			}
-			ordinal++
+		for _, pay := range pays(source, c.today.AddMonths(-2), c.until) {
 			if !pay.beforeAnchor {
-				c.onePay(source, pay.Paycheque, ordinal)
+				c.onePay(source, pay.Paycheque)
 			}
 		}
 	}
 }
 
-func (c *calculation) onePay(source IncomeSource, pay Paycheque, ordinal int) {
+func (c *calculation) onePay(source IncomeSource, pay Paycheque) {
 	item := PayItem{IncomeSourceID: source.ID, Source: source.Name, PayOn: pay.PayOn, Date: pay.PayOn, AmountCents: source.AmountCents, State: PayUnknown}
 	if pay.ExpectedCents != nil {
 		item.AmountCents = *pay.ExpectedCents
@@ -322,15 +348,15 @@ func (c *calculation) onePay(source IncomeSource, pay Paycheque, ordinal int) {
 		opened = DateOf(a.Opening().AsOf)
 	}
 
-	if pay.ReceivedOn != "" {
-		item.Received, item.Date = true, pay.ReceivedOn
+	if on := pay.ReceivedOn(); on != "" {
+		item.Received, item.Date = true, on
 		if pay.ReceivedCents != nil {
 			item.AmountCents = *pay.ReceivedCents
 		}
 		if opened != "" {
 			item.State = PayInBalance
 		}
-		if t := c.credit(item.Date, item.AmountCents); t != nil && pay.ReceivedOn >= opened {
+		if t := c.credit(item.Date, item.AmountCents); t != nil && on >= opened {
 			about.Code, about.TransactionID = CodePayMayHaveLanded, t.ID
 			c.warn(about, "%s logged into chequing on %s looks like the %s pay that is marked received: delete it if it is", money(-t.AmountCents), DateOf(t.At), source.Name)
 		}
@@ -374,7 +400,6 @@ func (c *calculation) onePay(source IncomeSource, pay Paycheque, ordinal int) {
 	if item.Date <= c.until && (item.CountedCents != 0 || item.State == PayUnknown || item.Date >= c.today.MonthStart()) {
 		c.p.Pays = append(c.p.Pays, item)
 	}
-	c.setAside(source, pay, ordinal, item)
 }
 
 // waitingPay counts a due pay as still coming. It is expected today, except on
@@ -417,391 +442,25 @@ func (c *calculation) looksLanded(item PayItem) bool {
 	return c.credit(item.PayOn, item.AmountCents) != nil || mostOf(c.chequing().DifferenceCents, item.AmountCents)
 }
 
-func (c *calculation) setAside(source IncomeSource, pay Paycheque, ordinal int, of PayItem) {
-	amount := setAsideAmount(source, pay, ordinal, of.AmountCents)
-	if amount == 0 {
-		return
-	}
-	item := SetAsideItem{IncomeSourceID: source.ID, Source: source.Name, PayOn: pay.PayOn, AmountCents: amount, MovedOn: pay.MovedOn}
-	// What a transfer took has already left chequing.
-	left := max(amount-pay.MovedCents, 0)
-	leaves := max(of.Date, c.today)
-	if of.Waiting {
-		leaves = c.today.AddDays(1) // when the pay is expected
-	}
-	switch {
-	case of.Date <= c.monthEnd:
-		item.CountedCents = left
-		c.p.Totals.SetAsideCents += left
-		c.project(leaves, -left)
-	case of.Date <= c.until:
-		if of.Date <= c.horizon {
-			c.p.Totals.SetAsideAfterMonthEndCents += left // information only
-		}
-		c.project(leaves, -left)
-	default:
-		return
-	}
-	// How much of an unmarked pay is set aside can depend on what it came to.
-	if item.CountedCents != 0 && of.State == PayAssumed && setAsideAmount(source, pay, ordinal, of.AmountCents+1) > amount {
-		c.warn(Notice{Code: CodeSetAsideUnsure, IncomeSourceID: source.ID, Date: pay.PayOn},
-			"the set-aside from the %s pay due %s uses the expected amount, so free to spend may be too high: mark it received with its amount", source.Name, pay.PayOn)
-	}
-	if item.CountedCents != 0 || of.Date >= c.today.MonthStart() {
-		c.p.SetAsides = append(c.p.SetAsides, item)
-	}
-}
-
-// setAsideAmount is the one-off choice for a pay, else what the rules add up to,
-// never more than the pay.
-func setAsideAmount(source IncomeSource, pay Paycheque, ordinal int, payCents int64) int64 {
-	if pay.SetAsideCents != nil {
-		return *pay.SetAsideCents
-	}
-	var amount int64
-	for _, rule := range source.Rules {
-		if (rule.PayOfMonth != nil && *rule.PayOfMonth != ordinal) || pay.PayOn < rule.StartsOn || (rule.EndsOn != "" && pay.PayOn > rule.EndsOn) {
-			continue
-		}
-		share := payCents
-		if rule.AmountCents != nil {
-			share = *rule.AmountCents
-		}
-		amount = min(amount+share, payCents)
-	}
-	return amount
-}
-
-// setAsideFor is setAsideAmount for a caller that has not numbered the pays.
-func setAsideFor(source IncomeSource, pay Paycheque) int64 {
-	ordinal := 1
-	for _, other := range pays(source, pay.PayOn, pay.PayOn) {
-		if other.PayOn.MonthStart() == pay.PayOn.MonthStart() && other.PayOn < pay.PayOn {
-			ordinal++
-		}
-	}
-	amount := source.AmountCents
-	switch {
-	case pay.ReceivedCents != nil:
-		amount = *pay.ReceivedCents
-	case pay.ExpectedCents != nil:
-		amount = *pay.ExpectedCents
-	}
-	return setAsideAmount(source, pay, ordinal, amount)
-}
-
-// ---- planned costs ----
-
-type due struct {
-	cost        PlannedCost
-	o           Occurrence
-	item        CostItem
-	budgetMonth Date     // empty when no budget plans for it
-	payer       *Account // nil when what was named is closed
-	payment     *Transaction
-	// guessed is a payment picked here by its amount, not linked by a person or
-	// recognised by name.
-	guessed bool
-}
-
-func (c *calculation) listDues() []*due {
-	var dues []*due
-	for _, cost := range c.in.Costs {
-		for _, o := range occurrences(cost, c.until) {
-			d := &due{cost: cost, o: o, item: CostItem{
-				PlannedCostID: cost.ID, Name: cost.Name, Kind: cost.Kind, DueOn: o.DueOn, Date: o.DueOn, AmountCents: amountOf(cost, o),
-				Status: o.Status, PaidOn: o.PaidOn, TransactionID: o.TransactionID, Varies: cost.Varies,
-			}}
-			if o.MovedTo != "" {
-				d.item.Date = o.MovedTo
-			}
-			if cost.CategoryID != nil {
-				d.budgetMonth = o.DueOn.AddMonths(cost.BudgetMonthOffset)
-			}
-			payer := o.PaidFromAccountID
-			if payer == nil {
-				payer = cost.PaidFromAccountID
-			}
-			d.item.PaidFromAccountID = payer
-			account := c.account(payer)
-			if payer == nil {
-				account = c.chequing()
-			}
-			if account != nil {
-				d.payer = &account.Account
-				d.item.FromSavings = !account.spends()
-			}
-			dues = append(dues, d)
-		}
-	}
-	slices.SortStableFunc(dues, func(a, b *due) int { return compareDates(a.item.Date, b.item.Date) })
-	return dues
-}
-
-// match finds the transactions behind the costs: those a person linked, then for
-// bills and subscriptions those of the same name, then for what is marked paid
-// the one transaction of exactly its amount.
-func (c *calculation) match() {
-	c.dues = c.listDues()
-	take := func(d *due, i int) {
-		t := &c.in.Transactions[i]
-		d.payment, c.used[t.ID] = t, true
-		d.item.TransactionID = &t.ID
-	}
-	for _, d := range c.dues {
-		if d.o.Status == Paid && d.o.TransactionID != nil {
-			for i, t := range c.in.Transactions {
-				if t.ID == *d.o.TransactionID {
-					take(d, i)
-				}
-			}
-		}
-	}
-	for _, d := range c.dues {
-		if !d.cost.Repeats() || d.payment != nil || d.o.Status == Skipped {
-			continue
-		}
-		best := -1
-		for i, t := range c.in.Transactions {
-			if c.used[t.ID] || !c.sharesCost(t, d.cost) || !calledIt(d.cost, t) ||
-				distance(DateOf(t.At), d.item.Date) > matchDays || !within(t.AmountCents, d.item.AmountCents, matchPercent) {
-				continue
-			}
-			if best < 0 || distance(DateOf(t.At), d.item.Date) < distance(DateOf(c.in.Transactions[best].At), d.item.Date) {
-				best = i
-			}
-		}
-		if best < 0 {
-			continue
-		}
-		take(d, best)
-		d.item.Matched = true
-		if d.o.Status == Expected {
-			d.item.Status, d.item.PaidOn = Paid, DateOf(d.payment.At)
-		}
-	}
-	for _, d := range c.dues {
-		if d.o.Status != Paid || d.payment != nil {
-			continue
-		}
-		// Only a lone candidate is taken: of two, either could be another purchase.
-		var found []int
-		for i, t := range c.in.Transactions {
-			if !c.used[t.ID] && t.AmountCents == d.item.AmountCents && c.budgetedAs(t, d) && distance(DateOf(t.At), d.o.PaidOn) <= matchDays {
-				found = append(found, i)
-			}
-		}
-		if len(found) == 1 {
-			take(d, found[0])
-			d.guessed = true
-		}
-	}
-}
-
-// sharesCost reports whether a transaction could pay a cost: the user's own, or
-// for a household's cost, any of that household's.
-func (c *calculation) sharesCost(t Transaction, cost PlannedCost) bool {
-	return t.AuthorID == c.in.UserID || (cost.HouseholdID != nil && sameID(t.HouseholdID, cost.HouseholdID))
-}
-
-func (c *calculation) costs() {
-	// Paid costs release budget room before unpaid ones claim what is left.
-	for _, d := range c.dues {
-		if d.o.Status == Paid {
-			c.paid(d)
-		}
-	}
-	for _, d := range c.dues {
-		if d.item.Status == Expected {
-			c.unpaid(d)
-		}
-		if d.item.CountedCents != 0 || d.item.Status == Expected || d.item.Date >= c.today.MonthStart() {
-			c.p.Costs = append(c.p.Costs, d.item)
-		}
-	}
-	for _, cost := range c.in.Costs {
-		if cost.Repeats() {
-			c.charges(cost)
-		}
-	}
-}
-
-func distance(a, b Date) int {
-	n := DaysBetween(a, b)
-	return max(n, -n)
-}
-
-func (c *calculation) budgetedAs(t Transaction, d *due) bool {
-	return d.budgetMonth != "" && t.CategoryID != nil && *t.CategoryID == *d.cost.CategoryID &&
-		c.ownedBy(t, d.cost.HouseholdID) && DateOf(t.At).MonthStart() == d.budgetMonth
-}
-
-// likely returns an unclaimed transaction that looks like this cost's payment:
-// the same amount near the date, or one in the planned budget line and month.
-// For the latter the amount must be within tolerance percent, if that is not zero.
-func (c *calculation) likely(d *due, near Date, tolerance int64) *Transaction {
-	for i, t := range c.in.Transactions {
-		if c.used[t.ID] || (t.AuthorID != c.in.UserID && t.HouseholdID == nil) {
-			continue
-		}
-		inLine := c.budgetedAs(t, d) && (tolerance == 0 || within(t.AmountCents, d.item.AmountCents, tolerance))
-		if inLine || (t.AmountCents == d.item.AmountCents && distance(DateOf(t.At), near) <= matchDays) {
-			return &c.in.Transactions[i]
-		}
-	}
-	return nil
-}
-
-// paid settles what a cost someone marked paid did to its budget line. The money
-// itself is in the account's balance.
-func (c *calculation) paid(d *due) {
-	about := Notice{PlannedCostID: d.cost.ID, Date: d.o.DueOn}
-	line := (*line)(nil)
-	if d.budgetMonth == c.today.MonthStart() {
-		line = c.lineFor(d.cost.HouseholdID, d.cost.CategoryID)
-	}
-	if t := d.payment; t != nil {
-		// Money from savings does not use up a budget line.
-		if d.item.FromSavings && t.AccountID == nil && line != nil && c.budgetedAs(*t, d) {
-			line.SpentCents -= t.AmountCents
-		}
-		if d.guessed && d.o.PaidOn >= c.tracked() {
-			about.Code, about.TransactionID = CodeAssumedPayment, t.ID
-			c.warn(about, "the %s purchase of %s is taken to be the %s payment, so the figure may be too high if it is not: link it to confirm",
-				DateOf(t.At).Time().Format("Jan 2"), money(t.AmountCents), d.cost.Name)
-		}
-		return
-	}
-	// An unlinked transaction that may be this payment keeps the line as it is,
-	// which can only lower the answer, so any amount counts here.
-	if t := c.likely(d, d.o.PaidOn, 0); t != nil {
-		about.Code, about.TransactionID = CodePossibleDuplicate, t.ID
-		c.warn(about, "%s is marked paid and a logged transaction looks like it: link them or it may be subtracted twice", d.cost.Name)
-		return
-	}
-	if line != nil && !d.item.FromSavings {
-		line.PaidUnloggedCents += min(line.room(), d.item.AmountCents)
-	}
-}
-
-func (c *calculation) unpaid(d *due) {
-	about := Notice{PlannedCostID: d.cost.ID, Date: d.o.DueOn}
-	t := c.likely(d, d.item.Date, matchPercent)
-	if d.cost.Repeats() {
-		if d.item.Date <= c.today {
-			c.unmatched(d, t, about)
-		}
-	} else {
-		switch {
-		case t != nil && d.item.Date <= c.today && !d.item.FromSavings:
-			about.Code, about.TransactionID = CodeConfirmPayment, t.ID
-			c.need(about, "has %s (due %s) been paid? The transaction of %s looks like it", d.cost.Name, d.item.Date, DateOf(t.At))
-		case t != nil && t.AmountCents == d.item.AmountCents:
-			about.Code, about.TransactionID = CodeMayBePaid, t.ID
-			c.warn(about, "a logged transaction looks like %s: if it is that payment, mark it paid", d.cost.Name)
-		}
-		if d.item.Date < c.today {
-			about.Code, about.TransactionID = CodeOverdueCost, 0
-			c.warn(about, "%s was due %s and is still marked unpaid", d.cost.Name, d.item.Date)
-		}
-	}
-
-	if d.item.FromSavings {
-		return
-	}
-	rest := d.item.AmountCents
-	if d.budgetMonth == c.today.MonthStart() {
-		if l := c.lineFor(d.cost.HouseholdID, d.cost.CategoryID); l != nil {
-			d.item.CoveredByBudgetCents = min(l.room(), rest)
-			l.covered += d.item.CoveredByBudgetCents
-			// The projection pays it on its date, not spread with the line.
-			rest -= d.item.CoveredByBudgetCents
-		}
-	}
-	if d.item.Date <= c.horizon {
-		d.item.CountedCents = rest
-		c.p.Totals.CostsCents += rest
-	}
-	if d.item.Date <= c.until {
-		on := max(d.item.Date, c.today)
-		if d.payer != nil && d.payer.Kind == Card {
-			c.events = append(c.events, movement{on: on, card: d.payer.ID, cents: d.item.AmountCents})
-		} else {
-			c.project(on, -d.item.AmountCents)
-		}
-	}
-}
-
-// unmatched explains a bill or subscription whose day has come with no payment
-// recognised.
-func (c *calculation) unmatched(d *due, t *Transaction, about Notice) {
-	for i, x := range c.in.Transactions {
-		if !c.used[x.ID] && c.sharesCost(x, d.cost) && calledIt(d.cost, x) && distance(DateOf(x.At), d.item.Date) <= matchDays {
-			t = &c.in.Transactions[i]
-			break
-		}
-	}
-	switch {
-	case t != nil:
-		about.Code, about.TransactionID = CodeMayBePaid, t.ID
-		c.warn(about, "the %s charge of %s may be %s, due %s at %s: mark it paid with that transaction if it is",
-			DateOf(t.At).Time().Format("Jan 2"), money(t.AmountCents), d.cost.Name, d.item.Date, money(d.item.AmountCents))
-	case c.isLate(d):
-		about.Code = CodeOverdueCost
-		c.warn(about, "%s was due %s and no payment is logged", d.cost.Name, d.item.Date)
-	}
-}
-
-// charges points out what the logged payments of a bill or subscription say
-// about its price and its end. It changes neither.
-func (c *calculation) charges(cost PlannedCost) {
-	var last *due
-	for _, d := range c.dues {
-		if d.cost.ID == cost.ID && d.payment != nil {
-			last = d
-		}
-	}
-	if last != nil && !cost.Varies && last.o.AmountCents == nil {
-		if t := last.payment; t.AmountCents != cost.PriceOn(last.o.DueOn) && t.AmountCents != cost.PriceOn(c.today) {
-			c.warn(Notice{Code: CodePriceChanged, PlannedCostID: cost.ID, TransactionID: t.ID, Date: last.o.DueOn, AmountCents: t.AmountCents},
-				"%s charged %s on %s, not %s: change its price if this is the new one", cost.Name, money(t.AmountCents), DateOf(t.At), money(cost.PriceOn(last.o.DueOn)))
-		}
-	}
-	if cost.EndsOn == "" || cost.EndsOn >= c.today ||
-		slices.ContainsFunc(c.in.Costs, func(x PlannedCost) bool {
-			return x.ID != cost.ID && x.Repeats() && x.EndsOn == "" && strings.EqualFold(x.Name, cost.Name)
-		}) {
-		return
-	}
-	for _, t := range c.in.Transactions {
-		if on := DateOf(t.At); on > cost.EndsOn && DaysBetween(on, c.today) <= 31 && t.AmountCents > 0 && !c.used[t.ID] && c.sharesCost(t, cost) && calledIt(cost, t) {
-			c.warn(Notice{Code: CodeChargedAfterEnd, PlannedCostID: cost.ID, TransactionID: t.ID, Date: on, AmountCents: t.AmountCents},
-				"%s ended on %s but charged %s on %s", cost.Name, cost.EndsOn, money(t.AmountCents), on)
-			return
-		}
-	}
-}
-
 // ---- results ----
 
 func (c *calculation) results() {
-	var unspent, left int64
+	var unspent int64
 	for _, l := range c.lines {
-		l.UnspentCents = max(l.AllocationCents-l.SpentCents-l.PaidUnloggedCents, 0)
+		l.UnspentCents = max(l.AllocationCents-l.SpentCents, 0)
 		unspent += l.UnspentCents
-		left += max(l.AllocationCents-l.SpentCents, 0)
 		c.p.BudgetLines = append(c.p.BudgetLines, l.LineItem)
 	}
+	c.p.BudgetLeftCents = unspent
 	for _, t := range c.p.Unmapped {
-		left -= t.AmountCents
+		c.p.BudgetLeftCents -= t.AmountCents
 	}
-	c.p.BudgetLeftCents = left
 	t := &c.p.Totals
 	t.UnspentCents = unspent
 	if c.p.Status != StatusOK {
 		return
 	}
-	unbudgeted := t.ChequingCents + t.PayThisMonthCents - t.CardsCents - t.UnassignedCents - t.UnspentCents - t.SetAsideCents
+	unbudgeted := t.ChequingCents + t.PayThisMonthCents - t.CardsCents - t.UnassignedCents - t.UnspentCents
 	projection, from := c.projection()
 	limit := Limit{MonthCents: unbudgeted - t.CostsCents - t.SavedForBillsCents - t.CushionCents, From: from}
 	low := DayBalance{}
@@ -867,7 +526,7 @@ func (c *calculation) missedPayment(a AccountState) Date {
 		return ""
 	}
 	for _, t := range c.in.Transfers {
-		if t.ToAccountID == a.ID && t.On > previous {
+		if t.ToAccountID == a.ID && DateOf(t.At) > previous {
 			return ""
 		}
 	}

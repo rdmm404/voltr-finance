@@ -78,6 +78,7 @@ type Cost struct {
 	ID       int
 	Name     string
 	Cents    int64
+	Exact    bool // the amount is known, and paid once its parts add up
 	FirstDue time.Time
 	Every    int // months
 	Weeks    int
@@ -126,12 +127,6 @@ func (c Cost) when(due time.Time) time.Time {
 	return due
 }
 
-// Rule sets money aside. PayOfMonth 0 means every pay; Cents 0 the whole pay.
-type Rule struct {
-	PayOfMonth int
-	Cents      int64
-}
-
 type Config struct {
 	Opened      time.Time        // the moment every account was opened
 	Opening     map[string]int64 // what each then held or owed
@@ -141,11 +136,11 @@ type Config struct {
 	PayAnchor   time.Time
 	PayEvery    int // days; 0 is monthly on the anchor's day
 	PayCents    int64
-	Rule        *Rule
 	Cushion     int64
 	HorizonDays int
 	Midnight    bool // a day alone is written as midnight instead of noon
 	NextBudget  bool // next month's budgets are made already
+	RentByMonth bool // rent is logged under the 1st of the month it is for
 }
 
 type Kind string
@@ -155,7 +150,6 @@ const (
 	PayLands  Kind = "pay lands"
 	CostPaid  Kind = "cost paid"
 	Transfer  Kind = "transfer" // Account to To
-	SetMoved  Kind = "set-aside moved"
 	BankCheck Kind = "bank check"
 )
 
@@ -167,7 +161,7 @@ type Record struct {
 	Account   string    // a wrong account
 	NoAccount bool
 	Unnamed   bool // a bill's payment without the bill's name
-	Unmarked  bool // a one-off's payment logged but not marked paid
+	Unmarked  bool // a one-off's payment logged but not linked to it
 }
 
 // Event is something that really happened.
@@ -235,10 +229,10 @@ func (s Scenario) Happened() []Event {
 func (s Scenario) Known(e Event) bool { return !e.Rec.At.IsZero() && !e.Rec.At.After(s.Now) }
 
 // Dated is the date written on an event's transaction. One budgeted in another
-// month is dated there.
+// month may be dated there.
 func (s Scenario) Dated(e Event) (at time.Time, dayOnly bool) {
 	if e.Kind == CostPaid {
-		if c := s.Cost(e.Cost); c.Offset > 0 && MonthStart(DayOf(e.At)).Before(c.BudgetMonth(e.Due)) {
+		if c := s.Cost(e.Cost); s.Config.RentByMonth && c.Offset > 0 && MonthStart(DayOf(e.At)).Before(c.BudgetMonth(e.Due)) {
 			return At(c.BudgetMonth(e.Due), 12), true
 		}
 	}
@@ -281,7 +275,7 @@ func (e Event) String() string {
 		text = fmt.Sprintf("pay due %s lands: %s", date(e.Due), dollars(e.Cents))
 	case CostPaid:
 		text = fmt.Sprintf("cost %d due %s paid: %s from %s", e.Cost, date(e.Due), dollars(e.Cents), e.Account)
-	case Transfer, SetMoved:
+	case Transfer:
 		text = fmt.Sprintf("%s %s from %s to %s", e.Kind, dollars(e.Cents), e.Account, e.To)
 	case BankCheck:
 		return "bank check"
@@ -308,7 +302,7 @@ func (s Scenario) String() string {
 	for _, l := range cfg.Lines {
 		fmt.Fprintf(&b, "line %s %s by hand\n", categoryNames[l.Category], dollars(l.Hand))
 	}
-	fmt.Fprintf(&b, "pay %s every %d days (0 monthly) from %s, set aside %+v, said to be waiting %v\n", dollars(cfg.PayCents), cfg.PayEvery, date(cfg.PayAnchor), cfg.Rule, s.Waiting)
+	fmt.Fprintf(&b, "pay %s every %d days (0 monthly) from %s, said to be waiting %v\n", dollars(cfg.PayCents), cfg.PayEvery, date(cfg.PayAnchor), s.Waiting)
 	for _, c := range cfg.Costs {
 		fmt.Fprintf(&b, "cost %d %s %s first %s every %d months/%d weeks, %s, offset %d, from %s, ends %s, moved %v, skipped %v\n", c.ID, c.Name, dollars(c.Cents),
 			c.FirstDue.Format(time.DateOnly), c.Every, c.Weeks, categoryNames[c.Category], c.Offset, c.PaidFrom, date(c.EndsOn), c.Moved, c.Skipped)

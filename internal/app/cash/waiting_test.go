@@ -40,15 +40,3 @@ func TestWaitingOnTheLastDayIsNotCounted(t *testing.T) {
 		t.Fatalf("status=%s reasons=%+v totals=%+v pays=%+v", p.Status, p.Reasons, p.Totals, p.Pays)
 	}
 }
-
-// What is set aside from a pay leaves with it, not before.
-func TestSetAsideFromAWaitingPayLeavesWithIt(t *testing.T) {
-	w := base()
-	w.CompleteThrough = "2026-12-26"
-	w.Sources[0].Rules = []SetAsideRule{{ID: 1, StartsOn: "2026-12-20"}} // the whole pay
-	w.waitingOn("2026-12-25", at("2026-12-26", 13))
-	p := w.position("2026-12-26")
-	if dayOf(t, p, "2026-12-26") != dollars(5000) || dayOf(t, p, "2026-12-27") != dollars(5000) {
-		t.Fatalf("days=%+v", p.Projection.Days[:2])
-	}
-}

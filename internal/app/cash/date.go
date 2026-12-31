@@ -57,6 +57,21 @@ func dayOnly(t time.Time) bool {
 	return (hour == 0 || hour == 12) && minute == 0 && second == 0 && local.Nanosecond() == 0
 }
 
+// moment splits an instant into its day and, unless only the day is known, the
+// instant itself.
+func moment(t time.Time) (Date, *time.Time) {
+	if dayOnly(t) {
+		return DateOf(t), nil
+	}
+	return DateOf(t), &t
+}
+
+// Exact is the instant, or nil when it only says which day.
+func Exact(t time.Time) *time.Time {
+	_, at := moment(t)
+	return at
+}
+
 // Valid reports whether d is a real calendar day.
 func (d Date) Valid() bool {
 	_, err := time.Parse(time.DateOnly, string(d))

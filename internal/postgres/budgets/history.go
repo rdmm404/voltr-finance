@@ -129,7 +129,7 @@ func record(ctx context.Context, q *sqlc.Queries, budgetID int64, kind appbudget
 func mapChange(row sqlc.BudgetChange) (appbudgets.Change, error) {
 	change := appbudgets.Change{
 		ID: row.ID, BudgetID: row.BudgetID, Kind: appbudgets.ChangeKind(row.Kind),
-		Reason: row.Reason, Actor: row.Actor, ChangedAt: row.ChangedAt.Time,
+		Reason: row.Reason, Actor: row.Actor, ChangedAt: row.CreatedAt.Time,
 	}
 	if err := json.Unmarshal(row.BeforeLines, &change.Before); err != nil {
 		return change, apperrors.Internal(err)

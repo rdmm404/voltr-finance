@@ -33,7 +33,7 @@ func (h *Handler) payStates(ctx context.Context, userID int64) (func(int64, appc
 		// The position drops only settled pays of earlier months and pays past
 		// the range it projects.
 		switch {
-		case item.ReceivedOn != "":
+		case item.ReceivedAt != nil:
 			return appcash.PayInBalance
 		case item.PayOn < h.today():
 			return appcash.PayAssumed
@@ -42,8 +42,7 @@ func (h *Handler) payStates(ctx context.Context, userID int64) (func(int64, appc
 	}, nil
 }
 
-// ignored reports a pay the pattern gives before its first real payday, which
-// only counts towards which pay of the month one is.
+// ignored reports a pay the pattern gives before its first real payday.
 func ignored(source appcash.IncomeSource, item appcash.Paycheque) bool {
 	return item.ID == 0 && item.PayOn < source.AnchorOn
 }
@@ -53,13 +52,15 @@ func pay(source appcash.IncomeSource, item appcash.Paycheque, state appcash.PayS
 	if item.ExpectedCents != nil {
 		expected = *item.ExpectedCents
 	}
-	return api.Pay{
+	result := api.Pay{
 		Source: source.Name, PayOn: string(item.PayOn), State: string(state), ExpectedAmount: money(expected),
 		FromSchedule: item.Origin == appcash.OriginSchedule,
-		ReceivedOn:   string(item.ReceivedOn), ReceivedAt: item.ReceivedAt, ReceivedAmount: optionalMoney(item.ReceivedCents),
-		WaitingAsOf:    item.WaitingAsOf,
-		SetAsideChoice: optionalMoney(item.SetAsideCents), MovedOn: string(item.MovedOn), TransferID: item.TransferID,
+		ReceivedOn:   string(item.ReceivedOn()), ReceivedAmount: optionalMoney(item.ReceivedCents), WaitingAsOf: item.WaitingAsOf,
 	}
+	if item.ReceivedAt != nil {
+		result.ReceivedAt = appcash.Exact(*item.ReceivedAt)
+	}
+	return result
 }
 
 func (h *Handler) listPays(w http.ResponseWriter, request *http.Request) {
@@ -239,62 +240,5 @@ func (h *Handler) waitForPay(w http.ResponseWriter, request *http.Request) {
 	result, err := h.markPay(ctx, body.UserID, body.Source, body.PayOn, func(ref appcash.Ref, payOn appcash.Date) error {
 		return h.service.WaitForPay(ctx, body.UserID, ref, payOn)
 	})
-	h.reply(w, request, http.StatusOK, result, err)
-}
-
-func (h *Handler) setAside(w http.ResponseWriter, request *http.Request) {
-	var body api.SetAsideRequest
-	if !h.body(w, request, &body, &body.UserID) {
-		return
-	}
-	ctx := request.Context()
-	var result api.Pay
-	var amount *int64
-	var err error
-	if (body.Amount != nil) == body.UseRule {
-		err = apperrors.Validation("give either amount or useRule")
-	} else if body.Amount != nil {
-		var cents int64
-		cents, err = parseMoney("amount", *body.Amount)
-		amount = &cents
-	}
-	if err == nil {
-		result, err = h.markPay(ctx, body.UserID, body.Source, body.PayOn, func(ref appcash.Ref, payOn appcash.Date) error {
-			return h.service.ChooseSetAside(ctx, body.UserID, ref, payOn, amount)
-		})
-	}
-	h.reply(w, request, http.StatusOK, result, err)
-}
-
-func (h *Handler) setAsideMoved(w http.ResponseWriter, request *http.Request) {
-	var body api.SetAsideMovedRequest
-	if !h.body(w, request, &body, &body.UserID) {
-		return
-	}
-	ctx := request.Context()
-	var result api.Pay
-	var moved *appcash.When
-	at, err := when(body.On, body.At)
-	if !body.Undo {
-		moved = &at
-	} else if err == nil && (body.On != "" || body.At != nil) {
-		err = apperrors.Validation("undo takes no date")
-	}
-	var to *appcash.Ref
-	if body.To != "" {
-		to = &appcash.Ref{Name: body.To}
-	}
-	if err == nil && body.Undo && to != nil {
-		err = apperrors.Validation("undo takes no account")
-	}
-	if err == nil {
-		result, err = h.markPay(ctx, body.UserID, body.Source, body.PayOn, func(ref appcash.Ref, payOn appcash.Date) error {
-			err := h.service.MarkSetAsideMoved(ctx, body.UserID, ref, payOn, to, moved)
-			if err != nil && to != nil {
-				err = h.unknownAccount(ctx, body.UserID, err, body.To)
-			}
-			return err
-		})
-	}
 	h.reply(w, request, http.StatusOK, result, err)
 }

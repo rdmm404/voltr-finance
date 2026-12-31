@@ -121,7 +121,6 @@ func writeFigures(out *strings.Builder, position api.CashPosition, options Posit
 	}
 	row(out, "-", "Spending that names no account", t.Unassigned, "")
 	row(out, "-", "Left in budget lines", t.UnspentBudget, "")
-	row(out, "-", "Set aside from pay", t.SetAside, "")
 	term(out, "=", "Unbudgeted cash", *position.UnbudgetedCash, "")
 	row(out, "-", "Planned costs to "+shortDay(position.Horizon), t.PlannedCosts, "")
 	row(out, "-", "Saved for bills", t.SavedForBills, "")
@@ -249,19 +248,24 @@ func advice(position api.CashPosition, notices []api.CashNotice, options Positio
 			steps = []step{{"that is the new price", "If that is its new price, run: ", command("recurring price %s %s --from %s", quote(or(reason.Cost, "NAME")), or(reason.Amount, "AMOUNT"), or(reason.Date, "DATE"))}}
 		case "confirm_pay":
 			steps = []step{landed(), waiting}
-		case "set_aside_unsure":
-			steps = []step{landed()}
-		case "assumed_payment":
-			steps = []step{{"that purchase is the payment", "If that is the payment, run: ", command(group(reason.Cost)+" link %s %s --transaction-id %d", quote(or(reason.Cost, "NAME")), or(reason.Date, "DATE"), reason.TransactionID)}}
-		case "confirm_payment":
+		case "confirm_payment", "may_be_paid", "partly_paid", "overdue_cost":
 			cost, date := quote(or(reason.Cost, "NAME")), or(reason.Date, "DATE")
-			if reason.TransactionID != 0 {
-				steps = append(steps, step{"that transaction paid it", "If that transaction paid it, run: ", command(group(reason.Cost)+" link %s %s --transaction-id %d", cost, date, reason.TransactionID)})
+			link := func(rest string) string { return command("%s link %s %s %s", group(reason.Cost), cost, date, rest) }
+			switch {
+			case reason.TransactionID != 0:
+				steps = append(steps, step{"that transaction paid it", "If that transaction paid it, run: ", link(fmt.Sprintf("--transaction-id %d", reason.TransactionID))})
+			case reason.Code == "partly_paid":
+				steps = append(steps, step{"nothing more is coming", "If nothing more is coming, run: ", link("--close")})
 			}
-			steps = append(steps,
-				step{"it is paid", "If it is paid, run: ", command(group(reason.Cost)+" pay %s %s --on YYYY-MM-DD", cost, date)},
-				step{"it is not paid yet", "If it is not paid yet, run: ", command(group(reason.Cost)+" change %s %s --to YYYY-MM-DD", cost, date)},
-			)
+			if reason.Code != "may_be_paid" && reason.TransactionID == 0 {
+				steps = append(steps, step{"it is paid", "If it is paid, log the transaction and run: ", link("--transaction-id ID")})
+			}
+			if reason.Code == "confirm_payment" {
+				steps = append(steps, step{"it is not paid yet", "If it is not paid yet, run: ", command("%s change %s %s --to YYYY-MM-DD", group(reason.Cost), cost, date)})
+			}
+			if reason.Code == "confirm_payment" || reason.Code == "overdue_cost" {
+				steps = append(steps, step{"someone else paid it, or it is not due this time", "If someone else paid it, or it is not due this time, run: ", command("%s skip %s %s", group(reason.Cost), cost, date)})
+			}
 		case "missing_budget":
 			month := or(reason.Date, position.Today)
 			if len(month) >= 7 {

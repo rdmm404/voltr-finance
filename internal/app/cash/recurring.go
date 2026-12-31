@@ -46,6 +46,7 @@ const (
 	StateDueSoon  PaymentState = "due_soon"
 	StateLate     PaymentState = "late"
 	StateUnknown  PaymentState = "unknown" // past due, and transactions are not logged that far
+	StatePartly   PaymentState = "partly_paid"
 	StateUpcoming PaymentState = "upcoming"
 	StateEnded    PaymentState = "ended"
 )
@@ -57,8 +58,10 @@ type RecurringItem struct {
 	// PriceCents is the price of the next payment, or of the last one.
 	PriceCents int64 `json:"priceCents"`
 	NextDueOn  Date  `json:"nextDueOn,omitempty"`
-	// DueOn is the payment a late or unknown state is about.
+	// DueOn is the payment a late, unknown or partly paid state is about, and
+	// PaidSoFar what has been paid of it.
 	DueOn      Date       `json:"dueOn,omitempty"`
+	PaidSoFar  int64      `json:"paidSoFarCents,omitempty"`
 	LastPaidOn Date       `json:"lastPaidOn,omitempty"`
 	LastPaid   int64      `json:"lastPaidCents,omitempty"`
 	MonthCents int64      `json:"perMonthCents"`
@@ -90,7 +93,7 @@ func Recurring(in Snapshot, now time.Time) []RecurringItem {
 			switch {
 			case d.item.Status == Paid:
 				if d.item.PaidOn >= item.LastPaidOn {
-					item.LastPaidOn, item.LastPaid = d.item.PaidOn, d.item.AmountCents
+					item.LastPaidOn, item.LastPaid = d.item.PaidOn, d.item.PaidCents
 				}
 			case d.item.Status == Expected && d.item.Date < c.today:
 				late = d
@@ -103,7 +106,7 @@ func Recurring(in Snapshot, now time.Time) []RecurringItem {
 			item.PriceCents = cost.PriceOn(max(c.today, cost.FirstDueOn))
 		}
 		if late != nil {
-			item.DueOn = late.item.Date
+			item.DueOn, item.PaidSoFar = late.item.Date, late.item.PaidCents
 		}
 		item.State = c.state(cost, late, next, ok, item.LastPaidOn != "")
 		if times, over := cost.Every.perYear(); item.State != StateEnded {
@@ -135,6 +138,8 @@ func Recurring(in Snapshot, now time.Time) []RecurringItem {
 
 func (c *calculation) state(cost PlannedCost, late *due, next Date, more, paid bool) PaymentState {
 	switch {
+	case late != nil && late.item.PaidCents > 0:
+		return StatePartly
 	case late != nil && c.isLate(late):
 		return StateLate
 	case late != nil && late.item.Date.AddDays(lateDays) <= c.today:

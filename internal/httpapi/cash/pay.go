@@ -2,7 +2,6 @@ package cash
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -18,18 +17,6 @@ func paySource(item appcash.IncomeSource) api.PaySource {
 		ID: item.ID, Name: item.Name, Frequency: string(item.Frequency), AnchorOn: string(item.AnchorOn),
 		SecondDay: item.SecondDay, Amount: money(item.AmountCents), EndsOn: string(item.EndsOn),
 	}
-}
-
-func payRule(source string, item appcash.SetAsideRule) api.PayRule {
-	result := api.PayRule{
-		ID: item.ID, Source: source, PayOfMonth: item.PayOfMonth, WholePay: item.AmountCents == nil,
-		StartsOn: string(item.StartsOn), EndsOn: string(item.EndsOn),
-	}
-	if item.AmountCents != nil {
-		amount := money(*item.AmountCents)
-		result.Amount = &amount
-	}
-	return result
 }
 
 // resolveSource finds a source by name, or the only current one when no name is
@@ -182,78 +169,4 @@ func (h *Handler) endPaySource(w http.ResponseWriter, request *http.Request) {
 		item.EndsOn = last
 	}
 	h.reply(w, request, http.StatusOK, paySource(item), err)
-}
-
-func (h *Handler) listPayRules(w http.ResponseWriter, request *http.Request) {
-	userID, ok := h.queryUser(w, request)
-	if !ok {
-		return
-	}
-	ctx := request.Context()
-	source, err := h.resolveSource(ctx, userID, request.URL.Query().Get("source"))
-	if err != nil {
-		h.support.Fail(w, request, err)
-		return
-	}
-	items, err := h.service.ListSetAsideRules(ctx, userID, appcash.Ref{ID: source.ID})
-	result := make([]api.PayRule, 0, len(items))
-	for _, item := range items {
-		result = append(result, payRule(source.Name, item))
-	}
-	h.reply(w, request, http.StatusOK, result, err)
-}
-
-func (h *Handler) addPayRule(w http.ResponseWriter, request *http.Request) {
-	var body api.CreatePayRuleRequest
-	if !h.body(w, request, &body, &body.UserID) {
-		return
-	}
-	item, err := h.createRule(request.Context(), body)
-	h.reply(w, request, http.StatusCreated, item, err)
-}
-
-func (h *Handler) createRule(ctx context.Context, body api.CreatePayRuleRequest) (api.PayRule, error) {
-	// An absent amount means the whole pay, so that has to be said.
-	if (body.Amount != nil) == body.WholePay {
-		return api.PayRule{}, apperrors.Validation("give either amount or wholePay")
-	}
-	rule := appcash.SetAsideRule{PayOfMonth: body.PayOfMonth}
-	if body.Amount != nil {
-		amount, err := parseMoney("amount", *body.Amount)
-		if err != nil {
-			return api.PayRule{}, err
-		}
-		rule.AmountCents = &amount
-	}
-	var err error
-	if rule.StartsOn, err = date("startsOn", body.StartsOn); err != nil {
-		return api.PayRule{}, err
-	}
-	if rule.EndsOn, err = date("endsOn", body.EndsOn); err != nil {
-		return api.PayRule{}, err
-	}
-	source, err := h.resolveSource(ctx, body.UserID, body.Source)
-	if err != nil {
-		return api.PayRule{}, err
-	}
-	created, err := h.service.AddSetAsideRule(ctx, body.UserID, appcash.Ref{ID: source.ID}, rule)
-	return payRule(source.Name, created), err
-}
-
-func (h *Handler) endPayRule(w http.ResponseWriter, request *http.Request) {
-	var body api.EndPayRuleRequest
-	if !h.body(w, request, &body, &body.UserID) {
-		return
-	}
-	ends, err := requiredDate("endsOn", body.EndsOn)
-	if err == nil && body.RuleID < 1 {
-		err = apperrors.Validation("ruleId is required")
-	}
-	if err == nil {
-		err = h.service.EndSetAsideRule(request.Context(), body.UserID, body.RuleID, ends)
-		if apperrors.CodeOf(err) == appcash.CodeNotFound {
-			err = apperrors.NotFound(appcash.CodeNotFound, fmt.Sprintf("there is no set-aside rule with id %d; list the pay rules for the ids", body.RuleID), nil)
-		}
-	}
-	h.reply(w, request, http.StatusOK, api.EndedPayRule{RuleID: body.RuleID, EndsOn: string(ends)}, err)
 }

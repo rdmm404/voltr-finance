@@ -7,10 +7,10 @@ import (
 
 // Figures are the answer and its parts.
 type Figures struct {
-	Chequing, Cards, PayComing, Unspent, SetAside int64
-	Costs, Saved                                  int64
-	Unbudgeted, Month, Lowest, Free               int64
-	LowestOn, From                                time.Time
+	Chequing, Cards, PayComing, Unspent int64
+	Costs, Saved                        int64
+	Unbudgeted, Month, Lowest, Free     int64
+	LowestOn, From                      time.Time
 }
 
 // Balance is the true balance of an account at a moment; on a card, what is owed.
@@ -48,18 +48,19 @@ func (s Scenario) event(kind Kind, cost int, due time.Time) (Event, bool) {
 	return Event{}, false
 }
 
-func (s Scenario) setAside(payOn time.Time, cents int64) int64 {
-	r := s.Config.Rule
-	if r == nil || payOn.Before(DayOf(s.Config.Opened)) {
-		return 0
+// owed is what is left to pay of a cost due on a day. One payment settles an
+// amount that was only about right.
+func (s Scenario) owed(c Cost, due time.Time) int64 {
+	left := c.Cents
+	for _, e := range s.Events {
+		if e.Kind == CostPaid && e.Cost == c.ID && e.Due.Equal(due) && !e.At.After(s.Now) {
+			if !c.Exact {
+				return 0
+			}
+			left -= e.Cents
+		}
 	}
-	if r.PayOfMonth > 0 && len(s.PayDates(MonthStart(payOn), payOn)) != r.PayOfMonth {
-		return 0
-	}
-	if r.Cents == 0 {
-		return cents
-	}
-	return min(r.Cents, cents)
+	return max(0, left)
 }
 
 func (s Scenario) waiting(payOn time.Time) bool { return slices.ContainsFunc(s.Waiting, payOn.Equal) }
@@ -103,10 +104,6 @@ func (s Scenario) Truth() Figures {
 		if landed {
 			cents, on = pay.Cents, today
 		}
-		aside := s.setAside(payOn, cents)
-		if e, ok := s.event(SetMoved, 0, payOn); ok {
-			aside = max(0, aside-e.Cents)
-		}
 		thisMonth := landed || !payOn.After(end)
 		if s.waiting(payOn) {
 			on = tomorrow
@@ -114,11 +111,7 @@ func (s Scenario) Truth() Figures {
 		}
 		if !landed {
 			moves = append(moves, move{on: on, cents: cents})
-		}
-		moves = append(moves, move{on: on, cents: -aside})
-		if thisMonth {
-			f.SetAside += aside
-			if !landed {
+			if thisMonth {
 				f.PayComing += cents
 			}
 		}
@@ -139,7 +132,8 @@ func (s Scenario) Truth() Figures {
 		}
 		var next time.Time
 		for _, due := range c.Dues(today.AddDate(2, 0, 0)) {
-			if _, paid := s.event(CostPaid, c.ID, due); paid || c.skips(due) {
+			owed := s.owed(c, due)
+			if owed == 0 || c.skips(due) {
 				continue
 			}
 			on := c.when(due)
@@ -147,16 +141,16 @@ func (s Scenario) Truth() Figures {
 				next = on
 			}
 			if i := line(c.Category); i >= 0 && c.BudgetMonth(due).Equal(month) {
-				owing[i] += c.Cents
+				owing[i] += owed
 			} else if !on.After(horizon) {
-				f.Costs += c.Cents
+				f.Costs += owed
 			}
 			if on.Before(today) {
 				on = today
 			}
-			from := move{on: on, cents: -c.Cents}
+			from := move{on: on, cents: -owed}
 			if c.PaidFrom != Chequing {
-				from.card, from.cents = c.PaidFrom, c.Cents
+				from.card, from.cents = c.PaidFrom, owed
 			}
 			moves = append(moves, from)
 		}
@@ -180,7 +174,11 @@ func (s Scenario) Truth() Figures {
 	for i, l := range s.Config.Lines {
 		left := l.Hand + s.BillsIn(l, month)
 		for _, e := range s.Happened() {
-			if at, _ := s.Dated(e); (e.Kind == Spend || e.Kind == CostPaid) && e.Account != Savings && e.Category == l.Category && MonthStart(DayOf(at)).Equal(month) {
+			counts := MonthStart(DayOf(e.At))
+			if e.Kind == CostPaid {
+				counts = s.Cost(e.Cost).BudgetMonth(e.Due) // whatever day it was paid
+			}
+			if (e.Kind == Spend || e.Kind == CostPaid) && e.Account != Savings && e.Category == l.Category && counts.Equal(month) {
 				left -= e.Cents
 			}
 		}
@@ -190,7 +188,7 @@ func (s Scenario) Truth() Figures {
 		toSpend += left - min(left, owing[i])
 	}
 
-	f.Unbudgeted = f.Chequing + f.PayComing - f.Cards - f.Unspent - f.SetAside
+	f.Unbudgeted = f.Chequing + f.PayComing - f.Cards - f.Unspent
 	f.Month = f.Unbudgeted - f.Costs - f.Saved - s.Config.Cushion
 
 	// Forward from today: budgets go evenly on the card paid next.

@@ -2,11 +2,13 @@ Cash position, Tue Dec 22
 
 Free to spend: 1910.00
 Limited by the lowest point ahead, Thu Jan 7
-Unbudgeted cash: 6310.00
+Unbudgeted cash: 6610.00
 Next pay: Jan 8, 2500.00 (not counted)
 
 Warnings:
-! Bike tax was due 2026-12-15 and is still marked unpaid
+! Bike tax was due 2026-12-15 and no payment is logged
+  If it is paid, log the transaction and run: voltr-finance costs link 'Bike tax' 2026-12-15 --transaction-id ID
+  If someone else paid it, or it is not due this time, run: voltr-finance costs skip 'Bike tax' 2026-12-15
 
 How:
 Chequing: 5000.00 (checked 2 days ago, 3 logged since)
@@ -15,11 +17,10 @@ Chequing: 5000.00 (checked 2 days ago, 3 logged since)
 + Card amex credit: 20.00 (checked yesterday, 1 logged since)
 + Spending that names no account: 10.00
 - Left in budget lines: 410.00
-- Set aside from pay: 300.00
-= Unbudgeted cash: 6310.00
+= Unbudgeted cash: 6610.00
 - Planned costs to Tue Jan 5: 2000.00
 - Saved for bills: 100.00
 - Cushion: 1500.00
-= Left this month: 2710.00
+= Left this month: 3010.00
 Lowest chequing from Thu Dec 31, less the same saved money and cushion: 1910.00 (on Thu Jan 7)
 Free to spend is the smaller of those two.

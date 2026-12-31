@@ -78,21 +78,12 @@ func (h *Handler) saved(ctx context.Context, userID int64, item appcash.SavedCos
 	return result, err
 }
 
-func (l labels) occurrence(cost appcash.PlannedCost, item appcash.Occurrence, today appcash.Date) api.Occurrence {
-	date, amount, account := item.DueOn, cost.PriceOn(item.DueOn), cost.PaidFromAccountID
-	if item.MovedTo != "" {
-		date = item.MovedTo
-	}
-	if item.AmountCents != nil {
-		amount = *item.AmountCents
-	}
-	if item.PaidFromAccountID != nil {
-		account = item.PaidFromAccountID
-	}
+func (l labels) occurrence(item appcash.CostItem, today appcash.Date) api.Occurrence {
 	return api.Occurrence{
-		Cost: cost.Name, Kind: string(cost.Kind), DueOn: string(item.DueOn), Date: string(date), Amount: money(amount), Status: string(item.Status),
-		Overdue: item.Status == appcash.Expected && date < today,
-		PaidOn:  string(item.PaidOn), PaidAt: item.PaidAt, FromAccount: l.account(account), TransactionID: item.TransactionID,
+		Cost: item.Name, Kind: string(item.Kind), DueOn: string(item.DueOn), Date: string(item.Date), Amount: money(item.AmountCents), Status: string(item.Status),
+		Overdue: item.Status == appcash.Expected && item.Date < today,
+		Paid:    money(item.PaidCents), PaidOn: string(item.PaidOn), FromAccount: l.account(item.PaidFromAccountID),
+		TransactionIDs: item.TransactionIDs, MoreComing: item.MoreComing,
 	}
 }
 
@@ -123,11 +114,11 @@ func (h *Handler) resolveCost(ctx context.Context, userID int64, name string) (a
 }
 
 // findOccurrence returns one due date, or says which dates would work.
-func (h *Handler) findOccurrence(ctx context.Context, userID int64, cost appcash.PlannedCost, dueOn appcash.Date) (appcash.Occurrence, error) {
+func (h *Handler) findOccurrence(ctx context.Context, userID int64, cost appcash.PlannedCost, dueOn appcash.Date) (appcash.CostItem, error) {
 	to := min(max(dueOn, h.today()).AddDays(400), h.today().AddDays(maxAheadDays))
-	items, err := h.service.ListOccurrences(ctx, userID, appcash.Ref{ID: cost.ID}, to)
+	items, err := h.service.Dues(ctx, userID, &appcash.Ref{ID: cost.ID}, to)
 	if err != nil {
-		return appcash.Occurrence{}, err
+		return appcash.CostItem{}, err
 	}
 	for _, item := range items {
 		if item.DueOn == dueOn {
@@ -135,21 +126,22 @@ func (h *Handler) findOccurrence(ctx context.Context, userID int64, cost appcash
 		}
 	}
 	for _, item := range items {
-		if item.MovedTo == dueOn {
+		if item.Date == dueOn {
 			return item, apperrors.Validation(fmt.Sprintf("%s was moved to %s; use its original due date %s", cost.Name, dueOn, item.DueOn))
 		}
 	}
+	byDue := slices.SortedFunc(slices.Values(items), func(a, b appcash.CostItem) int { return strings.Compare(string(a.DueOn), string(b.DueOn)) })
 	// The last date before and the two after are the likely intentions.
-	i, _ := slices.BinarySearchFunc(items, dueOn, func(o appcash.Occurrence, d appcash.Date) int { return strings.Compare(string(o.DueOn), string(d)) })
+	i, _ := slices.BinarySearchFunc(byDue, dueOn, func(o appcash.CostItem, d appcash.Date) int { return strings.Compare(string(o.DueOn), string(d)) })
 	near := []string{}
-	for _, item := range items[max(i-1, 0):min(i+2, len(items))] {
+	for _, item := range byDue[max(i-1, 0):min(i+2, len(byDue))] {
 		near = append(near, string(item.DueOn))
 	}
 	message := fmt.Sprintf("%s is not due on %s", cost.Name, dueOn)
 	if len(near) > 0 {
 		message += "; nearby due dates: " + strings.Join(near, ", ")
 	}
-	return appcash.Occurrence{}, apperrors.Validation(message)
+	return appcash.CostItem{}, apperrors.Validation(message)
 }
 
 // markCost applies a write to one due date and returns it as it now stands.
@@ -174,7 +166,7 @@ func (h *Handler) markCost(ctx context.Context, userID int64, name, dueValue str
 		return api.Occurrence{}, err
 	}
 	names, err := h.labels(ctx, userID)
-	return names.occurrence(cost, after, h.today()), err
+	return names.occurrence(after, h.today()), err
 }
 
 func (h *Handler) listCosts(w http.ResponseWriter, request *http.Request) {
@@ -427,7 +419,7 @@ func (h *Handler) unpaid(ctx context.Context, userID int64, toValue string) ([]a
 	if to == "" {
 		to = h.today().AddDays(60)
 	}
-	costs, err := h.service.ListPlannedCosts(ctx, userID)
+	items, err := h.service.Dues(ctx, userID, nil, to)
 	if err != nil {
 		return nil, err
 	}
@@ -436,50 +428,13 @@ func (h *Handler) unpaid(ctx context.Context, userID int64, toValue string) ([]a
 		return nil, err
 	}
 	result := []api.Occurrence{}
-	for _, cost := range costs {
-		items, err := h.service.ListOccurrences(ctx, userID, appcash.Ref{ID: cost.ID}, to)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range items {
-			mapped := names.occurrence(cost, item, h.today())
-			if item.Status == appcash.Expected && mapped.Date <= string(to) {
-				result = append(result, mapped)
-			}
+	for _, item := range items {
+		if item.Status == appcash.Expected && item.Date <= to {
+			result = append(result, names.occurrence(item, h.today()))
 		}
 	}
 	slices.SortStableFunc(result, func(a, b api.Occurrence) int { return strings.Compare(a.Date, b.Date) })
 	return result, nil
-}
-
-func (h *Handler) payCost(w http.ResponseWriter, request *http.Request) {
-	var body api.PayOccurrenceRequest
-	if !h.body(w, request, &body, &body.UserID) {
-		return
-	}
-	ctx := request.Context()
-	var result api.Occurrence
-	payment := appcash.Payment{TransactionID: body.TransactionID}
-	var err error
-	payment.When, err = when(body.On, body.At)
-	if err == nil && body.Amount != nil {
-		var cents int64
-		cents, err = parseMoney("amount", *body.Amount)
-		payment.AmountCents = &cents
-	}
-	if body.FromAccount != "" {
-		payment.Account = &appcash.Ref{Name: body.FromAccount}
-	}
-	if err == nil {
-		result, err = h.markCost(ctx, body.UserID, body.Cost, body.DueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
-			err := h.service.PayOccurrence(ctx, body.UserID, ref, dueOn, payment)
-			if err != nil && body.FromAccount != "" {
-				err = h.unknownAccount(ctx, body.UserID, err, body.FromAccount)
-			}
-			return err
-		})
-	}
-	h.reply(w, request, http.StatusOK, result, err)
 }
 
 func (h *Handler) skipCost(w http.ResponseWriter, request *http.Request) {
@@ -540,13 +495,9 @@ func (h *Handler) linkCost(w http.ResponseWriter, request *http.Request) {
 	if !h.body(w, request, &body, &body.UserID) {
 		return
 	}
-	if body.TransactionID < 1 {
-		h.support.Fail(w, request, apperrors.Validation("transactionId is required"))
-		return
-	}
 	ctx := request.Context()
 	result, err := h.markCost(ctx, body.UserID, body.Cost, body.DueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
-		return h.service.LinkTransaction(ctx, body.UserID, ref, dueOn, body.TransactionID)
+		return h.service.LinkTransactions(ctx, body.UserID, ref, dueOn, appcash.Link{TransactionIDs: body.TransactionIDs, Close: body.Close, More: body.More})
 	})
 	h.reply(w, request, http.StatusOK, result, err)
 }
@@ -576,6 +527,9 @@ func (h *Handler) recurring(w http.ResponseWriter, request *http.Request) {
 			PlannedCost: names.cost(item.PlannedCost, h.today()), State: string(item.State),
 			NextDueOn: string(item.NextDueOn), NextAmount: money(item.PriceCents), DueOn: string(item.DueOn),
 			LastPaidOn: string(item.LastPaidOn), PerMonth: money(item.MonthCents), PerYear: money(item.YearCents), NoBudgetLine: item.NoBudgetLine,
+		}
+		if item.PaidSoFar != 0 {
+			payment.PaidSoFar = money(item.PaidSoFar)
 		}
 		if item.LastPaidOn != "" {
 			payment.LastPaid = money(item.LastPaid)

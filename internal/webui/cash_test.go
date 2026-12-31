@@ -67,7 +67,7 @@ func okPosition() appcash.Position {
 		Limit:      &appcash.Limit{By: appcash.LowestPoint, Date: "2026-07-31", MonthCents: 70000, LowestCents: 40000, LowestOn: "2026-07-31", From: "2026-07-31"},
 		Projection: &appcash.Projection{Days: days, Lowest: days[1]},
 		Warnings: []appcash.Notice{
-			{Code: appcash.CodePossibleDuplicate, Message: "Insurance is marked paid and a logged transaction looks like it"},
+			{Code: appcash.CodeMayBePaid, Message: "a logged transaction looks like Insurance: link it if it is that payment"},
 			{Code: appcash.CodeOverdueCost, Message: "Dentist was due 2026-07-10 and is still marked unpaid"},
 		},
 	}
@@ -99,7 +99,7 @@ func TestMapCashSumsToTheResults(t *testing.T) {
 	if view.ThisMonth.Amount != "$700.00" || view.Lowest.Amount != "$400.00" || !strings.HasPrefix(view.Lowest.Label, "Chequing on Jul 31") || view.Limit != "Limited by chequing's lowest point ahead, Jul 31" {
 		t.Fatalf("limit %q, this month %+v, lowest %+v", view.Limit, view.ThisMonth, view.Lowest)
 	}
-	if !slices.Equal(view.Caveats, []string{"May be low: Insurance is marked paid and a logged transaction looks like it"}) ||
+	if !slices.Equal(view.Caveats, []string{"May be low: a logged transaction looks like Insurance: link it if it is that payment"}) ||
 		!slices.Equal(view.Notes, []string{"Dentist was due Jul 10 and is still marked unpaid"}) {
 		t.Fatalf("caveats=%v notes=%v", view.Caveats, view.Notes)
 	}
@@ -241,14 +241,14 @@ func TestNewCashWarningsSitByTheFigures(t *testing.T) {
 	position.Today = "2026-12-20"
 	position.Warnings = []appcash.Notice{
 		{Code: appcash.CodePayWaiting, Message: "the pay has not landed"},
-		{Code: appcash.CodeAssumedPayment, Message: "a purchase is taken to be the payment, so the figure may be too high"},
-		{Code: appcash.CodeSetAsideUnsure, Message: "so free to spend may be too high"},
+		{Code: appcash.CodePartlyPaid, Message: "a part is paid and the rest is still held"},
+		{Code: appcash.CodeSameDay, Message: "so free to spend may be too high"},
 	}
 	view := mapCash(position)
 	if len(view.Caveats) != 3 || len(view.Notes) != 0 {
 		t.Fatalf("caveats %q notes %q", view.Caveats, view.Notes)
 	}
-	if !strings.HasPrefix(view.Caveats[0], "May be high: ") || strings.Contains(view.Caveats[2], "May be low") {
+	if !strings.HasPrefix(view.Caveats[0], "May be high: ") || !strings.HasPrefix(view.Caveats[1], "May be low: ") {
 		t.Errorf("caveats = %q", view.Caveats)
 	}
 	position.Today = "2026-12-31"

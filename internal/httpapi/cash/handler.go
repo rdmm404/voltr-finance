@@ -34,9 +34,6 @@ type Service interface {
 	AddIncomeSource(context.Context, int64, appcash.IncomeSourceInput) (appcash.IncomeSource, error)
 	EditIncomeSource(context.Context, int64, appcash.Ref, appcash.IncomeSourcePatch) error
 	EndIncomeSource(context.Context, int64, appcash.Ref, appcash.Date) error
-	AddSetAsideRule(context.Context, int64, appcash.Ref, appcash.SetAsideRule) (appcash.SetAsideRule, error)
-	EndSetAsideRule(context.Context, int64, int64, appcash.Date) error
-	ListSetAsideRules(context.Context, int64, appcash.Ref) ([]appcash.SetAsideRule, error)
 
 	Position(context.Context, int64, []int64, time.Time) (appcash.Position, error)
 
@@ -45,8 +42,6 @@ type Service interface {
 	ReceivePay(context.Context, int64, appcash.Ref, appcash.Date, int64, appcash.When) error
 	UndoReceivePay(context.Context, int64, appcash.Ref, appcash.Date) error
 	WaitForPay(context.Context, int64, appcash.Ref, appcash.Date) error
-	ChooseSetAside(context.Context, int64, appcash.Ref, appcash.Date, *int64) error
-	MarkSetAsideMoved(context.Context, int64, appcash.Ref, appcash.Date, *appcash.Ref, *appcash.When) error
 
 	ListPlannedCosts(context.Context, int64) ([]appcash.PlannedCost, error)
 	AddPlannedCost(context.Context, int64, appcash.PlannedCostInput) (appcash.SavedCost, error)
@@ -54,12 +49,11 @@ type Service interface {
 	EndPlannedCost(context.Context, int64, appcash.Ref, appcash.Date) (appcash.SavedCost, error)
 	Recurring(context.Context, int64, []int64) ([]appcash.RecurringItem, error)
 	Suggestions(context.Context, int64) ([]appcash.Suggestion, error)
-	ListOccurrences(context.Context, int64, appcash.Ref, appcash.Date) ([]appcash.Occurrence, error)
-	PayOccurrence(context.Context, int64, appcash.Ref, appcash.Date, appcash.Payment) error
+	Dues(context.Context, int64, *appcash.Ref, appcash.Date) ([]appcash.CostItem, error)
 	SkipOccurrence(context.Context, int64, appcash.Ref, appcash.Date) error
 	ChangeOccurrence(context.Context, int64, appcash.Ref, appcash.Date, appcash.Date, *int64) error
 	ResetOccurrence(context.Context, int64, appcash.Ref, appcash.Date) error
-	LinkTransaction(context.Context, int64, appcash.Ref, appcash.Date, int64) error
+	LinkTransactions(context.Context, int64, appcash.Ref, appcash.Date, appcash.Link) error
 	UndoOccurrence(context.Context, int64, appcash.Ref, appcash.Date) error
 }
 
@@ -107,23 +101,17 @@ func (h *Handler) Register(router *httpapi.Router) {
 	router.HandleFunc(http.MethodPost, api.CashPaySourcesPath, h.addPaySource)
 	router.HandleFunc(http.MethodPatch, api.CashPaySourcesPath, h.updatePaySource)
 	router.HandleFunc(http.MethodPost, api.CashPaySourceEndPath, h.endPaySource)
-	router.HandleFunc(http.MethodGet, api.CashPayRulesPath, h.listPayRules)
-	router.HandleFunc(http.MethodPost, api.CashPayRulesPath, h.addPayRule)
-	router.HandleFunc(http.MethodPost, api.CashPayRuleEndPath, h.endPayRule)
 	router.HandleFunc(http.MethodGet, api.CashPositionPath, h.position)
 	router.HandleFunc(http.MethodGet, api.CashPaysPath, h.listPays)
 	router.HandleFunc(http.MethodPost, api.CashPaySchedulePath, h.loadSchedule)
 	router.HandleFunc(http.MethodPost, api.CashPayReceivePath, h.receivePay)
 	router.HandleFunc(http.MethodPost, api.CashPayUndoPath, h.undoPay)
 	router.HandleFunc(http.MethodPost, api.CashPayWaitingPath, h.waitForPay)
-	router.HandleFunc(http.MethodPost, api.CashPaySetAsidePath, h.setAside)
-	router.HandleFunc(http.MethodPost, api.CashPayMovedPath, h.setAsideMoved)
 	router.HandleFunc(http.MethodGet, api.CashCostsPath, h.listCosts)
 	router.HandleFunc(http.MethodPost, api.CashCostsPath, h.addCost)
 	router.HandleFunc(http.MethodPatch, api.CashCostsPath, h.updateCost)
 	router.HandleFunc(http.MethodPost, api.CashCostEndPath, h.endCost)
 	router.HandleFunc(http.MethodGet, api.CashCostUpcomingPath, h.upcoming)
-	router.HandleFunc(http.MethodPost, api.CashCostPayPath, h.payCost)
 	router.HandleFunc(http.MethodPost, api.CashCostSkipPath, h.skipCost)
 	router.HandleFunc(http.MethodPost, api.CashCostChangePath, h.changeCost)
 	router.HandleFunc(http.MethodPost, api.CashCostLinkPath, h.linkCost)

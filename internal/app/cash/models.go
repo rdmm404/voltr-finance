@@ -1,5 +1,5 @@
 // Package cash answers "how much money is free to spend" from the accounts, the
-// monthly budgets, pay, set-asides and planned costs.
+// monthly budgets, pay and planned costs.
 //
 // An account starts from one opening balance. Its balance is never stored: it is
 // the opening plus everything recorded on it since, and a bank check compares the
@@ -40,9 +40,12 @@ const (
 type OccurrenceStatus string
 
 const (
+	// Expected is paid once its transactions add up to the amount, or with the
+	// first of them when the amount is only about right.
 	Expected OccurrenceStatus = "expected"
-	Paid     OccurrenceStatus = "paid"
-	Skipped  OccurrenceStatus = "skipped"
+	Open     OccurrenceStatus = "open"    // a person said more is coming
+	Paid     OccurrenceStatus = "paid"    // a person said nothing more is
+	Skipped  OccurrenceStatus = "skipped" // not this time, or someone else paid
 )
 
 type Account struct {
@@ -114,30 +117,25 @@ func (a AccountState) Opening() *Reading {
 // Transfer is money between two of the user's own accounts. Paying a card is one,
 // so it is never spending.
 type Transfer struct {
-	ID            int64      `json:"id"`
-	FromAccountID int64      `json:"fromAccountId"`
-	ToAccountID   int64      `json:"toAccountId"`
-	AmountCents   int64      `json:"amountCents"`
-	On            Date       `json:"on"`
-	At            *time.Time `json:"at,omitempty"`
-	Notes         string     `json:"notes,omitempty"`
-	RecordedAt    time.Time  `json:"recordedAt"`
+	ID            int64     `json:"id"`
+	FromAccountID int64     `json:"fromAccountId"`
+	ToAccountID   int64     `json:"toAccountId"`
+	AmountCents   int64     `json:"amountCents"`
+	At            time.Time `json:"at"` // noon when only the day is known
+	Notes         string    `json:"notes,omitempty"`
+	RecordedAt    time.Time `json:"recordedAt"`
 }
 
 type IncomeSource struct {
-	ID          int64          `json:"id"`
-	Name        string         `json:"name"`
-	Frequency   Frequency      `json:"frequency"`
-	AnchorOn    Date           `json:"anchorOn"`            // one real payday
-	SecondDay   int            `json:"secondDay,omitempty"` // semimonthly only; the other is the anchor's day
-	AmountCents int64          `json:"amountCents"`         // expected net pay
-	EndsOn      Date           `json:"endsOn,omitempty"`
-	Paycheques  []Paycheque    `json:"paycheques,omitempty"` // stored rows only
-	Rules       []SetAsideRule `json:"rules,omitempty"`
+	ID          int64       `json:"id"`
+	Name        string      `json:"name"`
+	Frequency   Frequency   `json:"frequency"`
+	AnchorOn    Date        `json:"anchorOn"`            // one real payday
+	SecondDay   int         `json:"secondDay,omitempty"` // semimonthly only; the other is the anchor's day
+	AmountCents int64       `json:"amountCents"`         // expected net pay
+	EndsOn      Date        `json:"endsOn,omitempty"`
+	Paycheques  []Paycheque `json:"paycheques,omitempty"` // stored rows only
 }
-
-// Marks (received, paid) always carry a day. The instant is set only when it is
-// known; it decides whether a reading taken the same day includes the mark.
 
 // Paycheque is a pay that was scheduled or touched.
 type Paycheque struct {
@@ -145,24 +143,18 @@ type Paycheque struct {
 	PayOn         Date       `json:"payOn"`
 	Origin        PayOrigin  `json:"origin"`
 	ExpectedCents *int64     `json:"expectedCents,omitempty"` // nil follows the source
-	ReceivedOn    Date       `json:"receivedOn,omitempty"`
-	ReceivedAt    *time.Time `json:"receivedAt,omitempty"`
+	ReceivedAt    *time.Time `json:"receivedAt,omitempty"`    // noon when only the day is known
 	ReceivedCents *int64     `json:"receivedCents,omitempty"`
-	SetAsideCents *int64     `json:"setAsideCents,omitempty"` // nil follows the rules, 0 is "not this time"
-	// The transfer that took the set-aside out of chequing, if there is one.
-	TransferID *int64 `json:"transferId,omitempty"`
-	MovedOn    Date   `json:"movedOn,omitempty"`
-	MovedCents int64  `json:"movedCents,omitempty"`
 	// WaitingAsOf is when someone last said this pay had not landed.
 	WaitingAsOf *time.Time `json:"waitingAsOf,omitempty"`
 }
 
-type SetAsideRule struct {
-	ID          int64  `json:"id"`
-	PayOfMonth  *int   `json:"payOfMonth,omitempty"`  // nil is every pay
-	AmountCents *int64 `json:"amountCents,omitempty"` // nil is the whole pay
-	StartsOn    Date   `json:"startsOn"`
-	EndsOn      Date   `json:"endsOn,omitempty"`
+// ReceivedOn is the day a pay landed, empty until it has.
+func (p Paycheque) ReceivedOn() Date {
+	if p.ReceivedAt == nil {
+		return ""
+	}
+	return DateOf(*p.ReceivedAt)
 }
 
 type CostKind string
@@ -240,11 +232,8 @@ type Occurrence struct {
 	MovedTo     Date             `json:"movedTo,omitempty"`
 	AmountCents *int64           `json:"amountCents,omitempty"`
 	Status      OccurrenceStatus `json:"status"`
-	PaidOn      Date             `json:"paidOn,omitempty"`
-	PaidAt      *time.Time       `json:"paidAt,omitempty"`
-	// PaidFromAccountID overrides the cost's.
-	PaidFromAccountID *int64 `json:"paidFromAccountId,omitempty"`
-	TransactionID     *int64 `json:"transactionId,omitempty"`
+	// Payments are the transactions a person said paid it. Each pays one cost.
+	Payments []int64 `json:"transactionIds,omitempty"`
 }
 
 type Settings struct {
@@ -335,11 +324,9 @@ const (
 	CodePayMayHaveLanded  Code = "pay_may_have_landed"
 	CodeOverdueCost       Code = "overdue_cost"
 	CodeMayBePaid         Code = "may_be_paid"
-	CodePossibleDuplicate Code = "possible_duplicate"
+	CodePartlyPaid        Code = "partly_paid"
 	CodeSameDay           Code = "same_day_as_opening"
-	CodeSetAsideUnsure    Code = "set_aside_unsure"
 	CodePayWaiting        Code = "pay_waiting"
-	CodeAssumedPayment    Code = "assumed_payment"
 	CodePriceChanged      Code = "price_changed"
 	CodeChargedAfterEnd   Code = "charged_after_end"
 )
@@ -371,7 +358,6 @@ type Position struct {
 	Accounts        []AccountState `json:"accounts"`
 	CompleteThrough Date           `json:"transactionsCompleteThrough,omitempty"`
 	Pays            []PayItem      `json:"pays"`
-	SetAsides       []SetAsideItem `json:"setAsides"`
 	Costs           []CostItem     `json:"plannedCosts"`
 	BudgetLines     []LineItem     `json:"budgetLines"`
 	Unmapped        []Transaction  `json:"unmapped"`
@@ -421,24 +407,22 @@ type SavedBill struct {
 
 // Totals are the terms of the two results:
 //
-//	unbudgeted = Chequing + PayThisMonth - Cards - Unassigned - Unspent - SetAside
+//	unbudgeted = Chequing + PayThisMonth - Cards - Unassigned - Unspent
 //	this month = unbudgeted - Costs - Saved - Cushion
 //
-// Pay after month end, and what would be set aside from it, is information only:
-// next month's budget is not subtracted, so its income must not be added.
+// Pay after month end is information only: next month's budget is not
+// subtracted, so its income must not be added.
 type Totals struct {
-	ChequingCents              int64 `json:"chequingCents"`
-	PayThisMonthCents          int64 `json:"payThisMonthCents"`
-	PayAfterMonthEndCents      int64 `json:"payAfterMonthEndCents"`
-	CardsCents                 int64 `json:"cardsCents"`
-	UnassignedCents            int64 `json:"unassignedCents"` // spending that names no account
-	UnspentCents               int64 `json:"unspentBudgetCents"`
-	SetAsideCents              int64 `json:"setAsideCents"`
-	SetAsideAfterMonthEndCents int64 `json:"setAsideAfterMonthEndCents"`
-	CostsCents                 int64 `json:"plannedCostsCents"`
-	SavedForBillsCents         int64 `json:"savedForBillsCents"`
-	CushionCents               int64 `json:"cushionCents"`
-	SavingsCents               int64 `json:"savingsCents"` // savings and investments: shown, never counted
+	ChequingCents         int64 `json:"chequingCents"`
+	PayThisMonthCents     int64 `json:"payThisMonthCents"`
+	PayAfterMonthEndCents int64 `json:"payAfterMonthEndCents"`
+	CardsCents            int64 `json:"cardsCents"`
+	UnassignedCents       int64 `json:"unassignedCents"` // spending that names no account
+	UnspentCents          int64 `json:"unspentBudgetCents"`
+	CostsCents            int64 `json:"plannedCostsCents"`
+	SavedForBillsCents    int64 `json:"savedForBillsCents"`
+	CushionCents          int64 `json:"cushionCents"`
+	SavingsCents          int64 `json:"savingsCents"` // savings and investments: shown, never counted
 }
 
 type PayState string
@@ -464,28 +448,24 @@ type PayItem struct {
 	Waiting bool `json:"waiting,omitempty"`
 }
 
-type SetAsideItem struct {
-	IncomeSourceID int64  `json:"incomeSourceId"`
-	Source         string `json:"source"`
-	PayOn          Date   `json:"payOn"`
-	AmountCents    int64  `json:"amountCents"`
-	MovedOn        Date   `json:"movedOn,omitempty"`
-	CountedCents   int64  `json:"countedCents"`
-}
-
 type CostItem struct {
-	PlannedCostID     int64            `json:"plannedCostId"`
-	Name              string           `json:"name"`
-	Kind              CostKind         `json:"kind"`
-	DueOn             Date             `json:"dueOn"` // identifies the occurrence
-	Date              Date             `json:"date"`  // DueOn unless moved
-	AmountCents       int64            `json:"amountCents"`
-	Status            OccurrenceStatus `json:"status"`
-	PaidOn            Date             `json:"paidOn,omitempty"`
-	PaidFromAccountID *int64           `json:"paidFromAccountId,omitempty"` // nil is chequing
-	TransactionID     *int64           `json:"transactionId,omitempty"`
-	Matched           bool             `json:"matched,omitempty"` // paid by a transaction of the same name
-	Varies            bool             `json:"varies,omitempty"`  // the amount is only about right
+	PlannedCostID int64    `json:"plannedCostId"`
+	Name          string   `json:"name"`
+	Kind          CostKind `json:"kind"`
+	DueOn         Date     `json:"dueOn"` // identifies the occurrence
+	Date          Date     `json:"date"`  // DueOn unless moved
+	AmountCents   int64    `json:"amountCents"`
+	// Status is expected until it is settled, then paid; or skipped.
+	Status OccurrenceStatus `json:"status"`
+	// PaidCents is what its transactions add up to, which may be a part of it.
+	PaidCents         int64   `json:"paidCents,omitempty"`
+	PaidOn            Date    `json:"paidOn,omitempty"`            // the last of them, once it is settled
+	PaidFromAccountID *int64  `json:"paidFromAccountId,omitempty"` // nil is chequing
+	TransactionIDs    []int64 `json:"transactionIds,omitempty"`
+	Matched           bool    `json:"matched,omitempty"` // recognised by name; nobody linked them
+	Varies            bool    `json:"varies,omitempty"`  // the amount is only about right
+	// MoreComing is set when a person said the payments so far are not all.
+	MoreComing bool `json:"moreComing,omitempty"`
 	// FromSavings is paid from savings or investments: listed, but it never
 	// touches free to spend or the projection.
 	FromSavings bool `json:"fromSavings,omitempty"`
@@ -502,9 +482,7 @@ type LineItem struct {
 	AllocationCents int64  `json:"allocationCents"`
 	RecurringCents  int64  `json:"recurringCents,omitempty"`
 	SpentCents      int64  `json:"spentCents"`
-	// PaidUnloggedCents is money already gone for this line with no transaction yet.
-	PaidUnloggedCents int64 `json:"paidUnloggedCents"`
-	UnspentCents      int64 `json:"unspentCents"`
+	UnspentCents    int64  `json:"unspentCents"`
 }
 
 // Projection is the chequing balance at the end of each of the next 42 days.

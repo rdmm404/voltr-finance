@@ -16,8 +16,8 @@ If it has not landed yet, run: voltr-finance pay waiting 2026-12-20 --source 'Bo
 
 5. has Bike tax (due 2026-12-15) been paid?
 If that transaction paid it, run: voltr-finance costs link 'Bike tax' 2026-12-15 --transaction-id 41 --user-id 1
-If it is paid, run: voltr-finance costs pay 'Bike tax' 2026-12-15 --on YYYY-MM-DD --user-id 1
 If it is not paid yet, run: voltr-finance costs change 'Bike tax' 2026-12-15 --to YYYY-MM-DD --user-id 1
+If someone else paid it, or it is not due this time, run: voltr-finance costs skip 'Bike tax' 2026-12-15 --user-id 1
 
 6. create the Home budget for 2026-12
 Run: voltr-finance budgets get --household-id 2 --month 2026-12 --create

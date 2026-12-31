@@ -107,23 +107,6 @@ func (c *Client) EndPaySource(ctx context.Context, input api.EndPaySourceRequest
 	return send[api.PaySource](ctx, c, http.MethodPost, api.CashPaySourceEndPath, nil, input)
 }
 
-// ListPayRules takes an empty source when the user has only one.
-func (c *Client) ListPayRules(ctx context.Context, userID int64, source string) ([]api.PayRule, error) {
-	query := cashQuery(userID)
-	if source != "" {
-		query.Set("source", source)
-	}
-	return send[[]api.PayRule](ctx, c, http.MethodGet, api.CashPayRulesPath, query, nil)
-}
-
-func (c *Client) CreatePayRule(ctx context.Context, input api.CreatePayRuleRequest) (api.PayRule, error) {
-	return send[api.PayRule](ctx, c, http.MethodPost, api.CashPayRulesPath, nil, input)
-}
-
-func (c *Client) EndPayRule(ctx context.Context, input api.EndPayRuleRequest) (api.EndedPayRule, error) {
-	return send[api.EndedPayRule](ctx, c, http.MethodPost, api.CashPayRuleEndPath, nil, input)
-}
-
 func (c *Client) GetCashPosition(ctx context.Context, userID int64, householdIDs []int64, projection bool) (api.CashPosition, error) {
 	query := cashQuery(userID)
 	for _, id := range householdIDs {
@@ -161,14 +144,6 @@ func (c *Client) UndoReceivePay(ctx context.Context, input api.PayRequest) (api.
 	return send[api.Pay](ctx, c, http.MethodPost, api.CashPayUndoPath, nil, input)
 }
 
-func (c *Client) ChooseSetAside(ctx context.Context, input api.SetAsideRequest) (api.Pay, error) {
-	return send[api.Pay](ctx, c, http.MethodPost, api.CashPaySetAsidePath, nil, input)
-}
-
-func (c *Client) MarkSetAsideMoved(ctx context.Context, input api.SetAsideMovedRequest) (api.Pay, error) {
-	return send[api.Pay](ctx, c, http.MethodPost, api.CashPayMovedPath, nil, input)
-}
-
 func (c *Client) ListPlannedCosts(ctx context.Context, userID int64) ([]api.PlannedCost, error) {
 	return send[[]api.PlannedCost](ctx, c, http.MethodGet, api.CashCostsPath, cashQuery(userID), nil)
 }
@@ -192,10 +167,6 @@ func (c *Client) ListUpcomingCosts(ctx context.Context, userID int64, to string)
 		query.Set("to", to)
 	}
 	return send[[]api.Occurrence](ctx, c, http.MethodGet, api.CashCostUpcomingPath, query, nil)
-}
-
-func (c *Client) PayOccurrence(ctx context.Context, input api.PayOccurrenceRequest) (api.Occurrence, error) {
-	return send[api.Occurrence](ctx, c, http.MethodPost, api.CashCostPayPath, nil, input)
 }
 
 func (c *Client) SkipOccurrence(ctx context.Context, input api.OccurrenceRequest) (api.Occurrence, error) {

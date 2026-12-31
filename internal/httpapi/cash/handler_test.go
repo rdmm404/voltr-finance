@@ -212,52 +212,51 @@ func TestSettingsChangeOnlyWhatIsGiven(t *testing.T) {
 	)
 }
 
-func TestPaySourcesRulesAndPaydays(t *testing.T) {
+func TestPaySourcesAndPaydays(t *testing.T) {
 	run(t, router(),
 		post("/v1/cash/accounts", `{"userId":1,"name":"main","kind":"chequing","balance":"100","asOf":"2026-03-05T14:00:00Z"}`, 201),
 		post("/v1/cash/accounts", `{"userId":1,"name":"pot","kind":"savings","balance":"0","asOf":"2026-03-05T14:00:00Z"}`, 201),
 		post("/v1/cash/pays/receive", `{"userId":1,"payOn":"2026-03-06","amount":"1"}`, 400, "no pay source yet"),
 		post("/v1/cash/pay-sources", `{"userId":1,"name":"Job","frequency":"biweekly","anchorOn":"2026-03-06","amount":"2000"}`, 201, `"amount":"2000.00"`),
-		post("/v1/cash/pay-rules", `{"userId":1,"payOfMonth":3}`, 400, "either amount or wholePay"),
-		post("/v1/cash/pay-rules", `{"userId":1,"payOfMonth":3,"wholePay":true}`, 201, `"source":"Job"`, `"amount":null,"wholePay":true`),
 		post("/v1/cash/pays/receive", `{"userId":1,"payOn":"2026-03-06","amount":"1999.99","on":"2026-03-06"}`, 200,
-			`"receivedOn":"2026-03-06"`, `"receivedAmount":"1999.99"`, `"setAsideChoice":null`),
+			`"receivedOn":"2026-03-06"`, `"receivedAmount":"1999.99"`),
 		post("/v1/cash/pays/receive", `{"userId":1,"payOn":"2026-03-07","amount":"1"}`, 400, "nearby payday is 2026-03-06"),
 		post("/v1/cash/pays/receive", `{"userId":1,"payOn":"2026-03-06","amount":"1","on":"2026-03-06","at":"2026-03-06T10:00:00Z"}`, 400, "not both"),
-		post("/v1/cash/pays/set-aside", `{"userId":1,"payOn":"2026-03-20","amount":"0"}`, 200, `"setAsideChoice":"0.00"`),
-		post("/v1/cash/pays/set-aside", `{"userId":1,"payOn":"2026-03-20","useRule":true}`, 200, `"setAsideChoice":null`),
-		post("/v1/cash/pays/moved", `{"userId":1,"payOn":"2026-03-06","on":"2026-03-07"}`, 400, "nothing is set aside"),
-		post("/v1/cash/pays/set-aside", `{"userId":1,"payOn":"2026-03-06","amount":"100"}`, 200),
-		// Midnight UTC is a bare date: it stays the 7th and carries no time.
-		post("/v1/cash/pays/moved", `{"userId":1,"payOn":"2026-03-06","at":"2026-03-07T00:00:00Z"}`, 200, `"setAsideChoice":"100.00","setAsideTransferId":`),
-		get("/v1/cash/transfers?userId=1", 200, `"from":"main","to":"pot","amount":"100.00","on":"2026-03-07"`),
 		post("/v1/cash/pays/undo", `{"userId":1,"payOn":"2026-03-06"}`, 200, `"payOn":"2026-03-06"`),
 		post("/v1/cash/pays/schedule", `{"userId":1,"pays":[{"date":"2026-04-02","amount":"2100"},{"date":"2026-04-17"}]}`, 200,
 			`{"source":"Job","count":2,"first":"2026-04-02","last":"2026-04-17"}`),
 		get("/v1/cash/pays?userId=1&from=2026-04-01&to=2026-04-30", 200, `"payOn":"2026-04-02","state":"coming","expectedAmount":"2100.00","fromSchedule":true`, `"payOn":"2026-04-17"`),
 		post("/v1/cash/pay-sources", `{"userId":1,"name":"Side","frequency":"monthly","anchorOn":"2026-03-15","amount":"10"}`, 201),
-		get("/v1/cash/pay-rules?userId=1", 400, "name one of: Job, Side"),
-		get("/v1/cash/pay-rules?userId=1&source=nope", 404, "use one of: Job, Side"),
+		post("/v1/cash/pays/undo", `{"userId":1,"payOn":"2026-03-06"}`, 400, "name one of: Job, Side"),
+		post("/v1/cash/pays/undo", `{"userId":1,"source":"nope","payOn":"2026-03-06"}`, 404, "use one of: Job, Side"),
 		patched("/v1/cash/pay-sources", `{"userId":1,"source":"side","amount":"20"}`, 200, `"amount":"20.00"`),
 		post("/v1/cash/pay-sources/end", `{"userId":1,"source":"side","lastPayOn":"2026-03-01"}`, 200, `"endsOn":"2026-03-01"`),
-		get("/v1/cash/pay-rules?userId=1", 200, `"payOfMonth":3`),
-		post("/v1/cash/pay-rules/end", `{"userId":1,"ruleId":999,"endsOn":"2026-06-01"}`, 404, "no set-aside rule with id 999"),
 	)
 }
 
 func TestPlannedCostLifecycle(t *testing.T) {
-	run(t, router(),
+	repo := &memory{settings: appcash.DefaultSettings()}
+	for id, cents := range map[int64]int64{77: 60000, 78: 40000, 79: -500} {
+		repo.spending = append(repo.spending, appcash.Transaction{ID: id, AuthorID: 1, AmountCents: cents, At: time.Date(2026, 3, 2, 17, 0, 0, 0, time.UTC)})
+	}
+	link := func(rest string, status int, contains ...string) exchange {
+		return post("/v1/cash/costs/link", `{"userId":1,"cost":"rent","dueOn":"2026-03-01"`+rest+`}`, status, contains...)
+	}
+	run(t, newRouter(appcash.NewService(repo, func() time.Time { return testNow })),
 		post("/v1/cash/accounts", `{"userId":1,"name":"Visa","kind":"card","balance":"0","asOf":"2026-03-01T14:00:00Z"}`, 201),
 		post("/v1/cash/costs", `{"userId":1,"name":"Rent","amount":"1000","firstDueOn":"2026-03-01","every":{"count":1,"unit":"month"},"category":"rent","householdId":1}`, 201,
 			`"category":"rent"`, `"householdId":1`),
-		post("/v1/cash/costs/pay", `{"userId":1,"cost":"rnt","dueOn":"2026-03-01"}`, 404, `use one of: Rent`),
-		post("/v1/cash/costs/pay", `{"userId":1,"cost":"rent","dueOn":"2026-03-02"}`, 400, "nearby due dates: 2026-03-01, 2026-04-01"),
-		post("/v1/cash/costs/pay", `{"userId":1,"cost":"rent","dueOn":"2026-03-01","fromAccount":"nope"}`, 404, "use one of: Visa"),
+		post("/v1/cash/costs/link", `{"userId":1,"cost":"rnt","dueOn":"2026-03-01","transactionIds":[77]}`, 404, `use one of: Rent`),
+		post("/v1/cash/costs/link", `{"userId":1,"cost":"rent","dueOn":"2026-03-02","transactionIds":[77]}`, 400, "nearby due dates: 2026-03-01, 2026-04-01"),
 		get("/v1/cash/costs/upcoming?userId=1&to=2026-04-30", 200, `"dueOn":"2026-03-01","date":"2026-03-01","amount":"1000.00","status":"expected","overdue":true`, `"dueOn":"2026-04-01"`),
-		post("/v1/cash/costs/pay", `{"userId":1,"cost":"rent","dueOn":"2026-03-01","on":"2026-03-02","fromAccount":"visa","transactionId":77}`, 200,
-			`"status":"paid"`, `"paidOn":"2026-03-02"`, `"fromAccount":"Visa"`, `"transactionId":77`),
-		post("/v1/cash/costs/undo", `{"userId":1,"cost":"rent","dueOn":"2026-03-01"}`, 200, `"status":"expected"`),
-		post("/v1/cash/costs/link", `{"userId":1,"cost":"rent","dueOn":"2026-03-01","transactionId":77}`, 200, `"status":"paid"`, `"transactionId":77`),
+		// Only money that left pays anything, and only what is linked.
+		link(``, 400), link(`,"close":true`, 400), link(`,"transactionIds":[79]`, 400), link(`,"transactionIds":[99]`, 404),
+		link(`,"transactionIds":[77]`, 200, `"status":"expected"`, `"paid":"600.00"`),
+		link(`,"transactionIds":[78]`, 200, `"status":"paid"`, `"paid":"1000.00","paidOn":"2026-03-02"`, `"transactionIds":[77,78]`),
+		post("/v1/cash/costs/undo", `{"userId":1,"cost":"rent","dueOn":"2026-03-01"}`, 200, `"status":"expected"`, `"paid":"0.00"`),
+		link(`,"transactionIds":[77],"close":true`, 200, `"status":"paid"`, `"paid":"600.00"`),
+		link(`,"close":true,"more":true`, 400, "not both"),
+		link(`,"more":true`, 200, `"status":"expected"`, `"moreComing":true`),
 		post("/v1/cash/costs/change", `{"userId":1,"cost":"rent","dueOn":"2026-04-01","movedTo":"2026-04-03"}`, 200, `"date":"2026-04-03"`),
 		// Changing the amount keeps the moved date.
 		post("/v1/cash/costs/change", `{"userId":1,"cost":"rent","dueOn":"2026-04-01","amount":"900"}`, 200, `"date":"2026-04-03","amount":"900.00"`),

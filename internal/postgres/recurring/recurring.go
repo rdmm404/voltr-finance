@@ -28,6 +28,10 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 	if err != nil {
 		return nil, err
 	}
+	payments, err := q.ListCostPayments(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
 	names, err := q.ListPlannedCostNames(ctx, ids)
 	if err != nil {
 		return nil, err
@@ -63,11 +67,15 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 			if o.PlannedCostID != row.ID {
 				continue
 			}
-			cost.Occurrences = append(cost.Occurrences, cash.Occurrence{
-				DueOn: postgres.Day(o.DueOn), MovedTo: postgres.Day(o.MovedTo), AmountCents: m.Optional(o.Amount),
-				Status: cash.OccurrenceStatus(o.Status), PaidOn: postgres.Day(o.PaidOn), PaidAt: postgres.Moment(o.PaidAt),
-				PaidFromAccountID: o.PaidFromAccountID, TransactionID: o.TransactionID,
-			})
+			item := cash.Occurrence{
+				DueOn: postgres.Day(o.DueOn), MovedTo: postgres.Day(o.MovedTo), AmountCents: m.Optional(o.Amount), Status: cash.OccurrenceStatus(o.Status),
+			}
+			for _, payment := range payments {
+				if payment.PlannedCostID == row.ID && payment.DueOn == o.DueOn {
+					item.Payments = append(item.Payments, payment.TransactionID)
+				}
+			}
+			cost.Occurrences = append(cost.Occurrences, item)
 		}
 		out = append(out, cost)
 	}

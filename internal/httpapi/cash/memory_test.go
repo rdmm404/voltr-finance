@@ -118,7 +118,7 @@ func (m *memory) InsertIncomeSource(_ context.Context, _ int64, s appcash.Income
 }
 func (m *memory) UpdateIncomeSource(_ context.Context, _ int64, s appcash.IncomeSource) error {
 	stored := m.source(s.ID)
-	s.Paycheques, s.Rules = stored.Paycheques, stored.Rules
+	s.Paycheques = stored.Paycheques
 	*stored = s
 	return nil
 }
@@ -135,23 +135,6 @@ func (m *memory) DeletePaycheque(_ context.Context, _, sourceID int64, payOn app
 	s := m.source(sourceID)
 	s.Paycheques = slices.DeleteFunc(s.Paycheques, func(p appcash.Paycheque) bool { return p.PayOn == payOn })
 	return nil
-}
-func (m *memory) InsertSetAsideRule(_ context.Context, _, sourceID int64, r appcash.SetAsideRule) (appcash.SetAsideRule, error) {
-	r.ID = m.id()
-	s := m.source(sourceID)
-	s.Rules = append(s.Rules, r)
-	return r, nil
-}
-func (m *memory) EndSetAsideRule(_ context.Context, _, ruleID int64, endsOn appcash.Date) error {
-	for _, s := range m.sources {
-		for i := range s.Rules {
-			if s.Rules[i].ID == ruleID {
-				s.Rules[i].EndsOn = endsOn
-				return nil
-			}
-		}
-	}
-	return apperrors.NotFound(appcash.CodeNotFound, "set-aside rule was not found", nil)
 }
 func (m *memory) ListPlannedCosts(context.Context, int64) ([]appcash.PlannedCost, error) {
 	out := slices.Clone(m.costs)
@@ -184,10 +167,11 @@ func (m *memory) DeleteOccurrence(_ context.Context, _, costID int64, dueOn appc
 	return nil
 }
 func (m *memory) FindTransaction(_ context.Context, _, id int64) (appcash.Transaction, error) {
-	if id != 77 {
+	i := slices.IndexFunc(m.spending, func(t appcash.Transaction) bool { return t.ID == id })
+	if i < 0 {
 		return appcash.Transaction{}, apperrors.NotFound(appcash.CodeNotFound, "transaction was not found", nil)
 	}
-	return appcash.Transaction{ID: id, At: time.Date(2026, 3, 2, 17, 0, 0, 0, time.UTC)}, nil
+	return m.spending[i], nil
 }
 func (m *memory) ResolveCategory(_ context.Context, id *int64, code string) (int64, error) {
 	if id != nil {

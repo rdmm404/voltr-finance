@@ -5,8 +5,7 @@ import "testing"
 func TestCaveatNeverContradictsItsMessage(t *testing.T) {
 	p := Position{Today: "2026-12-20"}
 	for code, want := range map[Code]string{
-		CodeSetAsideUnsure:    "the figure may be too high",
-		CodeAssumedPayment:    "the figure may be too high",
+		CodePartlyPaid:        "May be low: the figure may be too high",
 		CodeSameDay:           "May be low: the figure may be too high",
 		CodeNoAccount:         "May be low: the figure may be too high",
 		CodeCardPaymentMissed: "May be low: the figure may be too high",

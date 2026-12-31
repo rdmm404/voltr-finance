@@ -14,15 +14,12 @@ import (
 )
 
 type PayCmd struct {
-	Sources  PaySourcesCmd  `cmd:"" help:"Manage pay sources."`
-	Rules    PayRulesCmd    `cmd:"" help:"Manage set-aside rules."`
-	List     PayListCmd     `cmd:"" help:"List paydays."`
-	Load     PayLoadCmd     `cmd:"" help:"Load a payroll calendar."`
-	Receive  PayReceiveCmd  `cmd:"" help:"Record that a pay landed."`
-	Undo     PayUndoCmd     `cmd:"" help:"Undo receiving a pay."`
-	Waiting  PayWaitingCmd  `cmd:"" help:"Say a due pay has not landed yet, as of now."`
-	SetAside PaySetAsideCmd `cmd:"" help:"Choose what is set aside from one pay."`
-	Moved    PayMovedCmd    `cmd:"" help:"Log the transfer that took a set-aside out of chequing."`
+	Sources PaySourcesCmd `cmd:"" help:"Manage pay sources."`
+	List    PayListCmd    `cmd:"" help:"List paydays."`
+	Load    PayLoadCmd    `cmd:"" help:"Load a payroll calendar."`
+	Receive PayReceiveCmd `cmd:"" help:"Record that a pay landed."`
+	Undo    PayUndoCmd    `cmd:"" help:"Undo receiving a pay."`
+	Waiting PayWaitingCmd `cmd:"" help:"Say a due pay has not landed yet, as of now."`
 }
 
 const sourceHelp = "Pay source name; needed only when there is more than one."
@@ -119,67 +116,6 @@ func (c *PaySourceEndCmd) Run(ctx *runContext) error {
 	}
 	source, err := ctx.cash.EndPaySource(ctx.Context, api.EndPaySourceRequest{UserID: userID, Source: c.Source, LastPayOn: c.Last})
 	return render(ctx, source, err)
-}
-
-// ---- rules ----
-
-type PayRulesCmd struct {
-	List PayRuleListCmd `cmd:"" help:"List set-aside rules."`
-	Add  PayRuleAddCmd  `cmd:"" help:"Set money aside from pay."`
-	End  PayRuleEndCmd  `cmd:"" help:"Stop a rule after a day."`
-}
-
-type PayRuleListCmd struct {
-	userFlag
-	Source string `help:"Pay source name; needed only when there is more than one."`
-}
-
-func (c *PayRuleListCmd) Run(ctx *runContext) error {
-	userID, err := ctx.user(c.userFlag)
-	if err != nil {
-		return err
-	}
-	rules, err := ctx.cash.ListPayRules(ctx.Context, userID, c.Source)
-	return render(ctx, rules, err)
-}
-
-type PayRuleAddCmd struct {
-	userFlag
-	Source     string  `help:"Pay source name; needed only when there is more than one."`
-	PayOfMonth *int    `help:"Only this pay of the month (1-5). Default: every pay."`
-	Amount     *string `xor:"amount" help:"Amount from each matching pay."`
-	Whole      bool    `xor:"amount" help:"The whole pay."`
-	From       string  `placeholder:"YYYY-MM-DD" help:"First day it applies. Default: today."`
-	Until      string  `placeholder:"YYYY-MM-DD" help:"Last day it applies."`
-}
-
-func (c *PayRuleAddCmd) Run(ctx *runContext) error {
-	userID, err := ctx.user(c.userFlag)
-	if err != nil {
-		return err
-	}
-	if c.Amount == nil && !c.Whole {
-		return NewCLIError("say how much: --amount X, or --whole for the whole pay")
-	}
-	rule, err := ctx.cash.CreatePayRule(ctx.Context, api.CreatePayRuleRequest{
-		UserID: userID, Source: c.Source, PayOfMonth: c.PayOfMonth, Amount: c.Amount, WholePay: c.Whole, StartsOn: c.From, EndsOn: c.Until,
-	})
-	return render(ctx, rule, err)
-}
-
-type PayRuleEndCmd struct {
-	userFlag
-	ID   int64  `arg:"" help:"Rule id from 'pay rules list'."`
-	Last string `required:"" placeholder:"YYYY-MM-DD" help:"Last day it applies."`
-}
-
-func (c *PayRuleEndCmd) Run(ctx *runContext) error {
-	userID, err := ctx.user(c.userFlag)
-	if err != nil {
-		return err
-	}
-	ended, err := ctx.cash.EndPayRule(ctx.Context, api.EndPayRuleRequest{UserID: userID, RuleID: c.ID, EndsOn: c.Last})
-	return render(ctx, ended, err)
 }
 
 // ---- paydays ----
@@ -335,55 +271,5 @@ func (c *PayWaitingCmd) Run(ctx *runContext) error {
 		return err
 	}
 	pay, err := ctx.cash.WaitForPay(ctx.Context, api.PayRequest{UserID: userID, Source: c.Source, PayOn: c.PayOn})
-	return render(ctx, pay, err)
-}
-
-type PaySetAsideCmd struct {
-	userFlag
-	PayOn   string  `arg:"" name:"date" help:"The payday (YYYY-MM-DD)."`
-	Amount  *string `xor:"choice" help:"Amount set aside from this pay."`
-	None    bool    `xor:"choice" help:"Nothing this time."`
-	UseRule bool    `xor:"choice" help:"Go back to what the rules say."`
-	Source  string  `help:"Pay source name; needed only when there is more than one."`
-}
-
-func (c *PaySetAsideCmd) Run(ctx *runContext) error {
-	userID, err := ctx.user(c.userFlag)
-	if err != nil {
-		return err
-	}
-	request := api.SetAsideRequest{UserID: userID, Source: c.Source, PayOn: c.PayOn, Amount: c.Amount, UseRule: c.UseRule}
-	switch {
-	case c.None:
-		zero := "0"
-		request.Amount = &zero
-	case c.Amount == nil && !c.UseRule:
-		return NewCLIError("say what to set aside: --amount X, --none or --use-rule")
-	}
-	pay, err := ctx.cash.ChooseSetAside(ctx.Context, request)
-	return render(ctx, pay, err)
-}
-
-type PayMovedCmd struct {
-	userFlag
-	markFlags
-	PayOn  string `arg:"" name:"date" help:"The payday the money was set aside from (YYYY-MM-DD)."`
-	To     string `help:"Account it went to; needed only when there is more than one it could be."`
-	Undo   bool   `help:"Say it has not moved after all, deleting the transfer."`
-	Source string `help:"Pay source name; needed only when there is more than one."`
-}
-
-func (c *PayMovedCmd) Run(ctx *runContext) error {
-	userID, err := ctx.user(c.userFlag)
-	if err != nil {
-		return err
-	}
-	at, err := instant("--at", c.At)
-	if err != nil {
-		return err
-	}
-	pay, err := ctx.cash.MarkSetAsideMoved(ctx.Context, api.SetAsideMovedRequest{
-		UserID: userID, Source: c.Source, PayOn: c.PayOn, To: c.To, On: c.On, At: at, Undo: c.Undo,
-	})
 	return render(ctx, pay, err)
 }

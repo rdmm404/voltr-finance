@@ -179,7 +179,6 @@ func position(item appcash.Position, n names) api.CashPosition {
 		Accounts:                    make([]api.AccountStatus, 0, len(item.Accounts)),
 		TransactionsCompleteThrough: string(item.CompleteThrough),
 		Pays:                        make([]api.CashPay, 0, len(item.Pays)),
-		SetAsides:                   make([]api.CashSetAside, 0, len(item.SetAsides)),
 		PlannedCosts:                make([]api.CashCostItem, 0, len(item.Costs)),
 		BudgetLines:                 make([]api.CashBudgetLine, 0, len(item.BudgetLines)),
 		Unassigned:                  transactions(item.Unassigned),
@@ -194,8 +193,8 @@ func position(item appcash.Position, n names) api.CashPosition {
 		result.Totals = &api.CashTotals{
 			Chequing: money(t.ChequingCents), PayThisMonth: money(t.PayThisMonthCents), PayAfterMonthEnd: money(t.PayAfterMonthEndCents),
 			Cards: money(t.CardsCents), Unassigned: money(t.UnassignedCents),
-			UnspentBudget: money(t.UnspentCents), SetAside: money(t.SetAsideCents), SetAsideAfterMonthEnd: money(t.SetAsideAfterMonthEndCents),
-			PlannedCosts: money(t.CostsCents), SavedForBills: money(t.SavedForBillsCents), Cushion: money(t.CushionCents), Savings: money(t.SavingsCents),
+			UnspentBudget: money(t.UnspentCents),
+			PlannedCosts:  money(t.CostsCents), SavedForBills: money(t.SavedForBillsCents), Cushion: money(t.CushionCents), Savings: money(t.SavingsCents),
 		}
 		result.UnbudgetedCash, result.FreeToSpend = optionalMoney(item.UnbudgetedCents), optionalMoney(item.FreeCents)
 		if l := item.Limit; l != nil {
@@ -230,22 +229,17 @@ func position(item appcash.Position, n names) api.CashPosition {
 			Received: v.Received, State: string(v.State), Counted: money(v.CountedCents), Waiting: v.Waiting,
 		})
 	}
-	for _, v := range item.SetAsides {
-		result.SetAsides = append(result.SetAsides, api.CashSetAside{
-			Source: v.Source, PayOn: string(v.PayOn), Amount: money(v.AmountCents), MovedOn: string(v.MovedOn), Counted: money(v.CountedCents),
-		})
-	}
 	for _, v := range item.Costs {
 		result.PlannedCosts = append(result.PlannedCosts, api.CashCostItem{
 			Name: v.Name, Kind: string(v.Kind), DueOn: string(v.DueOn), Date: string(v.Date), Amount: money(v.AmountCents), Status: string(v.Status),
-			PaidOn: string(v.PaidOn), FromAccount: n.account(v.PaidFromAccountID), TransactionID: v.TransactionID, Matched: v.Matched,
+			Paid: money(v.PaidCents), PaidOn: string(v.PaidOn), FromAccount: n.account(v.PaidFromAccountID), TransactionIDs: v.TransactionIDs, Matched: v.Matched, MoreComing: v.MoreComing,
 			Rough: v.Varies, FromSavings: v.FromSavings, CoveredByBudget: money(v.CoveredByBudgetCents), Counted: money(v.CountedCents),
 		})
 	}
 	for _, v := range item.BudgetLines {
 		result.BudgetLines = append(result.BudgetLines, api.CashBudgetLine{
 			HouseholdID: v.HouseholdID, Budget: v.Budget, Line: v.Line, Allocation: money(v.AllocationCents), Recurring: money(v.RecurringCents),
-			Spent: money(v.SpentCents), PaidUnlogged: money(v.PaidUnloggedCents), Unspent: money(v.UnspentCents),
+			Spent: money(v.SpentCents), Unspent: money(v.UnspentCents),
 		})
 	}
 	return result

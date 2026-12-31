@@ -32,6 +32,8 @@ func RenderRecurring(w io.Writer, payments api.RecurringPayments) error {
 		switch p.State {
 		case "late":
 			fmt.Fprintf(&out, ". LATE: due %s and no payment is logged", shortDay(p.DueOn))
+		case "partly_paid":
+			fmt.Fprintf(&out, ". Partly paid: %s so far of the one due %s", p.PaidSoFar, shortDay(p.DueOn))
 		case "unknown":
 			fmt.Fprintf(&out, ". Unknown: due %s, and transactions are not logged that far", shortDay(p.DueOn))
 		case "due_soon":

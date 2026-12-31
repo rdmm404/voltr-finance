@@ -54,7 +54,7 @@ func base() *world {
 	w.spend("2026-12-15", 40, transit, nil)
 	w.spend("2026-12-18", 90, shopping, nil)
 	w.Sources = []IncomeSource{{ID: 1, Name: "job", Frequency: Biweekly, AnchorOn: "2026-12-11", AmountCents: dollars(2500),
-		Paycheques: []Paycheque{{PayOn: "2026-12-11", Origin: OriginManual, ReceivedOn: "2026-12-11", ReceivedCents: ptr(dollars(2500))}}}}
+		Paycheques: []Paycheque{{PayOn: "2026-12-11", Origin: OriginManual, ReceivedAt: ptr(Noon("2026-12-11")), ReceivedCents: ptr(dollars(2500))}}}}
 	return w
 }
 
@@ -97,11 +97,18 @@ func (w *world) on(account int64) *Transaction {
 
 func (w *world) transfer(date Date, from, to, amount int64) {
 	w.nextID++
-	w.Transfers = append(w.Transfers, Transfer{ID: w.nextID, FromAccountID: from, ToAccountID: to, AmountCents: dollars(amount), On: date, RecordedAt: at(date, 13)})
+	w.Transfers = append(w.Transfers, Transfer{ID: w.nextID, FromAccountID: from, ToAccountID: to, AmountCents: dollars(amount), At: Noon(date), RecordedAt: at(date, 13)})
+}
+
+// paid links transactions to a cost's due date.
+func (w *world) paid(cost int, due Date, transactions ...int64) *Occurrence {
+	c := &w.Costs[cost]
+	c.Occurrences = append(c.Occurrences, Occurrence{DueOn: due, Status: Expected, Payments: transactions})
+	return &c.Occurrences[len(c.Occurrences)-1]
 }
 
 func (w *world) received(payOn Date, amount int64) {
-	w.Sources[0].Paycheques = append(w.Sources[0].Paycheques, Paycheque{PayOn: payOn, Origin: OriginManual, ReceivedOn: payOn, ReceivedCents: ptr(dollars(amount))})
+	w.Sources[0].Paycheques = append(w.Sources[0].Paycheques, Paycheque{PayOn: payOn, Origin: OriginManual, ReceivedAt: ptr(Noon(payOn)), ReceivedCents: ptr(dollars(amount))})
 }
 
 // spend logs a transaction, recorded the morning of its own date.
@@ -335,91 +342,24 @@ func threePays() *world {
 
 const allUnspent = 2000 + 600 + 300 + 100 + 100
 
-func TestCase07SetAside(t *testing.T) {
+func TestCase07Pays(t *testing.T) {
 	const unbudgeted = 5000 + 7500 - 800 - allUnspent
-	third := []SetAsideRule{{ID: 1, PayOfMonth: ptr(3), StartsOn: "2026-12-01"}}
-
-	t.Run("a: no rule", func(t *testing.T) {
+	t.Run("three in a month", func(t *testing.T) {
 		p := threePays().position("2026-12-01")
 		wantOK(t, p, unbudgeted, unbudgeted-1500)
-		if len(p.Pays) != 3 || p.Totals.SetAsideCents != 0 {
-			t.Fatalf("pays=%+v setAside=%d", p.Pays, p.Totals.SetAsideCents)
+		if len(p.Pays) != 3 {
+			t.Fatalf("pays=%+v", p.Pays)
 		}
 	})
-	t.Run("b: third pay goes to savings", func(t *testing.T) {
-		w := threePays()
-		w.Sources[0].Rules = third
-		wantOK(t, w.position("2026-12-01"), unbudgeted-2500, unbudgeted-2500-1500)
-	})
-	t.Run("c: one-off 700", func(t *testing.T) {
-		w := threePays()
-		w.Sources[0].Paycheques = []Paycheque{{PayOn: "2026-12-16", Origin: OriginManual, SetAsideCents: ptr(dollars(700))}}
-		wantOK(t, w.position("2026-12-01"), unbudgeted-700, unbudgeted-700-1500)
-	})
-	t.Run("d: not this time", func(t *testing.T) {
-		w := threePays()
-		w.Sources[0].Rules = third
-		w.Sources[0].Paycheques = []Paycheque{{PayOn: "2026-12-30", Origin: OriginManual, SetAsideCents: ptr(int64(0))}}
-		wantOK(t, w.position("2026-12-01"), unbudgeted, unbudgeted-1500)
-	})
-	t.Run("every pay plus the third is capped at the pay", func(t *testing.T) {
-		w := threePays()
-		w.Sources[0].Rules = append([]SetAsideRule{{ID: 2, AmountCents: ptr(dollars(100)), StartsOn: "2026-12-01"}}, third...)
-		wantOK(t, w.position("2026-12-01"), unbudgeted-2700, unbudgeted-2700-1500)
-	})
-	// moved is the third pay received on the 30th with a transfer after it.
-	moved := func(amount int64) Position {
-		w := threePays()
-		w.Sources[0].Rules = third
-		for _, day := range []Date{"2026-12-02", "2026-12-16", "2026-12-30"} {
-			w.received(day, 2500)
-		}
-		if amount > 0 {
-			w.transfer("2026-12-30", chequingID, savingsID, amount)
-			last := &w.Sources[0].Paycheques[2]
-			last.TransferID, last.MovedOn, last.MovedCents = &w.nextID, "2026-12-30", dollars(amount)
-		}
-		for _, account := range []int64{chequingID, cardAID, cardBID} {
-			w.read(account, Check, at("2026-12-31", 9), 0)
-		}
-		w.CompleteThrough = "2026-12-31"
-		return w.position("2026-12-31")
-	}
-	t.Run("moving the money changes nothing, all of it or a part", func(t *testing.T) {
-		for amount, left := range map[int64]int64{0: 2500, 1000: 1500, 2500: 0} {
-			p := moved(amount)
-			wantOK(t, p, unbudgeted-2500, unbudgeted-2500-1500)
-			if p.Totals.SetAsideCents != dollars(left) || p.Totals.ChequingCents != dollars(5000+7500-amount) {
-				t.Fatalf("moved %d: totals=%+v", amount, p.Totals)
-			}
-		}
-	})
-	t.Run("unmoved money stays reserved however long", func(t *testing.T) {
-		w := threePays()
-		w.Sources[0].Rules = third
-		w.opened("2027-05-20", 9000, 500, 300)
-		w.CompleteThrough = "2027-05-20"
-		p := w.position("2027-05-20")
-		var reserved int64
-		for _, s := range p.SetAsides {
-			reserved += s.CountedCents
-		}
-		// December 30 was the only third pay so far.
-		if reserved != dollars(2500) {
-			t.Fatalf("reserved=%d %+v", reserved, p.SetAsides)
-		}
-	})
-	t.Run("a pay after month end and its set-aside are information only", func(t *testing.T) {
+	t.Run("one after month end is information only", func(t *testing.T) {
 		w := base()
-		w.Sources[0].Rules = []SetAsideRule{{ID: 1, AmountCents: ptr(dollars(200)), StartsOn: "2026-12-26"}}
 		w.opened("2026-12-28", 5000, 500, 300)
 		w.CompleteThrough = "2026-12-28"
-		w.Sources[0].Paycheques = append(w.Sources[0].Paycheques, Paycheque{PayOn: "2026-12-25", Origin: OriginManual,
-			ReceivedOn: "2026-12-25", ReceivedCents: ptr(dollars(2500))})
-		// Horizon reaches January 11: the January 8 pay and its 200.
+		w.received("2026-12-25", 2500)
+		// Horizon reaches January 11: the January 8 pay.
 		p := w.position("2026-12-28")
 		wantOK(t, p, 5000-800-410, 5000-800-410-1500)
-		if p.Totals.PayAfterMonthEndCents != dollars(2500) || p.Totals.SetAsideAfterMonthEndCents != dollars(200) {
+		if p.Totals.PayAfterMonthEndCents != dollars(2500) {
 			t.Fatalf("totals=%+v", p.Totals)
 		}
 	})
@@ -457,9 +397,10 @@ func TestCase08EarlyRent(t *testing.T) {
 			t.Fatalf("limit=%+v", p.Limit)
 		}
 	}
-	marked := func() *world {
+	paid := func() *world {
 		w := rentWorld()
-		w.Costs[0].Occurrences = []Occurrence{{DueOn: "2026-12-31", Status: Paid, PaidOn: "2026-12-31"}}
+		w.paid(0, "2026-12-31", w.spend("2026-12-31", 2000, rent, ptr(household)))
+		w.on(chequingID)
 		w.CompleteThrough = "2026-12-31"
 		return w
 	}
@@ -472,21 +413,69 @@ func TestCase08EarlyRent(t *testing.T) {
 			t.Fatalf("limit=%+v", p.Limit)
 		}
 	})
-	t.Run("Dec 31 marked paid", func(t *testing.T) {
-		p := marked().position("2026-12-31")
+	t.Run("Dec 31 paid", func(t *testing.T) {
+		p := paid().position("2026-12-31")
 		wantOK(t, p, before-2000-december, lowest)
-		if p.Totals.ChequingCents != dollars(3000) {
-			t.Fatalf("totals=%+v", p.Totals)
+		if p.Totals.ChequingCents != dollars(3000) || p.BudgetLines[0].SpentCents != dollars(2000) {
+			t.Fatalf("totals=%+v lines=%+v", p.Totals, p.BudgetLines)
 		}
 	})
 	// From January 1 December's unspent money is free, and the rent of January
 	// 31 is within the horizon.
 	const free = before - 2000 - january - 2000 - 1500
-	t.Run("Jan 1 marked paid, not logged: line released", func(t *testing.T) {
-		p := marked().newMonth().position("2027-01-01")
+	t.Run("Jan 1: December's payment is on January's line", func(t *testing.T) {
+		p := paid().position("2027-01-01")
 		wantOK(t, p, before-2000-january, free)
-		if l := p.BudgetLines[0]; l.PaidUnloggedCents != dollars(2000) || l.UnspentCents != 0 {
+		if l := p.BudgetLines[0]; l.SpentCents != dollars(2000) || l.UnspentCents != 0 {
 			t.Fatalf("rent line=%+v", l)
+		}
+	})
+	t.Run("in two transfers", func(t *testing.T) {
+		w, h := rentWorld(), household
+		w.CompleteThrough = "2027-01-02"
+		first := w.spend("2026-12-31", 1200, rent, &h)
+		w.on(chequingID)
+		w.paid(0, "2026-12-31", first)
+		p := w.position("2027-01-02")
+		wantOK(t, p, before-1200-(2000-1200)-january, free)
+		wantWarning(t, p, CodePartlyPaid)
+		if c := p.Costs[0]; c.Status != Expected || c.PaidCents != dollars(1200) || c.CoveredByBudgetCents != dollars(800) {
+			t.Fatalf("costs=%+v", p.Costs)
+		}
+		second := w.spend("2027-01-01", 800, rent, &h)
+		w.on(chequingID)
+		w.Costs[0].Occurrences[0].Payments = []int64{first, second}
+		p = w.position("2027-01-02")
+		wantOK(t, p, before-2000-january, free)
+		wantNoWarning(t, p, CodePartlyPaid)
+		if len(p.Costs) != 1 || p.Costs[0].DueOn != "2027-01-31" {
+			t.Fatalf("costs=%+v", p.Costs) // settled last month's, only the next is left
+		}
+
+		t.Run("the second one deleted", func(t *testing.T) {
+			w.Transactions = w.Transactions[:len(w.Transactions)-1]
+			wantWarning(t, w.position("2027-01-02"), CodePartlyPaid)
+		})
+		t.Run("closed early", func(t *testing.T) {
+			w.Costs[0].Occurrences[0].Status = Paid
+			p := w.position("2027-01-02")
+			// The 800 is still January's rent money: a budget is not cut by a bill.
+			wantOK(t, p, before-1200-800-january, free)
+			wantNoWarning(t, p, CodePartlyPaid)
+		})
+	})
+	t.Run("someone else's part leaves their own account", func(t *testing.T) {
+		w, h := rentWorld(), household
+		w.CompleteThrough = "2027-01-01"
+		mine := w.spend("2026-12-31", 1200, rent, &h)
+		w.on(chequingID)
+		theirs := w.spend("2026-12-31", 800, rent, &h)
+		w.Transactions[len(w.Transactions)-1].AuthorID = 99
+		w.paid(0, "2026-12-31", mine, theirs)
+		p := w.position("2027-01-01")
+		wantOK(t, p, before-1200-january, free+800)
+		if len(p.Costs) != 1 || p.Totals.ChequingCents != dollars(3800) || p.BudgetLines[0].SpentCents != dollars(2000) {
+			t.Fatalf("costs=%+v totals=%+v", p.Costs, p.Totals)
 		}
 	})
 	t.Run("Jan 1 logged from chequing: recognised by name", func(t *testing.T) {
@@ -499,12 +488,6 @@ func TestCase08EarlyRent(t *testing.T) {
 		if p.BudgetLines[0].SpentCents != dollars(2000) || len(p.Costs) != 1 || p.Costs[0].DueOn != "2027-01-31" {
 			t.Fatalf("costs=%+v lines=%+v", p.Costs, p.BudgetLines)
 		}
-	})
-	t.Run("marked paid and logged: once", func(t *testing.T) {
-		w, h := marked().newMonth(), household
-		w.spend("2027-01-01", 2000, rent, &h)
-		w.on(chequingID)
-		wantOK(t, w.position("2027-01-02"), before-2000-january, free)
 	})
 	t.Run("Jan 1 unpaid: in the line, not a planned cost", func(t *testing.T) {
 		w := rentWorld().newMonth()
@@ -535,35 +518,43 @@ func TestCase09UnbudgetedCost(t *testing.T) {
 		w.Settings.HorizonDays = 30
 		wantOK(t, w.position("2026-12-22"), 6290, 4390)
 	})
-	paidByCard := func() *world {
+	byCard := func() (*world, int64) {
 		w := cost()
 		w.Costs[0].PaidFromAccountID = ptr(cardAID)
-		w.Costs[0].Occurrences = []Occurrence{{DueOn: "2027-01-20", Status: Paid, PaidOn: "2026-12-21"}}
-		return w
-	}
-	t.Run("marked paid by card, not logged", func(t *testing.T) {
-		wantOK(t, paidByCard().position("2026-12-22"), 5890, 4390)
-	})
-	t.Run("and logged on the card, linked", func(t *testing.T) {
-		w := paidByCard()
 		id := w.spend("2026-12-21", 400, shopping, nil)
 		w.on(cardAID)
-		w.Costs[0].Occurrences[0].TransactionID = &id
+		return w, id
+	}
+	t.Run("paid by card", func(t *testing.T) {
+		w, id := byCard()
+		w.paid(0, "2027-01-20", id)
 		wantOK(t, w.position("2026-12-22"), 5890, 4390)
 	})
 	t.Run("logged but not linked: errs low and says so", func(t *testing.T) {
-		w := paidByCard()
-		w.spend("2026-12-21", 400, shopping, nil)
-		w.on(cardAID)
+		w, _ := byCard()
+		w.Settings.HorizonDays = 30
 		p := w.position("2026-12-22")
-		wantOK(t, p, 5490, 3990)
-		wantWarning(t, p, CodePossibleDuplicate)
+		wantOK(t, p, 5890, 3990)
+		wantNoWarning(t, p, CodeMayBePaid) // a month early
+		w.Costs[0].FirstDueOn = "2026-12-23"
+		wantWarning(t, w.position("2026-12-22"), CodeMayBePaid)
 	})
 	t.Run("paid from savings", func(t *testing.T) {
 		w := cost()
 		w.Settings.HorizonDays = 30
-		w.Costs[0].Occurrences = []Occurrence{{DueOn: "2027-01-20", Status: Paid, PaidOn: "2026-12-21", PaidFromAccountID: ptr(savingsID)}}
+		w.paid(0, "2027-01-20", w.spend("2026-12-21", 400, shopping, nil))
+		w.on(savingsID)
 		wantOK(t, w.position("2026-12-22"), 6290, 4790)
+	})
+	t.Run("the payment deleted: owed again", func(t *testing.T) {
+		w := cost()
+		w.Settings.HorizonDays = 30
+		w.paid(0, "2027-01-20", 12345)
+		p := w.position("2026-12-22")
+		wantOK(t, p, 6290, 4390)
+		if p.Costs[0].Status != Expected {
+			t.Fatalf("costs=%+v", p.Costs)
+		}
 	})
 }
 
@@ -588,7 +579,7 @@ func TestCase10PaySchedule(t *testing.T) {
 		w := base()
 		w.CompleteThrough = "2026-12-24"
 		w.Sources[0].Paycheques = append(w.Sources[0].Paycheques, Paycheque{PayOn: "2026-12-25", Origin: OriginManual,
-			ReceivedOn: "2026-12-24", ReceivedAt: ptr(at("2026-12-24", 9)), ReceivedCents: ptr(dollars(2450))})
+			ReceivedAt: ptr(at("2026-12-24", 9)), ReceivedCents: ptr(dollars(2450))})
 		// Not added again on its own day or after it.
 		wantOK(t, w.position("2026-12-24"), 5000+2450-800-410, 4740)
 		wantOK(t, w.position("2026-12-26"), 5000+2450-800-410, 4740)
@@ -596,7 +587,7 @@ func TestCase10PaySchedule(t *testing.T) {
 	t.Run("the day of the opening, time unknown: in it, and said", func(t *testing.T) {
 		w := base()
 		w.Sources[0].Paycheques = append(w.Sources[0].Paycheques, Paycheque{PayOn: "2026-12-25", Origin: OriginManual,
-			ReceivedOn: "2026-12-20", ReceivedCents: ptr(dollars(2450))})
+			ReceivedAt: ptr(Noon("2026-12-20")), ReceivedCents: ptr(dollars(2450))})
 		p := w.position("2026-12-22")
 		wantOK(t, p, 5000-800-410, 5000-800-410-1500)
 		wantWarning(t, p, CodeSameDay)
@@ -631,7 +622,7 @@ func TestAccountOpenedNearAPayday(t *testing.T) {
 	wantWarning(t, p, CodePayMayHaveLanded)
 	// Marked received earlier, it is in the opening balance.
 	w.Sources[0].Paycheques = append(w.Sources[0].Paycheques, Paycheque{PayOn: "2026-12-25", Origin: OriginManual,
-		ReceivedOn: "2026-12-23", ReceivedCents: ptr(dollars(2500))})
+		ReceivedAt: ptr(Noon("2026-12-23")), ReceivedCents: ptr(dollars(2500))})
 	p = w.position("2026-12-24")
 	wantOK(t, p, 7500-800-410, 4790)
 	wantNoWarning(t, p, CodePayMayHaveLanded)
@@ -645,24 +636,32 @@ func TestMatchingNeverMarksPaid(t *testing.T) {
 	wantOK(t, w.position("2026-12-22"), 6290, 4790)
 }
 
-func TestAutoLinkLeavesLaterPurchasesAlone(t *testing.T) {
-	w := base()
-	w.Costs = []PlannedCost{{ID: 1, Name: "club", AmountCents: dollars(50), FirstDueOn: "2026-12-12",
-		CategoryID:  ptr(shopping),
-		Occurrences: []Occurrence{{DueOn: "2026-12-12", Status: Paid, PaidOn: "2026-12-12"}}}}
-	// Nine days after the payment: another purchase.
-	w.spend("2026-12-21", 50, shopping, nil)
-	w.on(cardAID)
-	p := w.position("2026-12-22")
-	wantOK(t, p, 6240, 4740)
-	wantWarning(t, p, CodePossibleDuplicate)
-}
-
-func TestPaidByAClosedAccount(t *testing.T) {
-	w := base()
-	w.Costs = []PlannedCost{{ID: 1, Name: "old", AmountCents: dollars(50), FirstDueOn: "2026-12-12",
-		Occurrences: []Occurrence{{DueOn: "2026-12-12", Status: Paid, PaidOn: "2026-12-12", PaidFromAccountID: ptr(int64(99))}}}}
-	wantOK(t, w.position("2026-12-22"), 6290, 4790)
+func TestAmountsThatVary(t *testing.T) {
+	bill := func(first int64) (*world, *Occurrence) {
+		w := base()
+		w.Costs = []PlannedCost{{ID: 1, Name: "power", AmountCents: dollars(100), Varies: true, FirstDueOn: "2026-12-21", Every: &Every{1, Months}}}
+		id := w.spend("2026-12-21", first, shopping, nil)
+		w.on(chequingID)
+		return w, w.paid(0, "2026-12-21", id)
+	}
+	t.Run("one payment closes it", func(t *testing.T) {
+		w, _ := bill(70)
+		p := w.position("2026-12-22")
+		wantOK(t, p, 6220, 4720)
+		if p.Costs[0].Status != Paid {
+			t.Fatalf("costs=%+v", p.Costs)
+		}
+	})
+	t.Run("unless more is coming", func(t *testing.T) {
+		w, o := bill(70)
+		o.Status = Open
+		p := w.position("2026-12-22")
+		wantOK(t, p, 6220, 4690)
+		wantNoWarning(t, p, CodePartlyPaid)
+		if c := p.Costs[0]; c.Status != Expected || !c.MoreComing || c.CountedCents != dollars(30) {
+			t.Fatalf("costs=%+v", p.Costs)
+		}
+	})
 }
 
 func TestSharedLineKeepsTheRest(t *testing.T) {
@@ -693,22 +692,12 @@ func TestRecurringCostsDeriveFromTheRule(t *testing.T) {
 	}
 	cost.Occurrences = []Occurrence{
 		{DueOn: "2027-01-31", Status: Expected, MovedTo: "2027-02-05"},
-		{DueOn: "2027-03-31", Status: Paid, PaidOn: "2027-03-31"},           // history survives the end
+		{DueOn: "2027-03-31", Status: Expected, Payments: []int64{1}},       // history survives the end
 		{DueOn: "2027-04-30", Status: Expected, AmountCents: ptr(int64(1))}, // an unpaid row does not
 	}
 	all := occurrences(cost, "2027-04-30")
 	if len(all) != 3 || all[0].MovedTo != "2027-02-05" || all[2].DueOn != "2027-03-31" {
 		t.Fatalf("occurrences=%+v", all)
-	}
-}
-
-func TestPayOfMonthCountsDatesBeforeTheAnchor(t *testing.T) {
-	w := threePays()
-	w.Sources[0].AnchorOn = "2026-12-30"
-	w.Sources[0].Rules = []SetAsideRule{{ID: 1, PayOfMonth: ptr(3), StartsOn: "2026-12-01"}}
-	p := w.position("2026-12-01")
-	if p.Totals.SetAsideCents != dollars(2500) {
-		t.Fatalf("setAsides=%+v", p.SetAsides)
 	}
 }
 
@@ -925,18 +914,5 @@ func TestProjectionUsesNextMonthsBudget(t *testing.T) {
 	// Paid from the cards on January 31.
 	if got := last() - repeated; got != dollars(100) {
 		t.Fatalf("difference=%d", got)
-	}
-}
-
-func TestUnmarkedWholePaySetAsideWarns(t *testing.T) {
-	w := base()
-	w.Sources[0].Rules = []SetAsideRule{{ID: 1, StartsOn: "2026-12-01"}}
-	w.Sources[0].Paycheques = nil // due the 11th, before the balances
-	wantWarning(t, w.position("2026-12-22"), CodeSetAsideUnsure)
-
-	// A fixed share does not depend on what the pay came to.
-	w.Sources[0].Rules[0].AmountCents = ptr(dollars(100))
-	if p := w.position("2026-12-22"); has(p.Warnings, CodeSetAsideUnsure, "") {
-		t.Fatalf("warnings=%+v", p.Warnings)
 	}
 }

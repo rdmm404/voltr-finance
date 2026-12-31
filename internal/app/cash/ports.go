@@ -44,21 +44,20 @@ type Repository interface {
 	InsertCheckpoint(ctx context.Context, userID int64, completeThrough Date) error
 	ListCheckpoints(ctx context.Context, userID int64) ([]Checkpoint, error)
 
-	// ListIncomeSources includes every stored paycheque and set-aside rule.
+	// ListIncomeSources includes every stored paycheque.
 	ListIncomeSources(ctx context.Context, userID int64) ([]IncomeSource, error)
 	InsertIncomeSource(ctx context.Context, userID int64, source IncomeSource) (IncomeSource, error)
 	UpdateIncomeSource(ctx context.Context, userID int64, source IncomeSource) error
 	// SavePaycheque inserts or replaces the row for (source, PayOn).
 	SavePaycheque(ctx context.Context, userID, sourceID int64, pay Paycheque) error
 	DeletePaycheque(ctx context.Context, userID, sourceID int64, payOn Date) error
-	InsertSetAsideRule(ctx context.Context, userID, sourceID int64, rule SetAsideRule) (SetAsideRule, error)
-	EndSetAsideRule(ctx context.Context, userID, ruleID int64, endsOn Date) error
 
 	// ListPlannedCosts includes every touched occurrence.
 	ListPlannedCosts(ctx context.Context, userID int64) ([]PlannedCost, error)
 	InsertPlannedCost(ctx context.Context, userID int64, cost PlannedCost) (PlannedCost, error)
 	// UpdatePlannedCost replaces the cost with its names and prices.
 	UpdatePlannedCost(ctx context.Context, userID int64, cost PlannedCost) error
+	// SaveOccurrence replaces the due date with the payments linked to it.
 	SaveOccurrence(ctx context.Context, userID, costID int64, occurrence Occurrence) error
 	DeleteOccurrence(ctx context.Context, userID, costID int64, dueOn Date) error
 

@@ -134,6 +134,8 @@ func recurring(items []appcash.RecurringItem, today appcash.Date) *RecurringView
 		switch item.State {
 		case appcash.StateLate:
 			row.State, row.Problem = "late since "+shortDate(item.DueOn, today), true
+		case appcash.StatePartly:
+			row.State = formatCAD(item.PaidSoFar) + " paid of the one due " + shortDate(item.DueOn, today)
 		case appcash.StateUnknown:
 			row.State = "due " + shortDate(item.DueOn, today) + ", spending not entered that far"
 		case appcash.StateDueSoon:
@@ -240,7 +242,6 @@ func sumRows(p appcash.Position) (unbudgeted, free []SumRow) {
 	balances(appcash.Card, -1, " owed")
 	term(&unbudgeted, "Spending that names no account", t.UnassignedCents, -1, false)
 	term(&unbudgeted, "Left in budget lines", t.UnspentCents, -1, true)
-	term(&unbudgeted, "Set aside", t.SetAsideCents, -1, false)
 	term(&free, "Planned costs to "+shortDate(p.Horizon, p.Today), t.CostsCents, -1, false)
 	term(&free, "Saved for bills", t.SavedForBillsCents, -1, false)
 	term(&free, "Cushion", t.CushionCents, -1, false)
@@ -271,13 +272,17 @@ func upcoming(p appcash.Position) []UpcomingItem {
 		if cost.Varies {
 			notes = append(notes, "estimate")
 		}
+		left := max(cost.AmountCents-cost.PaidCents, 0)
+		if cost.PaidCents > 0 {
+			notes = append(notes, formatCAD(cost.PaidCents)+" of "+formatCAD(cost.AmountCents)+" paid")
+		}
 		switch {
-		case cost.CoveredByBudgetCents >= cost.AmountCents:
+		case cost.CoveredByBudgetCents >= left:
 			notes = append(notes, "in this month's budget")
 		case cost.CoveredByBudgetCents > 0:
 			notes = append(notes, formatCAD(cost.CoveredByBudgetCents)+" in this month's budget")
 		}
-		add(cost.Date, cost.Name, "-", cost.AmountCents, notes, cost.Date < p.Today)
+		add(cost.Date, cost.Name, "-", left, notes, cost.Date < p.Today)
 	}
 	slices.SortStableFunc(items, func(a, b UpcomingItem) int { return strings.Compare(a.ISODate, b.ISODate) })
 	return items

@@ -300,7 +300,7 @@ func (h *Handler) accountHistory(w http.ResponseWriter, request *http.Request) {
 func transfer(item appcash.Transfer, accounts map[int64]string) api.Transfer {
 	return api.Transfer{
 		ID: item.ID, From: accounts[item.FromAccountID], To: accounts[item.ToAccountID], Amount: money(item.AmountCents),
-		On: string(item.On), At: item.At, Notes: item.Notes,
+		On: string(appcash.DateOf(item.At)), At: appcash.Exact(item.At), Notes: item.Notes,
 	}
 }
 

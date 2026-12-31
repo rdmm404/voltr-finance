@@ -10,12 +10,13 @@ var patternTolerance = map[Frequency]int{Weekly: 3, Biweekly: 6, Semimonthly: 6,
 
 type datedPay struct {
 	Paycheque
-	// beforeAnchor dates only count towards which pay of the month one is.
+	// beforeAnchor dates came before the pay this source started with.
 	beforeAnchor bool
 }
 
 // pays merges stored pays with those the pattern derives, sorted by payday. It
-// covers whole months around the range so pay-of-month numbers are right.
+// covers whole months around the range, so that a pay moved in or out of it is
+// still matched with its pattern date.
 func pays(source IncomeSource, from, to Date) []datedPay {
 	var out []datedPay
 	taken := map[Date]bool{}
@@ -46,7 +47,7 @@ func pays(source IncomeSource, from, to Date) []datedPay {
 		if best != "" {
 			taken[best] = true
 		}
-		if row.ReceivedOn == "" && source.EndsOn != "" && row.PayOn > source.EndsOn {
+		if row.ReceivedAt == nil && source.EndsOn != "" && row.PayOn > source.EndsOn {
 			continue
 		}
 		out = append(out, datedPay{Paycheque: row})

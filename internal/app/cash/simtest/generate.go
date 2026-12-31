@@ -39,7 +39,7 @@ func Generate(seed uint64) Scenario {
 	*cfg = Config{Opened: At(start, 6+g.IntN(14)), Opening: map[string]int64{Chequing: g.money(2000, 9000), Savings: g.money(0, 9000)},
 		PaymentDays: map[string]int{}, Cushion: g.money(0, 15) * 100, HorizonDays: []int{0, 14, 14, 30}[g.IntN(4)],
 		PayAnchor: start.AddDate(0, 0, g.IntN(14)), PayEvery: []int{14, 14, 7, 0}[g.IntN(4)], PayCents: g.money(1500, 3000),
-		Midnight: g.chance(.5), NextBudget: g.chance(.5),
+		Midnight: g.chance(.5), NextBudget: g.chance(.5), RentByMonth: g.chance(.5),
 		Lines: []Line{{Rent, true, 0}, {Food, true, g.money(300, 800)}, {Bills, true, g.money(0, 150)}, {Fun, false, g.money(50, 400)}}}
 	if cfg.PayEvery == 7 {
 		cfg.PayAnchor = start.AddDate(0, 0, g.IntN(7)) // no payday before the anchor
@@ -53,12 +53,9 @@ func Generate(seed uint64) Scenario {
 		}
 	}
 	anyAccount := func() string { return accounts[g.IntN(len(accounts))] }
-	if g.chance(.5) {
-		cfg.Rule = &Rule{PayOfMonth: g.IntN(4), Cents: []int64{0, g.money(100, 900)}[g.IntN(2)]}
-	}
 	soon := func(days int) time.Time { return start.AddDate(0, 0, g.IntN(days)) }
 
-	rent := Cost{ID: 1, Name: "Rent", Cents: g.money(900, 2200), Every: 1, Category: Rent, PaidFrom: Chequing, FirstDue: MonthEnd(start), Offset: 1}
+	rent := Cost{ID: 1, Name: "Rent", Cents: g.money(900, 2200), Exact: true, Every: 1, Category: Rent, PaidFrom: Chequing, FirstDue: MonthEnd(start), Offset: 1}
 	if rent.FirstDue = dayIn(start, 31); rent.FirstDue.Day() < 31 {
 		rent.FirstDue = MonthStart(start).AddDate(0, 1, 0) // a 31st cannot be named here
 		rent.Offset = 0
@@ -93,7 +90,7 @@ func Generate(seed uint64) Scenario {
 		}
 	}
 
-	// Pays, with set-asides moved after most of them.
+	// Pays, with money moved to savings after some of them.
 	for _, payOn := range s.PayDates(start, last.AddDate(0, 0, 3)) {
 		day := payOn
 		if g.chance(.25) {
@@ -115,10 +112,8 @@ func Generate(seed uint64) Scenario {
 		}
 		e.Rec.DayOnly = e.Rec.DayOnly && !DayOf(at).Equal(start)
 		g.add(e)
-		if aside := s.setAside(payOn, e.Cents); aside > 0 && g.chance(.7) {
-			if t := at.Add(time.Duration(1+g.IntN(200)) * time.Hour); !t.After(s.Now) {
-				g.add(Event{Kind: SetMoved, At: t, Due: payOn, Cents: []int64{aside, aside / 2}[g.IntN(2)], Account: Chequing, To: Savings, Rec: g.written(t)})
-			}
+		if t := at.Add(time.Duration(1+g.IntN(200)) * time.Hour); g.chance(.3) && !t.After(s.Now) {
+			g.add(Event{Kind: Transfer, At: t, Cents: g.money(100, 900), Account: Chequing, To: Savings, Rec: g.written(t)})
 		}
 	}
 	for _, c := range cfg.Costs {
@@ -144,7 +139,28 @@ func Generate(seed uint64) Scenario {
 			if c.PaidFrom != Savings && g.chance(.1) {
 				e.Account = anyAccount()
 			}
-			g.add(e)
+			if !c.Exact || g.chance(.5) {
+				g.add(e)
+				continue
+			}
+			// In two or three parts over a few days, one of them maybe the partner's.
+			parts := 2 + g.IntN(2)
+			for n := range parts {
+				part := e
+				part.Cents = c.Cents / int64(parts)
+				if n == 0 {
+					part.Cents = c.Cents - part.Cents*int64(parts-1)
+				}
+				part.At = e.At.Add(time.Duration(n*(1+g.IntN(30))) * time.Hour)
+				if part.At.After(s.Now) {
+					continue
+				}
+				part.Rec = g.written(part.At)
+				if n > 0 && g.chance(.2) {
+					part.Account = Partner
+				}
+				g.add(part)
+			}
 		}
 	}
 	for day := start; !day.After(last); day = day.AddDate(0, 0, 1) {
@@ -187,7 +203,7 @@ const (
 	WrongAccount = "wrong account"
 	NoAccount    = "no account"
 	Unnamed      = "bill without its name"
-	Unmarked     = "one-off not marked paid"
+	Unmarked     = "one-off not linked"
 	SaidNothing  = "late pay not mentioned"
 )
 
@@ -296,7 +312,6 @@ func Shrink(s Scenario, fails func(Scenario) bool) Scenario {
 			s = candidate
 		}
 	}
-	try(func(c *Config) { c.Rule = nil })
 	try(func(c *Config) { c.Midnight = false })
 	try(func(c *Config) { c.HorizonDays = 0 })
 	try(func(c *Config) { c.Cushion = 0 })

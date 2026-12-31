@@ -16,10 +16,9 @@ type RecurringCmd struct {
 	Price   RecurringPriceCmd   `cmd:"" help:"Set a new price from a day on. Earlier months keep the old one."`
 	End     CostEndCmd          `cmd:"" help:"Stop one after a day, for example when cancelled."`
 	Suggest RecurringSuggestCmd `cmd:"" help:"Find logged charges that look like bills or subscriptions. Adds nothing."`
-	Pay     CostPayCmd          `cmd:"" help:"Mark a due date paid. Only needed when no logged transaction carries its name."`
-	Skip    CostSkipCmd         `cmd:"" help:"Skip a due date."`
+	Skip    CostSkipCmd         `cmd:"" help:"Skip a due date: not this time, or someone else paid it."`
 	Change  CostChangeCmd       `cmd:"" help:"Move one due date or change its amount."`
-	Link    CostLinkCmd         `cmd:"" help:"Say which transaction paid a due date."`
+	Link    CostLinkCmd         `cmd:"" help:"Say which transactions paid a due date. Only needed when they do not carry its name."`
 	Undo    CostUndoCmd         `cmd:"" help:"Forget what was said about a due date."`
 }
 

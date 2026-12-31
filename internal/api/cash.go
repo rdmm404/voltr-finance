@@ -189,41 +189,6 @@ type EndPaySourceRequest struct {
 	LastPayOn string `json:"lastPayOn"`
 }
 
-// PayRule sets money aside from pay. Amount is null when WholePay is true, and
-// PayOfMonth is null when the rule applies to every pay.
-type PayRule struct {
-	ID         int64   `json:"id"`
-	Source     string  `json:"source"`
-	PayOfMonth *int    `json:"payOfMonth"`
-	Amount     *string `json:"amount"`
-	WholePay   bool    `json:"wholePay"`
-	StartsOn   string  `json:"startsOn"`
-	EndsOn     string  `json:"endsOn,omitempty"`
-}
-
-// CreatePayRuleRequest needs exactly one of Amount and WholePay. Source may be
-// left out when the user has one pay source.
-type CreatePayRuleRequest struct {
-	UserID     int64   `json:"userId"`
-	Source     string  `json:"source,omitempty"`
-	PayOfMonth *int    `json:"payOfMonth,omitempty"`
-	Amount     *string `json:"amount,omitempty"`
-	WholePay   bool    `json:"wholePay,omitempty"`
-	StartsOn   string  `json:"startsOn,omitempty"`
-	EndsOn     string  `json:"endsOn,omitempty"`
-}
-
-type EndPayRuleRequest struct {
-	UserID int64  `json:"userId"`
-	RuleID int64  `json:"ruleId"`
-	EndsOn string `json:"endsOn"`
-}
-
-type EndedPayRule struct {
-	RuleID int64  `json:"ruleId"`
-	EndsOn string `json:"endsOn"`
-}
-
 const (
 	CashStatusOK          = "ok"
 	CashStatusNeedsUpdate = "needs_update"
@@ -245,7 +210,6 @@ type CashPosition struct {
 	Accounts                    []AccountStatus  `json:"accounts"`
 	TransactionsCompleteThrough string           `json:"transactionsCompleteThrough,omitempty"`
 	Pays                        []CashPay        `json:"pays"`
-	SetAsides                   []CashSetAside   `json:"setAsides"`
 	PlannedCosts                []CashCostItem   `json:"plannedCosts"`
 	BudgetLines                 []CashBudgetLine `json:"budgetLines"`
 	Unassigned                  []CashTxn        `json:"unassigned"` // the user's, naming no account
@@ -301,24 +265,22 @@ type SavedBill struct {
 
 // CashTotals are the terms of the results:
 //
-//	unbudgetedCash = chequing + payThisMonth - cards - unassigned - unspentBudget - setAside
+//	unbudgetedCash = chequing + payThisMonth - cards - unassigned - unspentBudget
 //	limit.thisMonth = unbudgetedCash - plannedCosts - savedForBills - cushion
 //
-// PayAfterMonthEnd and SetAsideAfterMonthEnd are information only and are in
-// neither, and Savings is never counted.
+// PayAfterMonthEnd is information only and in neither, and Savings is never
+// counted.
 type CashTotals struct {
-	Chequing              string `json:"chequing"`
-	PayThisMonth          string `json:"payThisMonth"`
-	PayAfterMonthEnd      string `json:"payAfterMonthEnd"`
-	Cards                 string `json:"cards"`
-	Unassigned            string `json:"unassigned"`
-	UnspentBudget         string `json:"unspentBudget"`
-	SetAside              string `json:"setAside"`
-	SetAsideAfterMonthEnd string `json:"setAsideAfterMonthEnd"`
-	PlannedCosts          string `json:"plannedCosts"`
-	SavedForBills         string `json:"savedForBills"`
-	Cushion               string `json:"cushion"`
-	Savings               string `json:"savings"`
+	Chequing         string `json:"chequing"`
+	PayThisMonth     string `json:"payThisMonth"`
+	PayAfterMonthEnd string `json:"payAfterMonthEnd"`
+	Cards            string `json:"cards"`
+	Unassigned       string `json:"unassigned"`
+	UnspentBudget    string `json:"unspentBudget"`
+	PlannedCosts     string `json:"plannedCosts"`
+	SavedForBills    string `json:"savedForBills"`
+	Cushion          string `json:"cushion"`
+	Savings          string `json:"savings"`
 }
 
 type CashPay struct {
@@ -332,40 +294,33 @@ type CashPay struct {
 	Waiting  bool   `json:"waiting,omitempty"` // due, said not to have landed, and taken as coming
 }
 
-type CashSetAside struct {
-	Source  string `json:"source"`
-	PayOn   string `json:"payOn"`
-	Amount  string `json:"amount"`
-	MovedOn string `json:"movedOn,omitempty"`
-	Counted string `json:"counted"`
-}
-
 type CashCostItem struct {
-	Name            string `json:"name"`
-	Kind            string `json:"kind"`  // one_off, bill or subscription
-	DueOn           string `json:"dueOn"` // identifies the occurrence
-	Date            string `json:"date"`
-	Amount          string `json:"amount"`
-	Status          string `json:"status"`
-	PaidOn          string `json:"paidOn,omitempty"`
-	FromAccount     string `json:"fromAccount,omitempty"` // absent is chequing
-	TransactionID   *int64 `json:"transactionId,omitempty"`
-	Matched         bool   `json:"matched,omitempty"`     // paid by a transaction of its name
-	Rough           bool   `json:"rough,omitempty"`       // the amount is only about right
-	FromSavings     bool   `json:"fromSavings,omitempty"` // never touches free to spend or the projection
-	CoveredByBudget string `json:"coveredByBudget"`
-	Counted         string `json:"counted"`
+	Name            string  `json:"name"`
+	Kind            string  `json:"kind"`  // one_off, bill or subscription
+	DueOn           string  `json:"dueOn"` // identifies the occurrence
+	Date            string  `json:"date"`
+	Amount          string  `json:"amount"`
+	Status          string  `json:"status"`
+	Paid            string  `json:"paid"` // what its transactions add up to, which may be a part
+	PaidOn          string  `json:"paidOn,omitempty"`
+	FromAccount     string  `json:"fromAccount,omitempty"` // absent is chequing
+	TransactionIDs  []int64 `json:"transactionIds,omitempty"`
+	Matched         bool    `json:"matched,omitempty"`     // paid by a transaction of its name
+	MoreComing      bool    `json:"moreComing,omitempty"`  // said not to be all paid yet
+	Rough           bool    `json:"rough,omitempty"`       // the amount is only about right
+	FromSavings     bool    `json:"fromSavings,omitempty"` // never touches free to spend or the projection
+	CoveredByBudget string  `json:"coveredByBudget"`
+	Counted         string  `json:"counted"`
 }
 
 type CashBudgetLine struct {
-	HouseholdID  *int64 `json:"householdId,omitempty"`
-	Budget       string `json:"budget"`
-	Line         string `json:"line"`
-	Allocation   string `json:"allocation"`
-	Recurring    string `json:"recurring"` // the part of it that is bills and subscriptions
-	Spent        string `json:"spent"`
-	PaidUnlogged string `json:"paidUnlogged"`
-	Unspent      string `json:"unspent"`
+	HouseholdID *int64 `json:"householdId,omitempty"`
+	Budget      string `json:"budget"`
+	Line        string `json:"line"`
+	Allocation  string `json:"allocation"`
+	Recurring   string `json:"recurring"` // the part of it that is bills and subscriptions
+	Spent       string `json:"spent"`
+	Unspent     string `json:"unspent"`
 }
 
 type CashTxn struct {
@@ -395,8 +350,7 @@ type CashDay struct {
 
 // ---- pays ----
 
-// Pay is one payday, derived or stored. A null SetAsideChoice follows the rules
-// and "0.00" means nothing is set aside this time.
+// Pay is one payday, derived or stored.
 type Pay struct {
 	Source         string     `json:"source"`
 	PayOn          string     `json:"payOn"`
@@ -407,9 +361,6 @@ type Pay struct {
 	ReceivedAt     *time.Time `json:"receivedAt,omitempty"`
 	ReceivedAmount *string    `json:"receivedAmount,omitempty"`
 	WaitingAsOf    *time.Time `json:"waitingAsOf,omitempty"` // when it was last said not to have landed
-	SetAsideChoice *string    `json:"setAsideChoice"`
-	MovedOn        string     `json:"setAsideMovedOn,omitempty"`
-	TransferID     *int64     `json:"setAsideTransferId,omitempty"`
 }
 
 type ListPaysQuery struct {
@@ -453,25 +404,6 @@ type PayRequest struct {
 	UserID int64  `json:"userId"`
 	Source string `json:"source,omitempty"`
 	PayOn  string `json:"payOn"`
-}
-
-// SetAsideRequest needs exactly one of Amount ("0" is nothing this time) and UseRule.
-type SetAsideRequest struct {
-	UserID  int64   `json:"userId"`
-	Source  string  `json:"source,omitempty"`
-	PayOn   string  `json:"payOn"`
-	Amount  *string `json:"amount,omitempty"`
-	UseRule bool    `json:"useRule,omitempty"`
-}
-
-type SetAsideMovedRequest struct {
-	UserID int64      `json:"userId"`
-	Source string     `json:"source,omitempty"`
-	PayOn  string     `json:"payOn"`
-	To     string     `json:"to,omitempty"` // account; needed when more than one could be it
-	On     string     `json:"on,omitempty"`
-	At     *time.Time `json:"at,omitempty"`
-	Undo   bool       `json:"undo,omitempty"`
 }
 
 // ---- planned costs, bills and subscriptions ----
@@ -527,10 +459,11 @@ type BudgetLineChange struct {
 // RecurringPayment is a bill or subscription as it stands today.
 type RecurringPayment struct {
 	PlannedCost
-	State      string     `json:"state"` // paid, due_soon, late, unknown, upcoming or ended
+	State      string     `json:"state"` // paid, partly_paid, due_soon, late, unknown, upcoming or ended
 	NextDueOn  string     `json:"nextDueOn,omitempty"`
 	NextAmount string     `json:"nextAmount"`
-	DueOn      string     `json:"dueOn,omitempty"` // the date a late or unknown state is about
+	DueOn      string     `json:"dueOn,omitempty"` // the date a late, unknown or partly paid state is about
+	PaidSoFar  string     `json:"paidSoFar,omitempty"`
 	LastPaidOn string     `json:"lastPaidOn,omitempty"`
 	LastPaid   string     `json:"lastPaid,omitempty"`
 	PerMonth   string     `json:"perMonth"`
@@ -621,28 +554,18 @@ type EndPlannedCostRequest struct {
 
 // Occurrence is one due date of a planned cost. DueOn identifies it, even when moved.
 type Occurrence struct {
-	Cost          string     `json:"cost"`
-	Kind          string     `json:"kind"`
-	DueOn         string     `json:"dueOn"`
-	Date          string     `json:"date"` // dueOn unless moved
-	Amount        string     `json:"amount"`
-	Status        string     `json:"status"`
-	Overdue       bool       `json:"overdue"`
-	PaidOn        string     `json:"paidOn,omitempty"`
-	PaidAt        *time.Time `json:"paidAt,omitempty"`
-	FromAccount   string     `json:"fromAccount,omitempty"`
-	TransactionID *int64     `json:"transactionId,omitempty"`
-}
-
-type PayOccurrenceRequest struct {
-	UserID        int64      `json:"userId"`
-	Cost          string     `json:"cost"`
-	DueOn         string     `json:"dueOn"`
-	On            string     `json:"on,omitempty"`
-	At            *time.Time `json:"at,omitempty"`
-	Amount        *string    `json:"amount,omitempty"`
-	FromAccount   string     `json:"fromAccount,omitempty"`
-	TransactionID *int64     `json:"transactionId,omitempty"`
+	Cost           string  `json:"cost"`
+	Kind           string  `json:"kind"`
+	DueOn          string  `json:"dueOn"`
+	Date           string  `json:"date"` // dueOn unless moved
+	Amount         string  `json:"amount"`
+	Status         string  `json:"status"`
+	Overdue        bool    `json:"overdue"`
+	Paid           string  `json:"paid"` // what its transactions add up to, which may be a part
+	PaidOn         string  `json:"paidOn,omitempty"`
+	FromAccount    string  `json:"fromAccount,omitempty"`
+	TransactionIDs []int64 `json:"transactionIds,omitempty"`
+	MoreComing     bool    `json:"moreComing,omitempty"`
 }
 
 type OccurrenceRequest struct {
@@ -662,9 +585,14 @@ type ChangeOccurrenceRequest struct {
 	Reset   bool    `json:"reset,omitempty"`
 }
 
+// LinkTransactionRequest says which transactions paid a due date, on top of
+// those linked before. Close says nothing more is coming, whatever they add up
+// to, and More that more is. Either may come without a transaction.
 type LinkTransactionRequest struct {
-	UserID        int64  `json:"userId"`
-	Cost          string `json:"cost"`
-	DueOn         string `json:"dueOn"`
-	TransactionID int64  `json:"transactionId"`
+	UserID         int64   `json:"userId"`
+	Cost           string  `json:"cost"`
+	DueOn          string  `json:"dueOn"`
+	TransactionIDs []int64 `json:"transactionIds,omitempty"`
+	Close          bool    `json:"close,omitempty"`
+	More           bool    `json:"more,omitempty"`
 }

@@ -693,7 +693,7 @@ WHERE a.user_id = sqlc.arg(user_id)::BIGINT
 ORDER BY r.as_of, r.id;
 
 -- name: ListAccountTransfers :many
-SELECT * FROM account_transfer WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY transferred_on DESC, id DESC;
+SELECT * FROM account_transfer WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY transferred_at DESC, id DESC;
 
 -- name: ListCheckpoints :many
 SELECT * FROM transaction_checkpoint WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY id DESC;
@@ -702,17 +702,10 @@ SELECT * FROM transaction_checkpoint WHERE user_id = sqlc.arg(user_id)::BIGINT O
 SELECT * FROM income_source WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY id;
 
 -- name: ListUserPaycheques :many
-SELECT sqlc.embed(p), t.transferred_on AS moved_on, t.amount AS moved_amount FROM paycheque p
+SELECT p.* FROM paycheque p
 JOIN income_source s ON s.id = p.income_source_id
-LEFT JOIN account_transfer t ON t.id = p.set_aside_transfer_id
 WHERE s.user_id = sqlc.arg(user_id)::BIGINT
 ORDER BY p.pay_on;
-
--- name: ListUserSetAsideRules :many
-SELECT r.* FROM set_aside_rule r
-JOIN income_source s ON s.id = r.income_source_id
-WHERE s.user_id = sqlc.arg(user_id)::BIGINT
-ORDER BY r.id;
 
 -- name: ListPlannedCosts :many
 SELECT * FROM planned_cost WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY id;
@@ -727,6 +720,9 @@ ORDER BY id;
 
 -- name: ListOccurrences :many
 SELECT * FROM planned_cost_occurrence WHERE planned_cost_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY planned_cost_id, due_on;
+
+-- name: ListCostPayments :many
+SELECT * FROM planned_cost_payment WHERE planned_cost_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY planned_cost_id, due_on, transaction_id;
 
 -- name: ListPlannedCostNames :many
 SELECT * FROM planned_cost_name WHERE planned_cost_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY planned_cost_id, name;
@@ -805,7 +801,7 @@ RETURNING *;
 
 -- name: UpdateCashAccount :execrows
 UPDATE account SET name = sqlc.arg(name)::VARCHAR, payment_day = sqlc.narg(payment_day)::SMALLINT,
-    closed_on = sqlc.narg(closed_on)::DATE
+    closed_on = sqlc.narg(closed_on)::DATE, updated_at = CURRENT_TIMESTAMP
 WHERE id = sqlc.arg(id)::BIGINT AND user_id = sqlc.arg(user_id)::BIGINT;
 
 -- name: InsertAccountReading :execrows
@@ -820,7 +816,7 @@ SELECT r.id, sqlc.arg(amount)::NUMERIC, sqlc.arg(reason)::TEXT
 FROM account_reading r JOIN account a ON a.id = r.account_id
 WHERE r.id = sqlc.arg(id)::BIGINT AND a.user_id = sqlc.arg(user_id)::BIGINT
 ON CONFLICT (account_reading_id) DO UPDATE
-SET amount = EXCLUDED.amount, reason = EXCLUDED.reason, recorded_at = clock_timestamp();
+SET amount = EXCLUDED.amount, reason = EXCLUDED.reason, updated_at = clock_timestamp();
 
 -- name: DeleteAccountAdjustment :execrows
 DELETE FROM account_adjustment d USING account_reading r, account a
@@ -828,9 +824,9 @@ WHERE d.account_reading_id = r.id AND a.id = r.account_id
   AND r.id = sqlc.arg(id)::BIGINT AND a.user_id = sqlc.arg(user_id)::BIGINT;
 
 -- name: InsertAccountTransfer :one
-INSERT INTO account_transfer (user_id, from_account_id, to_account_id, amount, transferred_on, transferred_at, notes)
+INSERT INTO account_transfer (user_id, from_account_id, to_account_id, amount, transferred_at, notes)
 VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(from_account_id)::BIGINT, sqlc.arg(to_account_id)::BIGINT,
-    sqlc.arg(amount)::NUMERIC, sqlc.arg(transferred_on)::DATE, sqlc.narg(transferred_at)::TIMESTAMPTZ, sqlc.arg(notes)::TEXT)
+    sqlc.arg(amount)::NUMERIC, sqlc.arg(transferred_at)::TIMESTAMPTZ, sqlc.arg(notes)::TEXT)
 RETURNING *;
 
 -- name: DeleteAccountTransfer :execrows
@@ -841,50 +837,32 @@ INSERT INTO transaction_checkpoint (user_id, complete_through)
 VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(complete_through)::DATE);
 
 -- name: InsertIncomeSource :one
-INSERT INTO income_source (user_id, name, pattern, anchor_on, second_day, amount, ends_on)
-VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(name)::VARCHAR, sqlc.arg(pattern)::VARCHAR,
+INSERT INTO income_source (user_id, name, frequency, anchor_on, second_day, amount, ends_on)
+VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(name)::VARCHAR, sqlc.arg(frequency)::VARCHAR,
     sqlc.arg(anchor_on)::DATE, sqlc.narg(second_day)::SMALLINT, sqlc.arg(amount)::NUMERIC, sqlc.narg(ends_on)::DATE)
 RETURNING *;
 
 -- name: UpdateIncomeSource :execrows
 UPDATE income_source
-SET name = sqlc.arg(name)::VARCHAR, pattern = sqlc.arg(pattern)::VARCHAR, anchor_on = sqlc.arg(anchor_on)::DATE,
-    second_day = sqlc.narg(second_day)::SMALLINT, amount = sqlc.arg(amount)::NUMERIC, ends_on = sqlc.narg(ends_on)::DATE
+SET name = sqlc.arg(name)::VARCHAR, frequency = sqlc.arg(frequency)::VARCHAR, anchor_on = sqlc.arg(anchor_on)::DATE,
+    second_day = sqlc.narg(second_day)::SMALLINT, amount = sqlc.arg(amount)::NUMERIC, ends_on = sqlc.narg(ends_on)::DATE,
+    updated_at = CURRENT_TIMESTAMP
 WHERE id = sqlc.arg(id)::BIGINT AND user_id = sqlc.arg(user_id)::BIGINT;
 
 -- name: SavePaycheque :execrows
-INSERT INTO paycheque (income_source_id, pay_on, origin, expected_amount, received_on, received_at,
-    received_amount, set_aside_amount, set_aside_transfer_id, waiting_as_of)
+INSERT INTO paycheque (income_source_id, pay_on, origin, expected_amount, received_at, received_amount, waiting_as_of)
 SELECT s.id, sqlc.arg(pay_on)::DATE, sqlc.arg(origin)::VARCHAR, sqlc.narg(expected_amount)::NUMERIC,
-    sqlc.narg(received_on)::DATE, sqlc.narg(received_at)::TIMESTAMPTZ, sqlc.narg(received_amount)::NUMERIC,
-    sqlc.narg(set_aside_amount)::NUMERIC, sqlc.narg(set_aside_transfer_id)::BIGINT,
-    sqlc.narg(waiting_as_of)::TIMESTAMPTZ
+    sqlc.narg(received_at)::TIMESTAMPTZ, sqlc.narg(received_amount)::NUMERIC, sqlc.narg(waiting_as_of)::TIMESTAMPTZ
 FROM income_source s
 WHERE s.id = sqlc.arg(income_source_id)::BIGINT AND s.user_id = sqlc.arg(user_id)::BIGINT
 ON CONFLICT (income_source_id, pay_on) DO UPDATE
-SET origin = EXCLUDED.origin, expected_amount = EXCLUDED.expected_amount, received_on = EXCLUDED.received_on,
-    received_at = EXCLUDED.received_at, received_amount = EXCLUDED.received_amount,
-    set_aside_amount = EXCLUDED.set_aside_amount, set_aside_transfer_id = EXCLUDED.set_aside_transfer_id,
-    waiting_as_of = EXCLUDED.waiting_as_of,
-    updated_at = CURRENT_TIMESTAMP;
+SET origin = EXCLUDED.origin, expected_amount = EXCLUDED.expected_amount, received_at = EXCLUDED.received_at,
+    received_amount = EXCLUDED.received_amount, waiting_as_of = EXCLUDED.waiting_as_of, updated_at = CURRENT_TIMESTAMP;
 
 -- name: DeletePaycheque :exec
 DELETE FROM paycheque p USING income_source s
 WHERE s.id = p.income_source_id AND s.user_id = sqlc.arg(user_id)::BIGINT
   AND s.id = sqlc.arg(income_source_id)::BIGINT AND p.pay_on = sqlc.arg(pay_on)::DATE;
-
--- name: InsertSetAsideRule :one
-INSERT INTO set_aside_rule (income_source_id, pay_of_month, amount, starts_on, ends_on)
-SELECT s.id, sqlc.narg(pay_of_month)::SMALLINT, sqlc.narg(amount)::NUMERIC,
-    sqlc.arg(starts_on)::DATE, sqlc.narg(ends_on)::DATE
-FROM income_source s
-WHERE s.id = sqlc.arg(income_source_id)::BIGINT AND s.user_id = sqlc.arg(user_id)::BIGINT
-RETURNING *;
-
--- name: EndSetAsideRule :execrows
-UPDATE set_aside_rule r SET ends_on = sqlc.arg(ends_on)::DATE
-FROM income_source s
-WHERE s.id = r.income_source_id AND s.user_id = sqlc.arg(user_id)::BIGINT AND r.id = sqlc.arg(id)::BIGINT;
 
 -- name: InsertPlannedCost :one
 INSERT INTO planned_cost (user_id, name, kind, amount, varies, first_due_on, every_count, every_unit, save_up, ends_on,
@@ -905,34 +883,47 @@ SET name = sqlc.arg(name)::VARCHAR, kind = sqlc.arg(kind)::VARCHAR, amount = sql
     category_id = sqlc.narg(category_id)::BIGINT, household_id = sqlc.narg(household_id)::BIGINT,
     paid_from_account_id = sqlc.narg(paid_from_account_id)::BIGINT,
     budget_month_offset = sqlc.arg(budget_month_offset)::SMALLINT,
-    notes = sqlc.arg(notes)::TEXT
+    notes = sqlc.arg(notes)::TEXT, updated_at = CURRENT_TIMESTAMP
 WHERE id = sqlc.arg(id)::BIGINT AND user_id = sqlc.arg(user_id)::BIGINT;
 
--- The cost has just been written by its owner in this transaction.
+-- The cost has just been written by its owner in this transaction. Names and
+-- prices that stay keep the day they were added.
 -- name: DeletePlannedCostNames :exec
-DELETE FROM planned_cost_name WHERE planned_cost_id = sqlc.arg(id)::BIGINT;
+DELETE FROM planned_cost_name WHERE planned_cost_id = sqlc.arg(id)::BIGINT AND NOT (name = ANY(sqlc.arg(keep)::VARCHAR[]));
 
--- name: InsertPlannedCostName :exec
-INSERT INTO planned_cost_name (planned_cost_id, name) VALUES ($1, $2);
+-- name: SavePlannedCostName :exec
+INSERT INTO planned_cost_name (planned_cost_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING;
 
 -- name: DeletePlannedCostPrices :exec
-DELETE FROM planned_cost_price WHERE planned_cost_id = sqlc.arg(id)::BIGINT;
+DELETE FROM planned_cost_price WHERE planned_cost_id = sqlc.arg(id)::BIGINT AND NOT (starts_on = ANY(sqlc.arg(keep)::DATE[]));
 
--- name: InsertPlannedCostPrice :exec
-INSERT INTO planned_cost_price (planned_cost_id, starts_on, amount) VALUES ($1, $2, $3);
+-- name: SavePlannedCostPrice :exec
+INSERT INTO planned_cost_price (planned_cost_id, starts_on, amount) VALUES ($1, $2, $3)
+ON CONFLICT (planned_cost_id, starts_on) DO UPDATE SET amount = EXCLUDED.amount, updated_at = CURRENT_TIMESTAMP
+WHERE planned_cost_price.amount <> EXCLUDED.amount;
 
 -- name: SaveOccurrence :execrows
-INSERT INTO planned_cost_occurrence (planned_cost_id, due_on, moved_to, amount, status, paid_on, paid_at,
-    paid_from_account_id, transaction_id)
-SELECT c.id, sqlc.arg(due_on)::DATE, sqlc.narg(moved_to)::DATE, sqlc.narg(amount)::NUMERIC, sqlc.arg(status)::VARCHAR,
-    sqlc.narg(paid_on)::DATE, sqlc.narg(paid_at)::TIMESTAMPTZ, sqlc.narg(paid_from_account_id)::BIGINT,
-    sqlc.narg(transaction_id)::BIGINT
+INSERT INTO planned_cost_occurrence (planned_cost_id, due_on, moved_to, amount, status)
+SELECT c.id, sqlc.arg(due_on)::DATE, sqlc.narg(moved_to)::DATE, sqlc.narg(amount)::NUMERIC, sqlc.arg(status)::VARCHAR
 FROM planned_cost c
 WHERE c.id = sqlc.arg(planned_cost_id)::BIGINT AND c.user_id = sqlc.arg(user_id)::BIGINT
 ON CONFLICT (planned_cost_id, due_on) DO UPDATE
-SET moved_to = EXCLUDED.moved_to, amount = EXCLUDED.amount, status = EXCLUDED.status, paid_on = EXCLUDED.paid_on,
-    paid_at = EXCLUDED.paid_at, paid_from_account_id = EXCLUDED.paid_from_account_id,
-    transaction_id = EXCLUDED.transaction_id, updated_at = CURRENT_TIMESTAMP;
+SET moved_to = EXCLUDED.moved_to, amount = EXCLUDED.amount, status = EXCLUDED.status, updated_at = CURRENT_TIMESTAMP;
+
+-- The due date has just been written by its owner in this transaction.
+-- name: DeleteCostPayments :exec
+DELETE FROM planned_cost_payment
+WHERE planned_cost_id = sqlc.arg(planned_cost_id)::BIGINT AND due_on = sqlc.arg(due_on)::DATE
+  AND NOT (transaction_id = ANY(sqlc.arg(keep)::BIGINT[]));
+
+-- name: InsertCostPayment :exec
+INSERT INTO planned_cost_payment (transaction_id, planned_cost_id, due_on)
+SELECT sqlc.arg(transaction_id)::BIGINT, sqlc.arg(planned_cost_id)::BIGINT, sqlc.arg(due_on)::DATE
+WHERE NOT EXISTS (
+    SELECT 1 FROM planned_cost_payment p
+    WHERE p.transaction_id = sqlc.arg(transaction_id)::BIGINT AND p.planned_cost_id = sqlc.arg(planned_cost_id)::BIGINT
+      AND p.due_on = sqlc.arg(due_on)::DATE
+);
 
 -- name: DeleteOccurrence :exec
 DELETE FROM planned_cost_occurrence o USING planned_cost c

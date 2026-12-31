@@ -25,7 +25,6 @@ import (
 
 const (
 	me, partner, household = int64(1), int64(2), int64(9)
-	savedID                = int64(100_000) // where transfers made for a pay get their ids
 )
 
 var accountIDs = map[string]int64{simtest.Chequing: 1, simtest.CardA: 2, simtest.CardB: 3, simtest.Savings: 4}
@@ -41,11 +40,12 @@ func day(t time.Time) cash.Date {
 
 func on(t time.Time) cash.Date { return day(simtest.DayOf(t)) }
 
-func exact(e simtest.Event) *time.Time {
+// written is when a record says something happened: noon if it has only the day.
+func written(e simtest.Event) time.Time {
 	if e.Rec.DayOnly {
-		return nil
+		return cash.Noon(on(e.At))
 	}
-	return &e.At
+	return e.At
 }
 
 func owner(category int) *int64 {
@@ -107,16 +107,6 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 	for _, due := range s.Waiting {
 		pay(due).WaitingAsOf = ptr(s.Now)
 	}
-	if r := cfg.Rule; r != nil {
-		rule := cash.SetAsideRule{ID: 1, StartsOn: on(cfg.Opened)}
-		if r.PayOfMonth > 0 {
-			rule.PayOfMonth = &r.PayOfMonth
-		}
-		if r.Cents > 0 {
-			rule.AmountCents = &r.Cents
-		}
-		source.Rules = []cash.SetAsideRule{rule}
-	}
 
 	paid := map[int][]cash.Occurrence{}
 	for _, e := range s.Happened() {
@@ -127,19 +117,12 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 		switch e.Kind {
 		case simtest.PayLands:
 			p := pay(e.Due)
-			p.ReceivedOn, p.ReceivedAt, p.ReceivedCents = on(e.At), exact(e), &cents
-		case simtest.Transfer, simtest.SetMoved:
-			if !e.At.After(cfg.Opened) {
-				continue
+			p.ReceivedAt, p.ReceivedCents = ptr(written(e)), &cents
+		case simtest.Transfer:
+			if e.At.After(cfg.Opened) {
+				out.Transfers = append(out.Transfers, cash.Transfer{ID: int64(e.ID), FromAccountID: accountIDs[e.Account], ToAccountID: accountIDs[e.To],
+					AmountCents: cents, At: written(e), RecordedAt: e.Rec.At})
 			}
-			t := cash.Transfer{ID: int64(e.ID), FromAccountID: accountIDs[e.Account], ToAccountID: accountIDs[e.To], AmountCents: cents,
-				On: on(e.At), At: exact(e), RecordedAt: e.Rec.At}
-			if e.Kind == simtest.SetMoved {
-				t.ID += savedID
-				p := pay(e.Due)
-				p.TransferID, p.MovedOn, p.MovedCents = &t.ID, t.On, cents
-			}
-			out.Transfers = append(out.Transfers, t)
 		case simtest.Spend, simtest.CostPaid:
 			at, dayOnly := s.Dated(e)
 			if dayOnly {
@@ -165,11 +148,7 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 				case !e.Rec.Unnamed && c.Repeats():
 					t.Description = strings.ToUpper(c.Name) + " 0042 payment"
 				case !c.Repeats() && !e.Rec.Unmarked:
-					o := cash.Occurrence{DueOn: day(e.Due), Status: cash.Paid, PaidOn: on(e.At), PaidAt: exact(e), AmountCents: &cents, TransactionID: &t.ID}
-					if account != c.PaidFrom {
-						o.PaidFromAccountID = ptr(accountIDs[account])
-					}
-					paid[c.ID] = append(paid[c.ID], o)
+					paid[c.ID] = append(paid[c.ID], cash.Occurrence{DueOn: day(e.Due), Status: cash.Expected, Payments: []int64{t.ID}})
 				}
 			}
 			out.Transactions = append(out.Transactions, t)
@@ -182,7 +161,7 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 	out.Sources = []cash.IncomeSource{source}
 
 	for _, c := range cfg.Costs {
-		cost := cash.PlannedCost{ID: int64(c.ID), Name: c.Name, Kind: cash.OneOff, AmountCents: c.Cents, Varies: true, FirstDueOn: day(c.FirstDue),
+		cost := cash.PlannedCost{ID: int64(c.ID), Name: c.Name, Kind: cash.OneOff, AmountCents: c.Cents, Varies: !c.Exact, FirstDueOn: day(c.FirstDue),
 			CategoryID: category(c.Category), HouseholdID: owner(c.Category), BudgetMonthOffset: c.Offset,
 			EndsOn: day(c.EndsOn), CreatedOn: on(cfg.Opened), Occurrences: paid[c.ID]}
 		switch {
@@ -248,11 +227,11 @@ func codes(p cash.Position) []string {
 func answer(p cash.Position, truth simtest.Figures) string {
 	t, l := p.Totals, p.Limit
 	return fmt.Sprintf("got   unbudgeted %s month %s lowest %s on %s from %s; warnings %v\ntruth unbudgeted %s month %s lowest %s on %s from %s\n"+
-		"got   chq %s cards %s pay %s unspent %s aside %s costs %s saved %s unassigned %s\ntruth chq %s cards %s pay %s unspent %s aside %s costs %s saved %s",
+		"got   chq %s cards %s pay %s unspent %s costs %s saved %s unassigned %s\ntruth chq %s cards %s pay %s unspent %s costs %s saved %s",
 		dollars(*p.UnbudgetedCents), dollars(l.MonthCents), dollars(l.LowestCents), l.LowestOn, l.From, codes(p),
 		dollars(truth.Unbudgeted), dollars(truth.Month), dollars(truth.Lowest), day(truth.LowestOn), day(truth.From),
-		dollars(t.ChequingCents), dollars(t.CardsCents), dollars(t.PayThisMonthCents), dollars(t.UnspentCents), dollars(t.SetAsideCents), dollars(t.CostsCents), dollars(t.SavedForBillsCents), dollars(t.UnassignedCents),
-		dollars(truth.Chequing), dollars(truth.Cards), dollars(truth.PayComing), dollars(truth.Unspent), dollars(truth.SetAside), dollars(truth.Costs), dollars(truth.Saved))
+		dollars(t.ChequingCents), dollars(t.CardsCents), dollars(t.PayThisMonthCents), dollars(t.UnspentCents), dollars(t.CostsCents), dollars(t.SavedForBillsCents), dollars(t.UnassignedCents),
+		dollars(truth.Chequing), dollars(truth.Cards), dollars(truth.PayComing), dollars(truth.Unspent), dollars(truth.Costs), dollars(truth.Saved))
 }
 
 // With complete books the answer is the truth, and the bank agrees.
@@ -281,7 +260,7 @@ func explained(s simtest.Scenario) string {
 	}
 	truth, allowed, warned := s.Truth(), s.Unknowable()+s.OnCheckDay(), false
 	for _, n := range p.Warnings {
-		if p.Direction(n) != "high" && n.Code != cash.CodeAssumedPayment && n.Code != cash.CodeSetAsideUnsure {
+		if p.Direction(n) != "high" {
 			continue
 		}
 		warned = true
@@ -305,16 +284,26 @@ func explained(s simtest.Scenario) string {
 	}
 	// A bill that a logged charge may have paid still holds its part of the line,
 	// and that may leave chequing later than everyday spending would. It moves
-	// the lowest point only, by no more than that part.
-	later := int64(0)
+	// the lowest point only, by no more than that part. Paid in the month after
+	// the one it is budgeted in, it is on the wrong line until it is linked:
+	// unbudgeted cash is higher by what the plan still holds for it.
+	later, held := int64(0), int64(0)
 	for _, n := range p.Warnings {
+		// Spending logged too high is taken from its line instead, and that part
+		// of the line may leave chequing later than the purchase did.
+		if n.Code == cash.CodeDifference && p.Limit.By == cash.LowestPoint {
+			later += max(n.AmountCents, -n.AmountCents)
+		}
 		for _, cost := range p.Costs {
-			if n.Code == cash.CodeMayBePaid && n.PlannedCostID == cost.PlannedCostID && n.Date == cost.DueOn && p.Limit.By == cash.LowestPoint {
-				later += cost.CoveredByBudgetCents
+			if n.Code == cash.CodeMayBePaid && n.PlannedCostID == cost.PlannedCostID && n.Date == cost.DueOn {
+				held += cost.CountedCents
+				if p.Limit.By == cash.LowestPoint {
+					later += cost.CoveredByBudgetCents
+				}
 			}
 		}
 	}
-	if *p.UnbudgetedCents <= truth.Unbudgeted+allowed && *p.FreeCents <= free+allowed+later {
+	if *p.UnbudgetedCents <= truth.Unbudgeted+allowed+held && *p.FreeCents <= free+allowed+later {
 		return ""
 	}
 	return answer(p, truth) + "\nallowed above the truth: " + dollars(allowed)

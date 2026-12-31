@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	appcash "rdmm404/voltr-finance/internal/app/cash"
@@ -165,9 +166,7 @@ func (r *Repository) load(ctx context.Context, userID int64, householdIDs []int6
 	for _, cost := range snapshot.Costs {
 		since = min(since, cost.FirstDueOn.AddMonths(-1))
 		for _, o := range cost.Occurrences {
-			if o.TransactionID != nil {
-				linked = append(linked, *o.TransactionID)
-			}
+			linked = append(linked, o.Payments...)
 		}
 	}
 	start := since.Time()
@@ -292,7 +291,7 @@ func (r *Repository) ListReadings(ctx context.Context, userID int64) ([]appcash.
 		x := row.AccountReading
 		reading := appcash.Reading{
 			ID: x.ID, AccountID: x.AccountID, Kind: appcash.ReadingKind(x.Kind), AmountCents: m.Cents(x.Amount),
-			AsOf: x.AsOf.Time, Source: x.Source, RecordedAt: x.RecordedAt.Time, AdjustmentCents: m.Optional(row.Adjustment),
+			AsOf: x.AsOf.Time, Source: x.Source, RecordedAt: x.CreatedAt.Time, AdjustmentCents: m.Optional(row.Adjustment),
 		}
 		if row.AdjustmentReason != nil {
 			reading.Reason = *row.AdjustmentReason
@@ -313,14 +312,14 @@ func (r *Repository) SaveAdjustment(ctx context.Context, userID, readingID, cent
 func transferFrom(m *postgres.Money, row sqlc.AccountTransfer) appcash.Transfer {
 	return appcash.Transfer{
 		ID: row.ID, FromAccountID: row.FromAccountID, ToAccountID: row.ToAccountID, AmountCents: m.Cents(row.Amount),
-		On: postgres.Day(row.TransferredOn), At: postgres.Moment(row.TransferredAt), Notes: row.Notes, RecordedAt: row.RecordedAt.Time,
+		At: row.TransferredAt.Time, Notes: row.Notes, RecordedAt: row.CreatedAt.Time,
 	}
 }
 
 func (r *Repository) InsertTransfer(ctx context.Context, userID int64, t appcash.Transfer) (appcash.Transfer, error) {
 	row, err := r.queries().InsertAccountTransfer(ctx, sqlc.InsertAccountTransferParams{
 		UserID: userID, FromAccountID: t.FromAccountID, ToAccountID: t.ToAccountID, Amount: postgres.Numeric(&t.AmountCents),
-		TransferredOn: postgres.Date(t.On), TransferredAt: postgres.Instant(t.At), Notes: t.Notes,
+		TransferredAt: postgres.Instant(&t.At), Notes: t.Notes,
 	})
 	if err != nil {
 		return appcash.Transfer{}, mapError(err)
@@ -358,7 +357,7 @@ func (r *Repository) ListCheckpoints(ctx context.Context, userID int64) ([]appca
 	}
 	out := make([]appcash.Checkpoint, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, appcash.Checkpoint{CompleteThrough: postgres.Day(row.CompleteThrough), RecordedAt: row.RecordedAt.Time})
+		out = append(out, appcash.Checkpoint{CompleteThrough: postgres.Day(row.CompleteThrough), RecordedAt: row.CreatedAt.Time})
 	}
 	return out, nil
 }
@@ -375,53 +374,28 @@ func (r *Repository) ListIncomeSources(ctx context.Context, userID int64) ([]app
 	if err != nil {
 		return nil, mapError(err)
 	}
-	rules, err := q.ListUserSetAsideRules(ctx, userID)
-	if err != nil {
-		return nil, mapError(err)
-	}
 	out := make([]appcash.IncomeSource, 0, len(rows))
 	var m postgres.Money
 	for _, row := range rows {
 		source := appcash.IncomeSource{
-			ID: row.ID, Name: row.Name, Frequency: appcash.Frequency(row.Pattern), AnchorOn: postgres.Day(row.AnchorOn),
+			ID: row.ID, Name: row.Name, Frequency: appcash.Frequency(row.Frequency), AnchorOn: postgres.Day(row.AnchorOn),
 			AmountCents: m.Cents(row.Amount), EndsOn: postgres.Day(row.EndsOn),
 		}
 		if row.SecondDay != nil {
 			source.SecondDay = int(*row.SecondDay)
 		}
-		for _, joined := range pays {
-			p := joined.Paycheque
+		for _, p := range pays {
 			if p.IncomeSourceID != row.ID {
 				continue
 			}
-			var moved int64
-			if joined.MovedAmount.Valid {
-				moved = m.Cents(joined.MovedAmount)
-			}
 			source.Paycheques = append(source.Paycheques, appcash.Paycheque{
 				ID: p.ID, PayOn: postgres.Day(p.PayOn), Origin: appcash.PayOrigin(p.Origin), ExpectedCents: m.Optional(p.ExpectedAmount),
-				ReceivedOn: postgres.Day(p.ReceivedOn), ReceivedAt: postgres.Moment(p.ReceivedAt), ReceivedCents: m.Optional(p.ReceivedAmount),
-				SetAsideCents: m.Optional(p.SetAsideAmount), WaitingAsOf: postgres.Moment(p.WaitingAsOf),
-				TransferID: p.SetAsideTransferID, MovedOn: postgres.Day(joined.MovedOn), MovedCents: moved,
+				ReceivedAt: postgres.Moment(p.ReceivedAt), ReceivedCents: m.Optional(p.ReceivedAmount), WaitingAsOf: postgres.Moment(p.WaitingAsOf),
 			})
-		}
-		for _, rule := range rules {
-			if rule.IncomeSourceID == row.ID {
-				source.Rules = append(source.Rules, ruleFrom(&m, rule))
-			}
 		}
 		out = append(out, source)
 	}
 	return out, mapError(m.Err)
-}
-
-func ruleFrom(m *postgres.Money, row sqlc.SetAsideRule) appcash.SetAsideRule {
-	rule := appcash.SetAsideRule{ID: row.ID, AmountCents: m.Optional(row.Amount), StartsOn: postgres.Day(row.StartsOn), EndsOn: postgres.Day(row.EndsOn)}
-	if row.PayOfMonth != nil {
-		n := int(*row.PayOfMonth)
-		rule.PayOfMonth = &n
-	}
-	return rule
 }
 
 func secondDay(source appcash.IncomeSource) *int16 {
@@ -434,7 +408,7 @@ func secondDay(source appcash.IncomeSource) *int16 {
 
 func (r *Repository) InsertIncomeSource(ctx context.Context, userID int64, s appcash.IncomeSource) (appcash.IncomeSource, error) {
 	row, err := r.queries().InsertIncomeSource(ctx, sqlc.InsertIncomeSourceParams{
-		UserID: userID, Name: s.Name, Pattern: string(s.Frequency), AnchorOn: postgres.Date(s.AnchorOn),
+		UserID: userID, Name: s.Name, Frequency: string(s.Frequency), AnchorOn: postgres.Date(s.AnchorOn),
 		SecondDay: secondDay(s), Amount: postgres.Numeric(&s.AmountCents), EndsOn: postgres.Date(s.EndsOn),
 	})
 	if err != nil {
@@ -446,7 +420,7 @@ func (r *Repository) InsertIncomeSource(ctx context.Context, userID int64, s app
 
 func (r *Repository) UpdateIncomeSource(ctx context.Context, userID int64, s appcash.IncomeSource) error {
 	return found(r.queries().UpdateIncomeSource(ctx, sqlc.UpdateIncomeSourceParams{
-		ID: s.ID, UserID: userID, Name: s.Name, Pattern: string(s.Frequency), AnchorOn: postgres.Date(s.AnchorOn),
+		ID: s.ID, UserID: userID, Name: s.Name, Frequency: string(s.Frequency), AnchorOn: postgres.Date(s.AnchorOn),
 		SecondDay: secondDay(s), Amount: postgres.Numeric(&s.AmountCents), EndsOn: postgres.Date(s.EndsOn),
 	}))
 }
@@ -454,35 +428,13 @@ func (r *Repository) UpdateIncomeSource(ctx context.Context, userID int64, s app
 func (r *Repository) SavePaycheque(ctx context.Context, userID, sourceID int64, p appcash.Paycheque) error {
 	return found(r.queries().SavePaycheque(ctx, sqlc.SavePaychequeParams{
 		UserID: userID, IncomeSourceID: sourceID, PayOn: postgres.Date(p.PayOn), Origin: string(p.Origin),
-		ExpectedAmount: postgres.Numeric(p.ExpectedCents), ReceivedOn: postgres.Date(p.ReceivedOn), ReceivedAt: postgres.Instant(p.ReceivedAt),
-		ReceivedAmount: postgres.Numeric(p.ReceivedCents), SetAsideAmount: postgres.Numeric(p.SetAsideCents),
-		SetAsideTransferID: p.TransferID, WaitingAsOf: postgres.Instant(p.WaitingAsOf),
+		ExpectedAmount: postgres.Numeric(p.ExpectedCents), ReceivedAt: postgres.Instant(p.ReceivedAt),
+		ReceivedAmount: postgres.Numeric(p.ReceivedCents), WaitingAsOf: postgres.Instant(p.WaitingAsOf),
 	}))
 }
 
 func (r *Repository) DeletePaycheque(ctx context.Context, userID, sourceID int64, payOn appcash.Date) error {
 	return mapError(r.queries().DeletePaycheque(ctx, sqlc.DeletePaychequeParams{UserID: userID, IncomeSourceID: sourceID, PayOn: postgres.Date(payOn)}))
-}
-
-func (r *Repository) InsertSetAsideRule(ctx context.Context, userID, sourceID int64, rule appcash.SetAsideRule) (appcash.SetAsideRule, error) {
-	params := sqlc.InsertSetAsideRuleParams{
-		UserID: userID, IncomeSourceID: sourceID, Amount: postgres.Numeric(rule.AmountCents),
-		StartsOn: postgres.Date(rule.StartsOn), EndsOn: postgres.Date(rule.EndsOn),
-	}
-	if rule.PayOfMonth != nil {
-		n := int16(*rule.PayOfMonth)
-		params.PayOfMonth = &n
-	}
-	row, err := r.queries().InsertSetAsideRule(ctx, params)
-	if err != nil {
-		return appcash.SetAsideRule{}, mapError(err)
-	}
-	rule.ID = row.ID
-	return rule, nil
-}
-
-func (r *Repository) EndSetAsideRule(ctx context.Context, userID, ruleID int64, endsOn appcash.Date) error {
-	return found(r.queries().EndSetAsideRule(ctx, sqlc.EndSetAsideRuleParams{UserID: userID, ID: ruleID, EndsOn: postgres.Date(endsOn)}))
 }
 
 // ---- planned costs ----
@@ -537,16 +489,25 @@ func (r *Repository) UpdatePlannedCost(ctx context.Context, userID int64, c appc
 // saveParts replaces a cost's statement names and later prices.
 func (r *Repository) saveParts(ctx context.Context, c appcash.PlannedCost) error {
 	q := r.queries()
-	if err := errors.Join(q.DeletePlannedCostNames(ctx, c.ID), q.DeletePlannedCostPrices(ctx, c.ID)); err != nil {
+	names := append([]string{}, c.Statement...)
+	starts := make([]pgtype.Date, 0, len(c.Prices))
+	for _, price := range c.Prices {
+		starts = append(starts, postgres.Date(price.StartsOn))
+	}
+	err := errors.Join(
+		q.DeletePlannedCostNames(ctx, sqlc.DeletePlannedCostNamesParams{ID: c.ID, Keep: names}),
+		q.DeletePlannedCostPrices(ctx, sqlc.DeletePlannedCostPricesParams{ID: c.ID, Keep: starts}),
+	)
+	if err != nil {
 		return mapError(err)
 	}
-	for _, name := range c.Statement {
-		if err := q.InsertPlannedCostName(ctx, sqlc.InsertPlannedCostNameParams{PlannedCostID: c.ID, Name: name}); err != nil {
+	for _, name := range names {
+		if err := q.SavePlannedCostName(ctx, sqlc.SavePlannedCostNameParams{PlannedCostID: c.ID, Name: name}); err != nil {
 			return mapError(err)
 		}
 	}
-	for _, price := range c.Prices {
-		if err := q.InsertPlannedCostPrice(ctx, sqlc.InsertPlannedCostPriceParams{PlannedCostID: c.ID, StartsOn: postgres.Date(price.StartsOn), Amount: postgres.Numeric(&price.AmountCents)}); err != nil {
+	for i, price := range c.Prices {
+		if err := q.SavePlannedCostPrice(ctx, sqlc.SavePlannedCostPriceParams{PlannedCostID: c.ID, StartsOn: starts[i], Amount: postgres.Numeric(&price.AmountCents)}); err != nil {
 			return mapError(err)
 		}
 	}
@@ -571,11 +532,24 @@ func (r *Repository) SyncBudgets(ctx context.Context, userID int64, sync appcash
 }
 
 func (r *Repository) SaveOccurrence(ctx context.Context, userID, costID int64, o appcash.Occurrence) error {
-	return found(r.queries().SaveOccurrence(ctx, sqlc.SaveOccurrenceParams{
-		UserID: userID, PlannedCostID: costID, DueOn: postgres.Date(o.DueOn), MovedTo: postgres.Date(o.MovedTo), Amount: postgres.Numeric(o.AmountCents),
-		Status: string(o.Status), PaidOn: postgres.Date(o.PaidOn), PaidAt: postgres.Instant(o.PaidAt),
-		PaidFromAccountID: o.PaidFromAccountID, TransactionID: o.TransactionID,
+	q, dueOn := r.queries(), postgres.Date(o.DueOn)
+	err := found(q.SaveOccurrence(ctx, sqlc.SaveOccurrenceParams{
+		UserID: userID, PlannedCostID: costID, DueOn: dueOn, MovedTo: postgres.Date(o.MovedTo), Amount: postgres.Numeric(o.AmountCents),
+		Status: string(o.Status),
 	}))
+	if err != nil {
+		return err
+	}
+	keep := append([]int64{}, o.Payments...)
+	if err := q.DeleteCostPayments(ctx, sqlc.DeleteCostPaymentsParams{PlannedCostID: costID, DueOn: dueOn, Keep: keep}); err != nil {
+		return mapError(err)
+	}
+	for _, id := range keep {
+		if err := q.InsertCostPayment(ctx, sqlc.InsertCostPaymentParams{TransactionID: id, PlannedCostID: costID, DueOn: dueOn}); err != nil {
+			return mapError(err)
+		}
+	}
+	return nil
 }
 
 func (r *Repository) DeleteOccurrence(ctx context.Context, userID, costID int64, dueOn appcash.Date) error {

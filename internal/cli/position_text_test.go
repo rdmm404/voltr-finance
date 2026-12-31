@@ -27,7 +27,7 @@ func textAccounts() []api.AccountStatus {
 }
 
 func TestCashPositionTextGolden(t *testing.T) {
-	unbudgeted, free := "6310.00", "1910.00"
+	unbudgeted, free := "6610.00", "1910.00"
 	for name, test := range map[string]struct {
 		position api.CashPosition
 		options  PositionText
@@ -35,18 +35,18 @@ func TestCashPositionTextGolden(t *testing.T) {
 		"position_ok": {
 			position: api.CashPosition{
 				Status: api.CashStatusOK, Today: "2026-12-22", Horizon: "2027-01-05", UnbudgetedCash: &unbudgeted, FreeToSpend: &free,
-				Limit:    &api.CashLimit{By: "lowest_point", Date: "2027-01-07", ThisMonth: "2710.00", LowestPoint: "1910.00", LowestOn: "2027-01-07", From: "2026-12-31"},
+				Limit:    &api.CashLimit{By: "lowest_point", Date: "2027-01-07", ThisMonth: "3010.00", LowestPoint: "1910.00", LowestOn: "2027-01-07", From: "2026-12-31"},
 				Accounts: textAccounts(),
 				Totals: &api.CashTotals{
 					Chequing: "5000.00", PayThisMonth: "2500.00", PayAfterMonthEnd: "0.00", Cards: "480.00", Unassigned: "-10.00", SavedForBills: "100.00",
-					UnspentBudget: "410.00", SetAside: "300.00", SetAsideAfterMonthEnd: "0.00", PlannedCosts: "2000.00", Cushion: "1500.00",
+					UnspentBudget: "410.00", PlannedCosts: "2000.00", Cushion: "1500.00",
 				},
 				Pays: []api.CashPay{
 					{PayOn: "2027-01-22", Date: "2027-01-22", Amount: "2500.00"},
 					{PayOn: "2026-12-25", Date: "2026-12-25", Amount: "2500.00"},
 					{PayOn: "2027-01-08", Date: "2027-01-08", Amount: "2500.00"},
 				},
-				Warnings: []api.CashNotice{{Code: "overdue_cost", Message: "Bike tax was due 2026-12-15 and is still marked unpaid"}},
+				Warnings: []api.CashNotice{{Code: "overdue_cost", Message: "Bike tax was due 2026-12-15 and no payment is logged", Cost: "Bike tax", Date: "2026-12-15"}},
 			},
 			options: PositionText{UserID: 1, HouseholdIDs: []int64{2}},
 		},
@@ -141,9 +141,9 @@ func TestWarningsCarryTheCommandThatSettlesThem(t *testing.T) {
 		Accounts:     []api.AccountStatus{{Account: api.Account{Name: "chequing", Kind: "chequing"}}},
 		PlannedCosts: []api.CashCostItem{{Name: "Rent", Kind: "bill"}},
 		Warnings: []api.CashNotice{
-			{Code: "set_aside_unsure", PaySource: "job", Date: "2026-12-11"},
+			{Code: "partly_paid", Cost: "Rent", Date: "2026-12-31"},
 			{Code: "savings_check_due", Account: "chequing"},
-			{Code: "assumed_payment", Cost: "Rent", Date: "2026-12-31", TransactionID: 7},
+			{Code: "may_be_paid", Cost: "Rent", Date: "2026-12-31", TransactionID: 7},
 			{Code: "pay_waiting", PaySource: "job", Date: "2026-12-22"},
 		},
 	}
@@ -154,7 +154,7 @@ func TestWarningsCarryTheCommandThatSettlesThem(t *testing.T) {
 	}
 	addFixes(&position, options)
 	for i, want := range []string{
-		"voltr-finance pay receive 2026-12-11 --amount AMOUNT --on YYYY-MM-DD --source job",
+		"voltr-finance recurring link Rent 2026-12-31 --close",
 		"voltr-finance accounts check chequing=AMOUNT",
 		"voltr-finance recurring link Rent 2026-12-31 --transaction-id 7",
 		"",
@@ -163,7 +163,7 @@ func TestWarningsCarryTheCommandThatSettlesThem(t *testing.T) {
 		if want == "" && len(fix) == 0 {
 			continue
 		}
-		if len(fix) != 1 || fix[0].Run != want || !strings.Contains(text.String(), want) {
+		if len(fix) == 0 || fix[0].Run != want || !strings.Contains(text.String(), want) {
 			t.Fatalf("%s: fix = %+v, text:\n%s", position.Warnings[i].Code, fix, text.String())
 		}
 	}

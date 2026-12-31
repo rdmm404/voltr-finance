@@ -55,30 +55,28 @@ func (s *Service) Position(ctx context.Context, userID int64, householdIDs []int
 
 func (s *Service) today() Date { return DateOf(s.now()) }
 
-// mark resolves when something happened: its day, and the instant only if given.
-func (s *Service) mark(when When) (Date, *time.Time, error) {
-	now := s.now()
-	on, at := when.On, (*time.Time)(nil)
+// mark resolves when something happened. Noon says that only the day is known.
+func (s *Service) mark(when When) (time.Time, error) {
+	now, on := s.now(), when.On
 	switch {
 	case !when.At.IsZero():
-		instant := when.At
-		on, at = DateOf(instant), &instant
 		// Midnight or noon to the second is how a day alone gets written.
-		if dayOnly(instant) {
-			at = nil
-			if on > DateOf(now) {
-				return "", nil, apperrors.Validation("that has not happened yet")
+		if !dayOnly(when.At) {
+			if when.At.After(now) {
+				return time.Time{}, apperrors.Validation("that has not happened yet")
 			}
+			return when.At, nil
 		}
+		on = DateOf(when.At)
 	case on == "":
 		on = DateOf(now) // when it was typed is not when it happened
 	case !on.Valid():
-		return "", nil, apperrors.Validation("dates are YYYY-MM-DD")
+		return time.Time{}, apperrors.Validation("dates are YYYY-MM-DD")
 	}
-	if on > DateOf(now) || (at != nil && at.After(now)) {
-		return "", nil, apperrors.Validation("that has not happened yet")
+	if on > DateOf(now) {
+		return time.Time{}, apperrors.Validation("that has not happened yet")
 	}
-	return on, at, nil
+	return Noon(on), nil
 }
 
 func (s *Service) atomically(ctx context.Context, fn func(Repository) error) error {
@@ -263,9 +261,12 @@ func (s *Service) CloseAccount(ctx context.Context, userID int64, ref Ref, on Da
 		if err != nil {
 			return err
 		}
+		snapshot.Costs = costs
+		c := newCalculation(snapshot, s.now())
+		c.match()
 		var named []string
 		for _, cost := range costs {
-			if cost.PaidFromAccountID != nil && *cost.PaidFromAccountID == account.ID && stillOpen(cost) {
+			if cost.PaidFromAccountID != nil && *cost.PaidFromAccountID == account.ID && c.stillOpen(cost) {
 				named = append(named, cost.Name)
 			}
 		}
@@ -279,7 +280,7 @@ func (s *Service) CloseAccount(ctx context.Context, userID int64, ref Ref, on Da
 }
 
 // stillOpen reports a cost with a due date that is not paid or skipped.
-func stillOpen(cost PlannedCost) bool {
+func (c *calculation) stillOpen(cost PlannedCost) bool {
 	last := cost.EndsOn
 	if last == "" {
 		if cost.Repeats() {
@@ -287,7 +288,10 @@ func stillOpen(cost PlannedCost) bool {
 		}
 		last = cost.FirstDueOn
 	}
-	return slices.ContainsFunc(occurrences(cost, last), func(o Occurrence) bool { return o.Status == Expected })
+	if len(dueDates(cost, last)) > len(dueDates(cost, c.until)) {
+		return true
+	}
+	return slices.ContainsFunc(c.dues, func(d *due) bool { return d.cost.ID == cost.ID && d.item.Status == Expected })
 }
 
 // ---- bank checks ----
@@ -317,16 +321,12 @@ func (s *Service) CheckAccounts(ctx context.Context, userID int64, readings []Re
 }
 
 func (s *Service) read(ctx context.Context, repo Repository, userID int64, readings []ReadingInput, when When, source string) ([]CheckResult, error) {
-	on, at, err := s.mark(when)
+	asOf, err := s.mark(when)
 	if err != nil {
 		return nil, err
 	}
-	// A reading needs an instant: a bare past day is read as its noon.
-	asOf := Noon(on)
-	switch {
-	case at != nil:
-		asOf = *at
-	case on == s.today():
+	// A bare past day is read as its noon, and today as now.
+	if dayOnly(asOf) && DateOf(asOf) == s.today() {
 		asOf = s.now()
 	}
 	if source == "" {
@@ -451,7 +451,7 @@ func (s *Service) ListReadings(ctx context.Context, userID int64, ref Ref) (Acco
 }
 
 // CheckTransaction says whether a transaction may be written: spending after the
-// author's accounts were opened has to name one, and nothing on an account may
+// last of the author's accounts was opened has to name one, and nothing on an account may
 // come before its opening. unchanged is the account it already names, which may
 // have been closed since.
 func (s *Service) CheckTransaction(ctx context.Context, authorID int64, accountID *int64, at time.Time, unchanged *int64) error {
@@ -471,20 +471,21 @@ func (s *Service) CheckTransaction(ctx context.Context, authorID int64, accountI
 		}
 		return nil
 	}
-	day, exact := DateOf(at), &at
-	if dayOnly(at) {
-		exact = nil
-	}
+	day, exact := moment(at)
 	if accountID == nil {
 		var names []string
-		required := false
+		last := Date("")
 		for _, a := range accounts {
 			if r := opened(a.ID); r != nil && a.ClosedOn == "" && a.Kind != Investment {
 				names = append(names, a.Name)
-				required = required || (a.Kind != Savings && DateOf(r.AsOf) < day)
+				if a.Kind != Savings {
+					last = max(last, DateOf(r.AsOf))
+				}
 			}
 		}
-		if required {
+		// Until the last account was added it may have used that one, and is then
+		// in its opening balance.
+		if last != "" && day > last {
 			return apperrors.Validation("say which account it used: " + strings.Join(names, ", "))
 		}
 		return nil
@@ -556,10 +557,11 @@ func (s *Service) AddTransfer(ctx context.Context, userID int64, input TransferI
 }
 
 func (s *Service) transfer(ctx context.Context, repo Repository, userID int64, input TransferInput) (Transfer, error) {
-	on, at, err := s.mark(input.When)
+	at, err := s.mark(input.When)
 	if err != nil {
 		return Transfer{}, err
 	}
+	on, exact := moment(at)
 	if input.AmountCents <= 0 {
 		return Transfer{}, apperrors.Validation("the amount must be positive")
 	}
@@ -567,7 +569,7 @@ func (s *Service) transfer(ctx context.Context, repo Repository, userID int64, i
 	if err != nil {
 		return Transfer{}, err
 	}
-	out := Transfer{AmountCents: input.AmountCents, On: on, At: at, Notes: strings.TrimSpace(input.Notes)}
+	out := Transfer{AmountCents: input.AmountCents, At: at, Notes: strings.TrimSpace(input.Notes)}
 	for _, side := range []struct {
 		ref Ref
 		id  *int64
@@ -586,11 +588,11 @@ func (s *Service) transfer(ctx context.Context, repo Repository, userID int64, i
 			opening = &readings[i]
 		}
 		if opening != nil {
-			if after, tie := follows(*opening, on, at); !after && !tie {
+			if after, tie := follows(*opening, on, exact); !after && !tie {
 				return Transfer{}, apperrors.Validation(account.Name + " starts from its balance of " + string(DateOf(opening.AsOf)) + ", which already holds this transfer")
 			}
 		}
-		if err := onAccount(account, opening, on, at); err != nil {
+		if err := onAccount(account, opening, on, exact); err != nil {
 			return Transfer{}, err
 		}
 	}
@@ -616,8 +618,7 @@ func (s *Service) ListTransfers(ctx context.Context, userID int64, ref *Ref) ([]
 	return nonNil(items), nil
 }
 
-// DeleteTransfer removes one logged by mistake. A set-aside it moved counts
-// again.
+// DeleteTransfer removes one logged by mistake.
 func (s *Service) DeleteTransfer(ctx context.Context, userID, id int64) error {
 	return apperrors.Normalize(s.repo.DeleteTransfer(ctx, userID, id))
 }
@@ -808,7 +809,7 @@ func (s *Service) EditIncomeSource(ctx context.Context, userID int64, ref Ref, e
 
 // untouched reports a row that records nothing a person did to that pay.
 func untouched(p Paycheque) bool {
-	return p.ReceivedOn == "" && p.SetAsideCents == nil && p.TransferID == nil && p.WaitingAsOf == nil
+	return p.ReceivedAt == nil && p.WaitingAsOf == nil
 }
 
 // EndIncomeSource stops pays after a last payday and drops untouched rows beyond it.
@@ -864,11 +865,8 @@ func (s *Service) LoadSchedule(ctx context.Context, userID int64, ref Ref, pays 
 		existing := map[Date]Paycheque{}
 		for _, row := range source.Paycheques {
 			existing[row.PayOn] = row
-			if _, kept := loaded[row.PayOn]; kept || row.PayOn < first || row.PayOn > last || row.ReceivedOn != "" {
+			if _, kept := loaded[row.PayOn]; kept || row.PayOn < first || row.PayOn > last || row.ReceivedAt != nil {
 				continue
-			}
-			if row.SetAsideCents != nil || row.TransferID != nil {
-				return conflict("the pay on " + string(row.PayOn) + " carries a set-aside choice and is not in the new schedule: clear it first")
 			}
 			if row.Origin == OriginSchedule {
 				if err := repo.DeletePaycheque(ctx, userID, source.ID, row.PayOn); err != nil {
@@ -878,7 +876,7 @@ func (s *Service) LoadSchedule(ctx context.Context, userID int64, ref Ref, pays 
 		}
 		for _, pay := range pays {
 			row, ok := existing[pay.PayOn]
-			if ok && row.ReceivedOn != "" {
+			if ok && row.ReceivedAt != nil {
 				continue
 			}
 			row.PayOn, row.Origin, row.ExpectedCents = pay.PayOn, OriginSchedule, pay.AmountCents
@@ -955,7 +953,7 @@ func (s *Service) editPay(ctx context.Context, userID int64, ref Ref, payOn Date
 
 // ReceivePay records that a pay landed. PayOn names the payday it was for.
 func (s *Service) ReceivePay(ctx context.Context, userID int64, ref Ref, payOn Date, amountCents int64, when When) error {
-	on, at, err := s.mark(when)
+	at, err := s.mark(when)
 	if err != nil {
 		return err
 	}
@@ -963,12 +961,12 @@ func (s *Service) ReceivePay(ctx context.Context, userID int64, ref Ref, payOn D
 		return apperrors.Validation("the amount received must not be negative")
 	}
 	return s.editPay(ctx, userID, ref, payOn, func(p *Paycheque) {
-		p.ReceivedOn, p.ReceivedAt, p.ReceivedCents, p.WaitingAsOf = on, at, &amountCents, nil
+		p.ReceivedAt, p.ReceivedCents, p.WaitingAsOf = &at, &amountCents, nil
 	})
 }
 
 func (s *Service) UndoReceivePay(ctx context.Context, userID int64, ref Ref, payOn Date) error {
-	return s.editPay(ctx, userID, ref, payOn, func(p *Paycheque) { p.ReceivedOn, p.ReceivedAt, p.ReceivedCents = "", nil, nil })
+	return s.editPay(ctx, userID, ref, payOn, func(p *Paycheque) { p.ReceivedAt, p.ReceivedCents = nil, nil })
 }
 
 // WaitForPay records that, as of now, a due pay has not landed.
@@ -979,7 +977,7 @@ func (s *Service) WaitForPay(ctx context.Context, userID int64, ref Ref, payOn D
 	}
 	received := false
 	err := s.editPay(ctx, userID, ref, payOn, func(p *Paycheque) {
-		if received = p.ReceivedOn != ""; !received {
+		if received = p.ReceivedAt != nil; !received {
 			p.WaitingAsOf = &now
 		}
 	})
@@ -987,127 +985,6 @@ func (s *Service) WaitForPay(ctx context.Context, userID int64, ref Ref, payOn D
 		return apperrors.Validation("that pay is marked received: undo that first if it has not landed")
 	}
 	return err
-}
-
-// ChooseSetAside fixes what is set aside from one pay: 0 is "not this time" and
-// nil goes back to the rules.
-func (s *Service) ChooseSetAside(ctx context.Context, userID int64, ref Ref, payOn Date, amountCents *int64) error {
-	if amountCents != nil && *amountCents < 0 {
-		return apperrors.Validation("a set-aside must not be negative")
-	}
-	return s.editPay(ctx, userID, ref, payOn, func(p *Paycheque) { p.SetAsideCents = amountCents })
-}
-
-// MarkSetAsideMoved logs the transfer that took a set-aside out of chequing. The
-// destination may be left out when there is only one it could be. A nil when
-// deletes the transfer.
-func (s *Service) MarkSetAsideMoved(ctx context.Context, userID int64, ref Ref, payOn Date, to *Ref, when *When) error {
-	return s.changing(ctx, userID, AccountRows, func(repo Repository) error {
-		if err := repo.Lock(ctx, userID, IncomeSourceRows); err != nil {
-			return err
-		}
-		source, err := findSource(ctx, repo, userID, ref)
-		if err != nil {
-			return err
-		}
-		pay, err := touchPay(source, payOn)
-		if err != nil {
-			return err
-		}
-		if when == nil {
-			if pay.TransferID == nil {
-				return nil
-			}
-			// Deleting the transfer clears it from the pay.
-			if err := repo.DeleteTransfer(ctx, userID, *pay.TransferID); err != nil {
-				return err
-			}
-			pay.TransferID, pay.MovedOn, pay.MovedCents = nil, "", 0
-			if pay.Origin == OriginManual && untouched(pay) && pay.ExpectedCents == nil {
-				return repo.DeletePaycheque(ctx, userID, source.ID, pay.PayOn)
-			}
-			return nil
-		}
-		if pay.TransferID != nil {
-			return conflict("that set-aside has already moved: undo it first")
-		}
-		// Moving money nothing sets aside would silently go unaccounted.
-		amount := setAsideFor(source, pay)
-		if amount == 0 {
-			return apperrors.Validation("nothing is set aside from that pay: choose an amount first")
-		}
-		accounts, err := repo.ListAccounts(ctx, userID)
-		if err != nil {
-			return err
-		}
-		from, savings := Ref{}, []Account{}
-		for _, a := range accounts {
-			if a.ClosedOn == "" && a.Kind == Chequing {
-				from.ID = a.ID
-			}
-			if a.ClosedOn == "" && (a.Kind == Savings || a.Kind == Investment) {
-				savings = append(savings, a)
-			}
-		}
-		if from.ID == 0 {
-			return apperrors.Validation("add your chequing account first")
-		}
-		if to == nil {
-			if len(savings) != 1 {
-				return apperrors.Validation("say which account it moved to")
-			}
-			to = &Ref{ID: savings[0].ID}
-		}
-		transfer, err := s.transfer(ctx, repo, userID, TransferInput{From: from, To: *to, AmountCents: amount, When: *when, Notes: "Set aside from the pay of " + string(payOn)})
-		if err != nil {
-			return err
-		}
-		pay.TransferID = &transfer.ID
-		return repo.SavePaycheque(ctx, userID, source.ID, pay)
-	})
-}
-
-// ---- set-aside rules ----
-
-func (s *Service) AddSetAsideRule(ctx context.Context, userID int64, source Ref, rule SetAsideRule) (SetAsideRule, error) {
-	if rule.StartsOn == "" {
-		rule.StartsOn = s.today()
-	}
-	if !rule.StartsOn.Valid() || (rule.EndsOn != "" && (!rule.EndsOn.Valid() || rule.EndsOn < rule.StartsOn)) {
-		return rule, apperrors.Validation("rule dates are invalid")
-	}
-	if rule.PayOfMonth != nil && (*rule.PayOfMonth < 1 || *rule.PayOfMonth > 5) {
-		return rule, apperrors.Validation("the pay of the month is 1 to 5")
-	}
-	if rule.AmountCents != nil && *rule.AmountCents <= 0 {
-		return rule, apperrors.Validation("the amount must be positive, or absent for the whole pay")
-	}
-	var created SetAsideRule
-	err := s.atomically(ctx, func(repo Repository) error {
-		found, err := findSource(ctx, repo, userID, source)
-		if err != nil {
-			return err
-		}
-		created, err = repo.InsertSetAsideRule(ctx, userID, found.ID, rule)
-		return err
-	})
-	return created, err
-}
-
-// EndSetAsideRule stops a rule applying to pays after a day.
-func (s *Service) EndSetAsideRule(ctx context.Context, userID, ruleID int64, endsOn Date) error {
-	if !endsOn.Valid() {
-		return apperrors.Validation("the end date is required")
-	}
-	return apperrors.Normalize(s.repo.EndSetAsideRule(ctx, userID, ruleID, endsOn))
-}
-
-func (s *Service) ListSetAsideRules(ctx context.Context, userID int64, source Ref) ([]SetAsideRule, error) {
-	found, err := findSource(ctx, s.repo, userID, source)
-	if err != nil {
-		return nil, apperrors.Normalize(err)
-	}
-	return nonNil(found.Rules), nil
 }
 
 // ---- planned costs ----
@@ -1503,14 +1380,6 @@ func (s *Service) Suggestions(ctx context.Context, userID int64) ([]Suggestion, 
 
 // ---- occurrences ----
 
-// Payment says how an occurrence was paid. Everything is optional.
-type Payment struct {
-	When          When
-	AmountCents   *int64
-	Account       *Ref // what paid; chequing when absent
-	TransactionID *int64
-}
-
 func (s *Service) editOccurrence(ctx context.Context, userID int64, ref Ref, dueOn Date, edit func(Repository, PlannedCost, *Occurrence) error) error {
 	return s.changing(ctx, userID, PlannedCostRows, func(repo Repository) error {
 		cost, err := findCost(ctx, repo, userID, ref)
@@ -1528,7 +1397,7 @@ func (s *Service) editOccurrence(ctx context.Context, userID int64, ref Ref, due
 		if err := edit(repo, cost, &occurrence); err != nil {
 			return err
 		}
-		if occurrence.Status == Expected && occurrence.MovedTo == "" && occurrence.AmountCents == nil {
+		if occurrence.Status == Expected && occurrence.MovedTo == "" && occurrence.AmountCents == nil && len(occurrence.Payments) == 0 {
 			err = repo.DeleteOccurrence(ctx, userID, cost.ID, dueOn)
 		} else {
 			err = repo.SaveOccurrence(ctx, userID, cost.ID, occurrence)
@@ -1542,82 +1411,86 @@ func (s *Service) editOccurrence(ctx context.Context, userID int64, ref Ref, due
 	})
 }
 
-func linkable(ctx context.Context, repo Repository, userID int64, cost PlannedCost, dueOn Date, transactionID int64) (Transaction, error) {
+// linkable reports why a transaction cannot pay a due date, if so.
+func linkable(ctx context.Context, repo Repository, userID int64, cost PlannedCost, dueOn Date, transactionID int64) error {
 	t, err := repo.FindTransaction(ctx, userID, transactionID)
 	if err != nil {
-		return t, err
+		return err
+	}
+	if t.AmountCents <= 0 {
+		return apperrors.Validation("that transaction is money received, so it pays nothing")
 	}
 	items, err := repo.ListPlannedCosts(ctx, userID)
 	if err != nil {
-		return t, err
+		return err
 	}
 	for _, item := range items {
 		for _, o := range item.Occurrences {
-			if o.TransactionID != nil && *o.TransactionID == transactionID && (item.ID != cost.ID || o.DueOn != dueOn) {
-				return t, conflict("that transaction already pays another cost")
+			if slices.Contains(o.Payments, transactionID) && (item.ID != cost.ID || o.DueOn != dueOn) {
+				return conflict("that transaction already pays " + item.Name + " due " + string(o.DueOn))
 			}
 		}
 	}
-	return t, nil
+	return nil
 }
 
-// PayOccurrence marks a due date paid. A linked transaction dates the payment
-// unless a time is given.
-func (s *Service) PayOccurrence(ctx context.Context, userID int64, ref Ref, dueOn Date, payment Payment) error {
-	if payment.AmountCents != nil && *payment.AmountCents <= 0 {
-		return apperrors.Validation("the amount paid must be positive")
+// Link says which transactions paid a due date, on top of those linked before.
+type Link struct {
+	TransactionIDs []int64
+	Close          bool // nothing more is coming, whatever they add up to
+	More           bool // more is coming, even for an amount that is only about right
+}
+
+// LinkTransactions records what paid a due date. Close and More may come without
+// a transaction.
+func (s *Service) LinkTransactions(ctx context.Context, userID int64, ref Ref, dueOn Date, link Link) error {
+	if link.Close && link.More {
+		return apperrors.Validation("either more is coming or nothing is, not both")
+	}
+	if len(link.TransactionIDs) == 0 && !link.Close && !link.More {
+		return apperrors.Validation("say which transaction paid it")
 	}
 	return s.editOccurrence(ctx, userID, ref, dueOn, func(repo Repository, cost PlannedCost, o *Occurrence) error {
-		when := payment.When
-		if payment.TransactionID != nil {
-			t, err := linkable(ctx, repo, userID, cost, dueOn, *payment.TransactionID)
+		for _, id := range link.TransactionIDs {
+			if err := linkable(ctx, repo, userID, cost, dueOn, id); err != nil {
+				return err
+			}
+			if !slices.Contains(o.Payments, id) {
+				o.Payments = append(o.Payments, id)
+			}
+		}
+		if link.Close && len(o.Payments) == 0 {
+			// What was recognised by name is what a person closes it with.
+			items, err := s.dues(ctx, repo, userID, []PlannedCost{cost}, max(dueOn, o.MovedTo))
 			if err != nil {
 				return err
 			}
-			// Rent logged ahead is dated after it was paid; never date a payment in the future.
-			if when.At.IsZero() && when.On == "" {
-				when.On = min(DateOf(t.At), s.today())
+			for _, item := range items {
+				if item.DueOn == dueOn {
+					o.Payments = item.TransactionIDs
+				}
 			}
-			o.TransactionID = payment.TransactionID
-		}
-		on, at, err := s.mark(when)
-		if err != nil {
-			return err
-		}
-		o.Status, o.PaidOn, o.PaidAt = Paid, on, at
-		if payment.AmountCents != nil {
-			o.AmountCents = payment.AmountCents
-		}
-		o.PaidFromAccountID = nil
-		if payment.Account != nil {
-			account, err := findAccount(ctx, repo, userID, *payment.Account)
-			if err != nil {
-				return err
+			if len(o.Payments) == 0 {
+				return apperrors.Validation("nothing has paid it yet: link the transaction that did, or skip it if someone else paid")
 			}
-			o.PaidFromAccountID = &account.ID
+		}
+		switch {
+		case link.Close:
+			o.Status = Paid
+		case link.More:
+			o.Status = Open
+		case o.Status == Skipped:
+			o.Status = Expected
 		}
 		return nil
 	})
 }
 
-// LinkTransaction says which logged transaction paid a due date, marking it paid.
-func (s *Service) LinkTransaction(ctx context.Context, userID int64, ref Ref, dueOn Date, transactionID int64) error {
-	return s.editOccurrence(ctx, userID, ref, dueOn, func(repo Repository, cost PlannedCost, o *Occurrence) error {
-		t, err := linkable(ctx, repo, userID, cost, dueOn, transactionID)
-		if err != nil {
-			return err
-		}
-		o.TransactionID = &transactionID
-		if o.Status != Paid {
-			o.Status, o.PaidOn, o.PaidAt = Paid, min(DateOf(t.At), s.today()), nil
-		}
-		return nil
-	})
-}
-
+// SkipOccurrence says a due date is not paid from here: not this time, or someone
+// else paid it.
 func (s *Service) SkipOccurrence(ctx context.Context, userID int64, ref Ref, dueOn Date) error {
 	return s.editOccurrence(ctx, userID, ref, dueOn, func(_ Repository, _ PlannedCost, o *Occurrence) error {
-		o.Status, o.PaidOn, o.PaidAt, o.PaidFromAccountID, o.TransactionID = Skipped, "", nil, nil, nil
+		o.Status, o.Payments = Skipped, nil
 		return nil
 	})
 }
@@ -1655,14 +1528,50 @@ func (s *Service) UndoOccurrence(ctx context.Context, userID int64, ref Ref, due
 	})
 }
 
-// ListOccurrences returns derived and touched due dates up to a day.
-func (s *Service) ListOccurrences(ctx context.Context, userID int64, ref Ref, to Date) ([]Occurrence, error) {
+// Dues returns every due date up to a day with what has been paid of it, for one
+// cost or for all of them.
+func (s *Service) Dues(ctx context.Context, userID int64, ref *Ref, to Date) ([]CostItem, error) {
 	if !to.Valid() || DaysBetween(s.today(), to) > 1100 {
 		return nil, apperrors.Validation("give an end date within three years")
 	}
-	cost, err := findCost(ctx, s.repo, userID, ref)
-	if err != nil {
-		return nil, apperrors.Normalize(err)
+	var costs []PlannedCost
+	if ref != nil {
+		cost, err := findCost(ctx, s.repo, userID, *ref)
+		if err != nil {
+			return nil, apperrors.Normalize(err)
+		}
+		costs = []PlannedCost{cost}
 	}
-	return occurrences(cost, to), nil
+	items, err := s.dues(ctx, s.repo, userID, costs, to)
+	return items, apperrors.Normalize(err)
+}
+
+// dues matches a user's transactions with their costs up to a day, and returns
+// the due dates of the ones given, or of all.
+func (s *Service) dues(ctx context.Context, repo Repository, userID int64, of []PlannedCost, to Date) ([]CostItem, error) {
+	costs, err := repo.ListPlannedCosts(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	// Someone else in a household may have paid its costs.
+	var households []int64
+	for _, cost := range costs {
+		if cost.HouseholdID != nil && !slices.Contains(households, *cost.HouseholdID) {
+			households = append(households, *cost.HouseholdID)
+		}
+	}
+	snapshot, err := repo.Load(ctx, userID, households, s.now())
+	if err != nil {
+		return nil, err
+	}
+	c := newCalculation(snapshot, s.now())
+	c.until = max(c.until, to)
+	c.match()
+	out := []CostItem{}
+	for _, d := range c.dues {
+		if min(d.item.Date, d.o.DueOn) <= to && (of == nil || slices.ContainsFunc(of, func(x PlannedCost) bool { return x.ID == d.cost.ID })) {
+			out = append(out, d.item)
+		}
+	}
+	return out, nil
 }

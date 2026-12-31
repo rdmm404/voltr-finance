@@ -170,7 +170,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	ok(service.DeleteTransfer(ctx, userID, mistake.ID))
 	transfers, err := service.ListTransfers(ctx, userID, &appcash.Ref{ID: card.ID})
 	ok(err)
-	if len(transfers) != 1 || transfers[0].ID != paid.ID || transfers[0].On != "2026-12-18" || transfers[0].At != nil {
+	if len(transfers) != 1 || transfers[0].ID != paid.ID || !transfers[0].At.Equal(at("2026-12-18T17:00:00Z")) {
 		t.Fatalf("transfers=%+v", transfers)
 	}
 	onAccount(spend(40, "2026-12-20T17:00:00Z"), card.ID)
@@ -246,25 +246,11 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	// A received pay is never changed by a reload.
 	ok(service.ReceivePay(ctx, userID, job, "2026-12-11", 249999, appcash.When{On: "2026-12-11"}))
 	ok(service.LoadSchedule(ctx, userID, job, schedule))
-	if got := pays()[0]; got.ReceivedCents == nil || *got.ReceivedCents != 249999 || got.ReceivedAt != nil {
+	if got := pays()[0]; got.ReceivedCents == nil || *got.ReceivedCents != 249999 || got.ReceivedOn() != "2026-12-11" {
 		t.Fatalf("received=%+v", got)
 	}
 	kind(service.ReceivePay(ctx, userID, job, "2026-12-13", 1, appcash.When{}), apperrors.KindValidation)
 
-	// Set-asides: a choice blocks a schedule that drops its date.
-	amount := int64(30000)
-	kind(service.MarkSetAsideMoved(ctx, userID, job, "2026-12-24", nil, &appcash.When{}), apperrors.KindValidation)
-	ok(service.ChooseSetAside(ctx, userID, job, "2026-12-24", &amount))
-	kind(service.LoadSchedule(ctx, userID, job, []appcash.ScheduledPay{{PayOn: "2026-12-11"}, {PayOn: "2027-01-08"}}), apperrors.KindConflict)
-	rule, err := service.AddSetAsideRule(ctx, userID, job, appcash.SetAsideRule{AmountCents: &amount, StartsOn: "2027-02-01"})
-	ok(err)
-	ok(service.EndSetAsideRule(ctx, userID, rule.ID, "2027-02-28"))
-	kind(service.EndSetAsideRule(ctx, stranger, rule.ID, "2027-02-28"), apperrors.KindNotFound)
-	rules, err := service.ListSetAsideRules(ctx, userID, job)
-	ok(err)
-	if len(rules) != 1 || rules[0].EndsOn != "2027-02-28" {
-		t.Fatalf("rules=%+v", rules)
-	}
 	ok(service.EditIncomeSource(ctx, userID, job, appcash.IncomeSourcePatch{AmountCents: patch.Set(int64(250000))}))
 
 	// Planned costs. The rent of the 31st is January's, and January's line already
@@ -310,8 +296,8 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 		}
 		return p
 	}
-	// 3790 + 2600 (holiday pay) - 340 - (2000.50 - 100.10 - 1.00 - 40) - 300 set aside.
-	const unbudgeted = 379000 + 260000 - 34000 - (200050 - 10010 - 100 - 4000) - 30000
+	// 3790 + 2600 (holiday pay) - 340 - (2000.50 - 100.10 - 1.00 - 40).
+	const unbudgeted = 379000 + 260000 - 34000 - (200050 - 10010 - 100 - 4000)
 	month := func(want int64) {
 		t.Helper()
 		p := position()
@@ -349,13 +335,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 		t.Fatalf("recurring=%+v", items)
 	}
 
-	// Pay, skip, move and undo.
-	ok(service.PayOccurrence(ctx, userID, festival, "2026-12-30", appcash.Payment{When: appcash.When{On: "2026-12-19"}}))
-	// Nothing logged paid it, so the card owes it instead of the plan holding it.
-	if p := position(); p.Totals.CardsCents != 34000+40000 || p.Totals.CostsCents != 200000 || p.Limit.MonthCents != unbudgeted-40000-200000-100000 {
-		t.Fatalf("after paying: %+v limit %+v", p.Totals, p.Limit)
-	}
-	ok(service.UndoOccurrence(ctx, userID, festival, "2026-12-30"))
+	// Skip, move and undo.
 	ok(service.SkipOccurrence(ctx, userID, festival, "2026-12-30"))
 	month(unbudgeted - 200000 - 100000)
 	higher := int64(45000)
@@ -364,16 +344,42 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	kind(service.SkipOccurrence(ctx, userID, festival, "2026-12-29"), apperrors.KindValidation)
 	kind(service.SkipOccurrence(ctx, stranger, festival, "2026-12-30"), apperrors.KindNotFound)
 
-	// Linking a logged transaction marks the cost paid, once.
-	logged := onAccount(spend(399.00, "2026-12-21T18:00:00Z"), card.ID)
-	ok(service.LinkTransaction(ctx, userID, festival, "2026-12-30", logged))
-	kind(service.LinkTransaction(ctx, userID, rentRef, "2026-12-31", logged), apperrors.KindConflict)
-	kind(service.LinkTransaction(ctx, userID, rentRef, "2026-12-31", deleted), apperrors.KindNotFound)
-	occurrences, err := service.ListOccurrences(ctx, userID, festival, "2027-01-31")
-	ok(err)
-	if len(occurrences) != 1 || occurrences[0].Status != appcash.Paid || occurrences[0].PaidOn != "2026-12-21" {
-		t.Fatalf("occurrences=%+v", occurrences)
+	// Its transactions pay a cost, each of them one cost.
+	pay := func(ref appcash.Ref, dueOn appcash.Date, link appcash.Link) error {
+		return service.LinkTransactions(ctx, userID, ref, dueOn, link)
 	}
+	ids := func(ids ...int64) appcash.Link { return appcash.Link{TransactionIDs: ids} }
+	due := func(ref appcash.Ref) appcash.CostItem {
+		t.Helper()
+		items, err := service.Dues(ctx, userID, &ref, "2026-12-31")
+		ok(err)
+		if len(items) != 1 {
+			t.Fatalf("dues=%+v", items)
+		}
+		return items[0]
+	}
+	first := onAccount(spend(250, "2026-12-21T18:00:00Z"), card.ID)
+	second := onAccount(spend(149, "2026-12-21T19:00:00Z"), card.ID)
+	ok(pay(festival, "2026-12-30", ids(first)))
+	if got := due(festival); got.Status != appcash.Expected || got.PaidCents != 25000 {
+		t.Fatalf("partly paid=%+v", got)
+	}
+	if p := position(); p.Totals.CardsCents != 34000+25000+14900 || p.Totals.CostsCents != 200000+15000 {
+		t.Fatalf("after a part: %+v", p.Totals)
+	}
+	kind(pay(rentRef, "2026-12-31", ids(first)), apperrors.KindConflict)
+	kind(pay(rentRef, "2026-12-31", ids(deleted)), apperrors.KindNotFound)
+	ok(pay(festival, "2026-12-30", appcash.Link{TransactionIDs: []int64{second}, Close: true})) // a dollar less than planned
+	if got := due(festival); got.Status != appcash.Paid || got.PaidOn != "2026-12-21" || got.PaidCents != 39900 || !slices.Equal(got.TransactionIDs, []int64{first, second}) {
+		t.Fatalf("paid=%+v", got)
+	}
+	// Deleting one of its transactions takes that part back.
+	exec(`UPDATE transaction SET deleted_at=now() WHERE id=$1`, second)
+	if got := due(festival); got.PaidCents != 25000 {
+		t.Fatalf("after a deletion=%+v", got)
+	}
+	exec(`UPDATE transaction SET deleted_at=NULL WHERE id=$1`, second)
+	logged := first
 	_, err = service.EditPlannedCost(ctx, userID, festival, appcash.PlannedCostPatch{FirstDueOn: patch.Set(appcash.Date("2027-01-01"))})
 	kind(err, apperrors.KindConflict)
 	ended, err := service.EndPlannedCost(ctx, userID, rentRef, "2026-12-01")
@@ -386,26 +392,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	if got := pays(); len(got) != 2 {
 		t.Fatalf("pays after the job ends=%+v", got)
 	}
-	// The set-aside leaves as a transfer, which may be undone.
 	ok(service.ReceivePay(ctx, userID, job, "2026-12-24", 260000, appcash.When{On: "2026-12-22"}))
-	ok(service.MarkSetAsideMoved(ctx, userID, job, "2026-12-24", nil, &appcash.When{}))
-	moved24 := pays()[1]
-	if moved24.TransferID == nil || moved24.MovedOn != "2026-12-22" || moved24.MovedCents != 30000 {
-		t.Fatalf("moved=%+v", moved24)
-	}
-	states, err := service.Accounts(ctx, userID)
-	ok(err)
-	held := map[string]int64{}
-	for _, a := range states {
-		held[a.Name] = a.Balance.AmountCents
-	}
-	if held["Chequing"] != 379000+260000-30000 || held["Buffer"] != 930000 {
-		t.Fatalf("after the set-aside: %v", held)
-	}
-	ok(service.DeleteTransfer(ctx, userID, *moved24.TransferID))
-	if got := pays()[1]; got.TransferID != nil {
-		t.Fatalf("still moved: %+v", got)
-	}
 	kind(service.CloseAccount(ctx, userID, named("card"), ""), apperrors.KindConflict)
 	ok(service.CloseAccount(ctx, userID, appcash.Ref{Name: "buffer"}, ""))
 	accounts, err := service.ListAccounts(ctx, userID)
@@ -418,19 +405,19 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	_, err = service.AddIncomeSource(ctx, userID, appcash.IncomeSourceInput{Name: "Side", Frequency: appcash.Monthly, AnchorOn: "2026-12-22", AmountCents: 1000})
 	ok(err)
 	side := appcash.Ref{Name: "side"}
-	due := func() appcash.Paycheque {
+	payday := func() appcash.Paycheque {
 		t.Helper()
 		out, err := service.ListPaycheques(ctx, userID, side, "2026-12-22", "2026-12-22")
 		ok(err)
 		return out[0]
 	}
 	ok(service.WaitForPay(ctx, userID, side, "2026-12-22"))
-	if got := due(); got.WaitingAsOf == nil || !got.WaitingAsOf.Equal(now) {
+	if got := payday(); got.WaitingAsOf == nil || !got.WaitingAsOf.Equal(now) {
 		t.Fatalf("waiting=%+v", got)
 	}
-	rejects("a received pay still waited for", `UPDATE paycheque SET received_on='2026-12-22', received_amount=1 WHERE waiting_as_of IS NOT NULL`)
+	rejects("a received pay still waited for", `UPDATE paycheque SET received_at='2026-12-22T17:00:00Z', received_amount=1 WHERE waiting_as_of IS NOT NULL`)
 	ok(service.ReceivePay(ctx, userID, side, "2026-12-22", 1000, appcash.When{}))
-	if got := due(); got.WaitingAsOf != nil {
+	if got := payday(); got.WaitingAsOf != nil {
 		t.Fatalf("received=%+v", got)
 	}
 	kind(service.WaitForPay(ctx, userID, side, "2026-12-22"), apperrors.KindValidation)
@@ -439,15 +426,15 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	// The schema holds the invariants on its own.
 	rejects("a balance update", `UPDATE account_reading SET amount=0`)
 	rejects("a second opening", `INSERT INTO account_reading(account_id,kind,amount,as_of) VALUES($1,'opening',1,now())`, chequing.ID)
-	rejects("a transfer to itself", `INSERT INTO account_transfer(user_id,from_account_id,to_account_id,amount,transferred_on) VALUES($1,$2,$2,1,'2026-12-20')`, userID, card.ID)
-	rejects("a transfer between two people", `INSERT INTO account_transfer(user_id,from_account_id,to_account_id,amount,transferred_on) VALUES($1,$2,$3,1,'2026-12-20')`, stranger, card.ID, buffer.ID)
+	rejects("a transfer to itself", `INSERT INTO account_transfer(user_id,from_account_id,to_account_id,amount,transferred_at) VALUES($1,$2,$2,1,'2026-12-20')`, userID, card.ID)
+	rejects("a transfer between two people", `INSERT INTO account_transfer(user_id,from_account_id,to_account_id,amount,transferred_at) VALUES($1,$2,$3,1,'2026-12-20')`, stranger, card.ID, buffer.ID)
 	rejects("spending on someone else's account", `UPDATE transaction SET author_id=$1 WHERE id=$2`, stranger, logged)
 	rejects("a chequing account with a payment day", `UPDATE account SET payment_day=3 WHERE id=$1`, chequing.ID)
 	rejects("a bill that does not repeat", `UPDATE planned_cost SET every_count=NULL, every_unit=NULL WHERE kind='bill'`)
 	rejects("a line smaller than its bills", `UPDATE budget_line SET recurring_amount=allocation_amount+1 WHERE budget_id=$1`, january)
 	rejects("a checkpoint update", `UPDATE transaction_checkpoint SET complete_through='2027-01-01'`)
 	rejects("a receipt without an amount", `UPDATE paycheque SET received_amount=NULL WHERE pay_on='2026-12-24'`)
-	rejects("paid without a day", `UPDATE planned_cost_occurrence SET paid_on=NULL WHERE status='paid'`)
+	rejects("a transaction paying two costs", `INSERT INTO planned_cost_payment(transaction_id,planned_cost_id,due_on) SELECT transaction_id,planned_cost_id,due_on FROM planned_cost_payment WHERE transaction_id=$1`, logged)
 	rejects("a budget month without a category", `UPDATE planned_cost SET budget_month_offset=1 WHERE category_id IS NULL AND user_id=$1`, userID)
 	rejects("paying from someone else's account", `INSERT INTO planned_cost(user_id,name,amount,first_due_on,paid_from_account_id) VALUES($1,'x',1,'2027-01-01',$2)`, stranger, card.ID)
 }

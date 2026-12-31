@@ -93,13 +93,13 @@ func TestADayAloneOnACheckIsNoDifference(t *testing.T) {
 
 // Rent of the 31st is logged under the 1st, the month it is budgeted in.
 func TestACheckBetweenRentLeavingAndItsDate(t *testing.T) {
-	for name, mark := range map[string]bool{"recognised by name": false, "marked paid": true} {
+	for name, mark := range map[string]bool{"recognised by name": false, "linked": true} {
 		w := rentWorld().newMonth()
 		w.CompleteThrough = "2027-01-02"
 		id := w.spend("2027-01-01", 2000, rent, ptr(household))
 		w.on(chequingID).Description = "Rent"
 		if mark {
-			w.Costs[0].Occurrences = []Occurrence{{DueOn: "2026-12-31", Status: Paid, PaidOn: "2026-12-31", TransactionID: &id}}
+			w.paid(0, "2026-12-31", id)
 		}
 		w.read(chequingID, Check, at("2026-12-31", 20), 3000)
 		w.settled("2027-01-02")
@@ -127,12 +127,12 @@ func TestInvestmentsKeepTheirTypedValue(t *testing.T) {
 func TestAMarkAtMidnightOrNoonIsOnlyItsDay(t *testing.T) {
 	s := NewService(nil, func() time.Time { return at("2026-12-22", 15) })
 	for _, hour := range []int{0, 12} {
-		on, instant, err := s.mark(When{At: at("2026-12-20", hour)})
-		if err != nil || on != "2026-12-20" || instant != nil {
-			t.Fatalf("%dh: %s %v %v", hour, on, instant, err)
+		instant, err := s.mark(When{At: at("2026-12-20", hour)})
+		if err != nil || !instant.Equal(Noon("2026-12-20")) {
+			t.Fatalf("%dh: %v %v", hour, instant, err)
 		}
 	}
-	if _, instant, _ := s.mark(When{At: at("2026-12-20", 13)}); instant == nil {
+	if instant, _ := s.mark(When{At: at("2026-12-20", 13)}); !instant.Equal(at("2026-12-20", 13)) {
 		t.Fatal("a given time was dropped")
 	}
 }
@@ -155,34 +155,9 @@ func TestCostPaidFromSavingsTouchesNothing(t *testing.T) {
 	w.Costs = []PlannedCost{{ID: 1, Name: "trip", AmountCents: dollars(6000), FirstDueOn: "2026-12-28",
 		PaidFromAccountID: ptr(savingsID), CategoryID: ptr(fun), HouseholdID: ptr(household)}}
 	same("unpaid")
-	w.Costs[0].Occurrences = []Occurrence{{DueOn: "2026-12-28", Status: Paid, PaidOn: "2026-12-22"}}
-	same("paid")
 	log := w.spend("2026-12-22", 6000, fun, ptr(household))
 	w.on(savingsID)
-	w.Costs[0].Occurrences[0].TransactionID = &log
-	same("paid and linked")
+	w.paid(0, "2026-12-28", log)
+	same("paid")
 	w.settled("2026-12-22").wantBalance(t, savingsID, 3000, 0)
-}
-
-// Two of the household's purchases of one amount: neither is taken for the payment.
-func TestTwoCandidatesAreNotLinked(t *testing.T) {
-	w := base()
-	w.Costs = []PlannedCost{{ID: 1, Name: "club", AmountCents: dollars(50), FirstDueOn: "2026-12-21", CategoryID: ptr(shopping),
-		Occurrences: []Occurrence{{DueOn: "2026-12-21", Status: Paid, PaidOn: "2026-12-21"}}}}
-	w.spend("2026-12-21", 50, shopping, nil)
-	w.on(cardAID)
-	p := w.position("2026-12-22")
-	wantWarning(t, p, CodeAssumedPayment)
-	wantOK(t, p, 6240, 4740)
-	w.spend("2026-12-21", 50, shopping, nil)
-	w.on(cardAID)
-	p = w.position("2026-12-22")
-	if p.Costs[0].TransactionID != nil {
-		t.Fatalf("costs=%+v", p.Costs)
-	}
-	wantWarning(t, p, CodePossibleDuplicate)
-	wantOK(t, p, 6140, 4640) // the mark and both purchases: low, and it says so
-	if direction := p.Direction(Notice{Code: CodePossibleDuplicate}); direction != "low" {
-		t.Fatal(direction)
-	}
 }

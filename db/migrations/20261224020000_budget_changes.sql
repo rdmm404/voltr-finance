@@ -17,7 +17,7 @@ CREATE TABLE budget_change (
     after_lines JSONB NOT NULL, -- and as they became
     reason TEXT NOT NULL DEFAULT '',
     actor TEXT NOT NULL DEFAULT '',
-    changed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     CHECK (kind <> 'move' OR btrim(reason) <> '')
 );
 CREATE INDEX idx_budget_change_budget ON budget_change(budget_id, id DESC);

@@ -3,10 +3,6 @@ package cash
 // Caveat is a warning that could move the figures, saying which way, or "" if
 // it could not.
 func (p Position) Caveat(warning Notice) string {
-	switch warning.Code {
-	case CodeSetAsideUnsure, CodeAssumedPayment:
-		return warning.Message // says so itself
-	}
 	if direction := p.Direction(warning); direction != "" {
 		return "May be " + direction + ": " + warning.Message
 	}
@@ -19,7 +15,7 @@ func (p Position) Direction(warning Notice) string {
 	switch warning.Code {
 	case CodePayMayHaveLanded, CodeOpeningDay:
 		return "high"
-	case CodeMayBePaid, CodePossibleDuplicate, CodeSameDay, CodeNoAccount, CodeCardPaymentMissed:
+	case CodeMayBePaid, CodePartlyPaid, CodeSameDay, CodeNoAccount, CodeCardPaymentMissed:
 		return "low"
 	case CodePayWaiting:
 		// Counted as still coming, unless it is so late in the month that it is not.

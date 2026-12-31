@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -35,6 +36,8 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 	ok(pool.QueryRow(ctx, `INSERT INTO users(discord_id,name) VALUES('concurrent-marks','Demo') RETURNING id`).Scan(&userID))
 	defer func() {
 		for _, sql := range []string{
+			`DELETE FROM planned_cost_payment WHERE planned_cost_id IN (SELECT id FROM planned_cost WHERE user_id=$1)`,
+			`DELETE FROM transaction WHERE author_id=$1`,
 			`DELETE FROM planned_cost_occurrence WHERE planned_cost_id IN (SELECT id FROM planned_cost WHERE user_id=$1)`,
 			`DELETE FROM planned_cost WHERE user_id=$1`,
 			`DELETE FROM paycheque WHERE income_source_id IN (SELECT id FROM income_source WHERE user_id=$1)`,
@@ -55,6 +58,13 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 	ok(err)
 	cost, err := service.AddPlannedCost(ctx, userID, appcash.PlannedCostInput{Name: "Cost", AmountCents: 5_000, FirstDueOn: today.AddDays(-20), Every: &monthly})
 	ok(err)
+	var payments []int64
+	for i := range 3 {
+		var id int64
+		ok(pool.QueryRow(ctx, `INSERT INTO transaction(amount,author_id,transaction_date,transaction_id) VALUES(20,$1,$2,$3) RETURNING id`,
+			userID, appcash.Noon(today.AddDays(-20)), fmt.Sprintf("concurrent-%d-%d", userID, i)).Scan(&id))
+		payments = append(payments, id)
+	}
 	both := func(a, b func() error) {
 		t.Helper()
 		var wg sync.WaitGroup
@@ -69,26 +79,28 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 	}
 	ref, costRef, due := appcash.Ref{ID: source.ID}, appcash.Ref{ID: cost.ID}, today.AddDays(-20)
 	for i := range 20 {
-		payOn, amount := today.AddDays(-140+7*i), int64(20_000)
+		payOn := today.AddDays(-140 + 7*i)
 		both(
-			func() error {
-				return service.ReceivePay(ctx, userID, ref, payOn, 100_000, appcash.When{On: today})
-			},
-			func() error { return service.ChooseSetAside(ctx, userID, ref, payOn, &amount) })
+			func() error { return service.ReceivePay(ctx, userID, ref, payOn, 100_000, appcash.When{On: today}) },
+			func() error { return service.ReceivePay(ctx, userID, ref, payOn, 100_000, appcash.When{On: today}) })
 		rows, err := service.ListPaycheques(ctx, userID, ref, payOn, payOn)
 		ok(err)
-		if len(rows) != 1 || rows[0].ReceivedOn == "" || rows[0].SetAsideCents == nil {
-			t.Fatalf("round %d lost a mark on the pay: %+v", i, rows)
+		if len(rows) != 1 || rows[0].ReceivedOn() == "" {
+			t.Fatalf("round %d: %+v", i, rows)
 		}
 
 		ok(service.UndoOccurrence(ctx, userID, costRef, due))
 		higher := int64(6_000)
-		both(
-			func() error { return service.PayOccurrence(ctx, userID, costRef, due, appcash.Payment{}) },
-			func() error { return service.ChangeOccurrence(ctx, userID, costRef, due, "", &higher) })
-		items, err := service.ListOccurrences(ctx, userID, costRef, today)
+		link := func(id int64) func() error {
+			return func() error {
+				return service.LinkTransactions(ctx, userID, costRef, due, appcash.Link{TransactionIDs: []int64{id}})
+			}
+		}
+		both(link(payments[0]), func() error { return service.ChangeOccurrence(ctx, userID, costRef, due, "", &higher) })
+		both(link(payments[1]), link(payments[2]))
+		items, err := service.Dues(ctx, userID, &costRef, today)
 		ok(err)
-		if o := items[0]; o.Status != appcash.Paid || o.AmountCents == nil || *o.AmountCents != higher {
+		if o := items[0]; o.Status != appcash.Paid || o.AmountCents != higher || len(o.TransactionIDs) != 3 {
 			t.Fatalf("round %d lost a mark on the due date: %+v", i, o)
 		}
 

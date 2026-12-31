@@ -83,7 +83,7 @@ func occurrences(cost PlannedCost, to Date) []Occurrence {
 	for _, o := range touched {
 		// What was paid stays history even if the rule changed. An unpaid row
 		// survives only if its date still belongs to the rule.
-		if o.Status == Paid || (o.MovedTo != "" && o.MovedTo <= to && isDue(cost, o.DueOn)) {
+		if len(o.Payments) > 0 || (o.MovedTo != "" && o.MovedTo <= to && isDue(cost, o.DueOn)) {
 			out = append(out, o)
 		}
 	}
