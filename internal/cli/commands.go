@@ -80,7 +80,7 @@ type CLI struct {
 	Cash         CashCmd         `cmd:"" help:"Free-to-spend cash position."`
 	Accounts     AccountsCmd     `cmd:"" help:"Manage accounts and compare them with the bank."`
 	Transfers    TransfersCmd    `cmd:"" help:"Log card payments and other moves between accounts."`
-	Pay          PayCmd          `cmd:"" help:"Manage pay and set-asides."`
+	Pay          PayCmd          `cmd:"" help:"Manage jobs, salaries and pay."`
 	Recurring    RecurringCmd    `cmd:"" help:"Manage bills and subscriptions."`
 	Costs        CostsCmd        `cmd:"" help:"Manage one-off planned costs."`
 }

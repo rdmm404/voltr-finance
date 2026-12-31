@@ -440,16 +440,23 @@ for each reason what to run.
 ```text
 unbudgetedCash = chequing + pay still coming this month - owed on cards
                  - spending that names no account - left in each budget line
-                 - set aside
 thisMonth      = unbudgetedCash - planned costs through the horizon
-                 - saved for bills - cushion
+                 - saved for bills and costs - cushion
 lowestPoint    = lowest projected chequing over 42 days, from the next card
-                 payment on - saved for bills - cushion
+                 payment on - saved for bills and costs - cushion
 freeToSpend    = the smaller of thisMonth and lowestPoint
 ```
 
 An overspent line counts as zero. Pay after month end is shown and is only in the
 projection. `limit` has both figures, which one won (`by`) and its `date`.
+
+`chequingBreakdown` lists where the money in chequing is going: each card, bills
+and costs, budgets, each thing saved for, the cushion, what is kept for the lowest
+point, and free to spend. It adds up to the chequing balance; pay still to come
+this month is a negative line. `suggestedTransfers` has the transfers that put
+money for a cost in the account that pays it, or bring it back when chequing or a
+card paid instead, each with the command that logs it in `run`.
+
 `cash reviewed --through` says that every transaction up to and including that
 day is entered; the position asks again after `max-age-days`.
 
@@ -470,11 +477,13 @@ A warning leaves the figures in place. Those that a command can settle carry a
   card payment. Free to spend does not include this.
 - `price_changed`, `charged_after_end`: a bill charged another amount, or after
   its end date.
-- `may_be_paid`, `possible_duplicate`, `assumed_payment`: a transaction may be, or
-  was taken to be, a payment. `recurring link` or `costs link` settles it.
-- `overdue_cost`, `pay_waiting`, `pay_may_have_landed`, `set_aside_unsure`,
-  `taken_as_in_opening`, `same_day_as_opening`, `savings_check_due`: the message
-  says what is uncertain.
+- `may_be_paid`: a transaction looks like a payment. `recurring link` or `costs
+  link` settles it. Until then the payment is still held.
+- `partly_paid`: some of a payment is in and the rest is still held. Link the
+  rest, or `link --close` if nothing more is coming.
+- `pockets_hold_too_much`: more is assigned to pockets than their account holds.
+- `overdue_cost`, `pay_waiting`, `pay_may_have_landed`, `taken_as_in_opening`,
+  `same_day_as_opening`, `savings_check_due`: the message says what is uncertain.
 
 ### accounts
 
@@ -483,6 +492,7 @@ $VOLTR accounts add Chequing --kind chequing --balance 1200.50
 $VOLTR accounts add Visa --kind card --balance 300 --payment-day 28   # default: last day
 $VOLTR accounts add Buffer --kind savings --balance 5000
 $VOLTR accounts add Fund --kind investment --balance 9000
+$VOLTR accounts add "Trip pocket" --pocket-of Buffer
 $VOLTR accounts edit Visa --name "TD Visa" --payment-day 31
 $VOLTR accounts list
 $VOLTR accounts check Chequing=1180.25 "TD Visa=310"    # what the bank shows now
@@ -506,7 +516,14 @@ taken as of now.
 
 `accounts list` has each account's `lastCheck`, `checkDueOn` and
 `transactionsSinceCheck`. `accounts close` is refused while the account owes
-money or is overdrawn, or while a payment still to come names it.
+money or is overdrawn, while a payment still to come names it, or while it has
+open pockets.
+
+A pocket is a part of a savings account kept for something. It starts empty, and
+money goes in and out with `transfers`, from its own account or any other. The
+bank does not know pockets: `accounts check` compares the whole account, pockets
+included, and refuses a pocket. `balance` of the account includes them, and
+`notAssigned` is the rest. A pocket has to be empty before it can be closed.
 
 ### transfers
 
@@ -522,20 +539,29 @@ transaction, so it is not counted as spending twice.
 ### pay
 
 ```bash
-$VOLTR pay sources add "Day job" --frequency biweekly --anchor 2026-05-01 --amount 2000.00
-$VOLTR pay sources edit "Day job" --amount 2100.00
-$VOLTR pay sources end "Day job" --last 2026-12-31
+$VOLTR pay sources add "Day job" --frequency biweekly --anchor 2026-05-01 --salary 60000
+$VOLTR pay sources add "Side job" --frequency monthly --anchor 2026-05-15 --net 400.00
+$VOLTR pay sources end "Side job" --last 2026-12-31
+$VOLTR pay salary set 63000 --from 2027-01-01 --note raise
+$VOLTR pay salary list
+$VOLTR pay payroll show
+$VOLTR pay payroll set --retirement-percent 5 --retirement-from 2026-06 --tax-at-source
+$VOLTR pay payroll match 3=1 5=0.5                 # in full to 3% of gross, half to 5%
+$VOLTR pay payroll deduction set Insurance 20.00
 $VOLTR pay list --from 2026-05-01 --to 2026-06-30
 $VOLTR pay load --input calendar.csv
-$VOLTR pay receive 2026-05-15 --amount 2004.10 --on 2026-05-15
+$VOLTR pay receive 2026-05-15 --amount 1804.10 --on 2026-05-15
 $VOLTR pay undo 2026-05-15
-$VOLTR pay waiting 2026-05-29                     # due, and not landed yet
-$VOLTR pay rules add --pay-of-month 3 --whole
-$VOLTR pay rules add --amount 200.00 --from 2026-05-01
-$VOLTR pay rules end 7 --last 2026-12-31
-$VOLTR pay set-aside 2026-05-15 --amount 700.00   # or --none, --use-rule
-$VOLTR pay moved 2026-05-15 --to Buffer --on 2026-05-16   # or --undo
+$VOLTR pay waiting 2026-05-29                      # due, and not landed yet
 ```
+
+A job has a yearly salary or a fixed take-home. With a salary, the take-home of
+each pay is worked out: gross, less income tax, CPP and EI by the rules for
+Ontario, less retirement savings and fixed deductions. CPP and EI stop once the
+year's maximum is reached, so later pays are larger. A raise is another salary
+from a day on. `--withholding-scale` adjusts the income tax when real payslips
+differ. The employer's match is shown and never counted as take-home. After 2027
+the rules of 2027 are used until newer ones are added.
 
 When a pay is due, answer with one of two commands: `pay receive` if it landed,
 `pay waiting` if it has not. A waiting mark says "as of now": it holds for the
@@ -551,9 +577,8 @@ reads a file or stdin, either `date,amount` lines (amount optional) or
 `{"pays":[{"date":"2026-05-15","amount":"2000.00"}]}`. It replaces expected,
 untouched pays between the first and last date; received pays stay.
 
-`pay receive` adds the pay to chequing. `pay moved` logs the set-aside as a
-transfer; `--to` can be left out when there is only one savings or investment
-account.
+`pay receive` adds what landed to chequing and keeps the gross of that pay, the
+one the salary gives unless `--gross` says another.
 
 `--on` gives the day something happened and `--at` the exact time; give at most
 one, and neither means today. A day on its own is ambiguous on the day an account
@@ -576,11 +601,12 @@ $VOLTR recurring list --format text
 $VOLTR recurring price Music 13.00 --from 2026-07-08
 $VOLTR recurring edit Music --statement-name "MUSIC CO" --statement-name "MUSICCO"
 $VOLTR recurring end Music --last 2026-08-08
-$VOLTR recurring pay Rent 2026-05-31 --on 2026-05-30 --transaction-id 101
-$VOLTR recurring link Rent 2026-05-31 --transaction-id 101
+$VOLTR recurring link Rent 2026-05-31 --transaction-id 101 --transaction-id 102
+$VOLTR recurring link Rent 2026-05-31 --close
 $VOLTR recurring skip Rent 2026-06-30
 $VOLTR recurring change Rent 2026-07-31 --to 2026-08-02 --amount 1600.00   # or --reset
 $VOLTR recurring undo Rent 2026-05-31
+$VOLTR recurring postpone "Home insurance"          # see Saving ahead
 ```
 
 Bills and subscriptions: anything that repeats. `--every` is `week`, `month`
@@ -591,13 +617,23 @@ that changes each time.
 `recurring list` has the user's own payments with their `state`, `nextDueOn`, and
 what they cost per month and year:
 
-- `paid`: a logged transaction carries its name or a `--statement-name` as whole
-  words, within 20% of the amount and 5 days of the date.
+- `paid`: its transactions add up to the amount, or one is there for a `--rough`
+  amount, or it was closed.
+- `partly_paid`: past due, with only a part paid.
 - `due_soon`: due in the next 7 days. `upcoming`: later than that.
 - `late`: more than 3 days past due, no match, and transactions are entered
   through then.
 - `unknown`: past due, and transactions are not entered that far.
 - `ended`: past its end date.
+
+Only transactions pay a bill. One that carries its name or a `--statement-name` as
+whole words, within 20% of the amount and 5 days of the date, is recognised.
+Smaller ones with the name and the bill's category count as parts. Anything else
+is linked by hand: `recurring link` takes any number of transactions, from the
+user or anyone in the household, and each transaction pays one bill. `--close`
+says nothing more is coming, `--more` that a rough amount is not all in yet. When
+someone else paid it and there is no transaction, `recurring skip` it. A payment
+counts in the budget month of its bill, whatever day the money left.
 
 With `--category`, its budget line grows by the amount in the months it is due,
 from this month on, and each change is in the budget's history. The result lists
@@ -606,9 +642,8 @@ line set by hand, so the total stays; the payment then has to be in this month's
 budget. `recurring price` keeps the old price for earlier due dates and cannot
 start before this month. A charge at another price is only pointed out.
 
-A payment due every `save-from-months` months or less often is held back from
-free to spend a part each month. `--save-up` and `--no-save-up` decide it for one
-payment.
+A payment due every `save-from-months` months or less often is saved for, a part
+each month. `--save-up` and `--no-save-up` decide it for one payment.
 
 `recurring suggest` looks for charges with the same name, steady gaps and about
 the same amount, and gives the command that adds each in `add`. It adds nothing.
@@ -623,20 +658,46 @@ $VOLTR costs edit "Festival pass" --amount 420.00 --from-account chequing
 $VOLTR costs end "Festival pass" --last 2026-08-31
 $VOLTR costs list
 $VOLTR costs upcoming --to 2026-09-30
-$VOLTR costs pay "Festival pass" 2026-09-01 --on 2026-08-30 --transaction-id 101
+$VOLTR costs link "Festival pass" 2026-09-01 --transaction-id 101
 $VOLTR costs change "Festival pass" 2026-09-01 --to 2026-09-05   # or --reset
+$VOLTR costs add Trip --amount 3000.00 --due 2026-11-20 --from-account "Trip pocket"
+$VOLTR costs postpone Trip --format text
+$VOLTR costs postpone Trip --spread --yes
+$VOLTR costs postpone Trip --undo --yes
 ```
 
 One-off costs. `link`, `skip` and `undo` work as they do for `recurring`. A cost
-is never marked paid by its name alone: when a transaction looks like it, the
-position asks.
+is never paid by its name alone: when a transaction looks like it, the position
+asks.
 
 The date argument is always the due date the cost's rule gives (`dueOn`), even
 after it was moved. With `--category`, say whose budget has the line:
 `--household-id` or `--personal`. `--next-month-budget` is for a cost that
-belongs to the following month's budget. A cost paid from a savings account is
-listed with `fromSavings` and never changes free to spend. `--rough` is for an
-amount that is only about right.
+belongs to the following month's budget. `--rough` is for an amount that is only
+about right.
+
+### Saving ahead
+
+A one-off cost, and a bill that comes rarely, is saved for a share a month: from
+the month it was added, or the one the bill was last due in, until the month
+before it is due. A cost due the next month is saved for whole. `savedForBills`
+has the `target` for today and where it is.
+
+Where the money is depends on what pays the cost:
+
+- Chequing or a card: chequing holds it, and nobody has to move anything. Free to
+  spend is lower by the target.
+- A savings account or a pocket (`--from-account`): what is in it counts first,
+  for the earliest cost when several share it. Chequing holds only the rest, until
+  it is moved. `suggestedTransfers` says how much, never more than chequing can
+  spare before the next pay.
+
+`postpone` puts off this month's share, and next month catches up. `--spread`
+shares what is missing over the months left instead. Without `--yes` it changes
+nothing: it shows the targets, free to spend, and what next month has left after
+its pay, budgets, costs and saving. A negative figure there means the month cannot
+take it. The last month before the due date cannot be postponed. `--undo` goes
+back to the plan.
 
 ## Nanobot Mapping
 

@@ -8,7 +8,8 @@ What to run for each kind of question. The agent's own skill isn't changed here.
 voltr-finance accounts add chequing --kind chequing --balance 1200.50   # what the bank shows now
 voltr-finance accounts add visa --kind card --balance 300.25 --payment-day 28
 voltr-finance accounts add savings --kind savings --balance 5000.00
-voltr-finance pay sources add "Day job" --frequency biweekly --anchor 2027-01-12 --amount 2000.00
+voltr-finance pay sources add "Day job" --frequency biweekly --anchor 2027-01-12 --salary 60000
+voltr-finance pay payroll set --retirement-percent 5   # and what else the payslip holds back
 voltr-finance pay load --input payroll-dates.csv        # the real dates, when payroll publishes them
 voltr-finance recurring suggest                        # bills it finds, with the command that adds each
 voltr-finance recurring add Rent --amount 1500.00 --due 2026-12-31 --category rent --household-id 1 \
@@ -44,8 +45,9 @@ If a `difference` isn't zero, ask what's missing and log it. The difference clea
 - It landed just now: `voltr-finance pay receive 2027-01-26 --amount 2004.10`. It's added to chequing.
 - It landed earlier: add the day, `--on 2027-01-26`.
 - Not yet: `voltr-finance pay waiting 2027-01-26`. It holds until the end of the day.
-- All of the month's third pay goes to savings: `voltr-finance pay rules add --pay-of-month 3 --whole`. For one pay only: `pay set-aside 2027-01-26 --amount 700.00`.
-- The transfer to savings is done: `voltr-finance pay moved 2027-01-26 --to savings`
+- A raise: `voltr-finance pay salary set 63000 --from 2027-04-01`
+
+A payday is a good moment to pass on `suggestedTransfers`. Once the owner has moved the money, log it with the command in `run`.
 
 ## Subscriptions and bills
 
@@ -72,7 +74,20 @@ voltr-finance costs upcoming --to 2027-09-30
 voltr-finance cash position --projection     # JSON with chequing day by day for six weeks
 ```
 
-When a one-off cost is paid: `voltr-finance costs pay "Festival pass" 2027-09-01 --transaction-id 101`. Giving the transaction avoids counting the money twice. Bills need this only when no logged transaction carries their name.
+When a one-off cost is paid, log the transaction and link it: `voltr-finance costs link "Festival pass" 2027-09-01 --transaction-id 101`. Bills need this only when no logged transaction carries their name, for example rent sent in several transfers. A bill someone else paid is `recurring skip`.
+
+## Saving for something
+
+```bash
+voltr-finance accounts add "Trip pocket" --pocket-of savings
+voltr-finance costs add Trip --amount 3000.00 --due 2027-11-20 --from-account "Trip pocket"
+voltr-finance costs postpone Trip --format text          # what it would do
+voltr-finance costs postpone Trip --yes                  # or --spread --yes
+```
+
+- Without `--from-account` the money is held in chequing, and there is nothing to move.
+- "What is my chequing money for?": `chequingBreakdown` in `cash position`.
+- "Can I skip saving this month?": run `costs postpone` without `--yes`, show what next month would have left, and add `--yes` after the owner agrees.
 
 ## Moving budget money
 

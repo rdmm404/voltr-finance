@@ -4,7 +4,7 @@ The read-only monthly dashboard is served at `https://finance.homelab.voltr.org/
 
 ## Cash position
 
-For the current month, a panel above the budgets shows the selected user's free to spend and unbudgeted cash, what limits them, the sum behind them, when each account was last checked against the bank, what is coming up, bills and subscriptions with their state, savings (not counted) and the projected chequing balance for six weeks. It covers the households the selected user belongs to, whichever household is on screen. Other months have no panel.
+For the current month, a panel above the budgets shows the selected user's free to spend and unbudgeted cash, what limits them, where the money in chequing is going, transfers worth making, the sum behind the figures, when each account was last checked against the bank, what is coming up, bills and subscriptions with their state, savings with their pockets (not counted) and the projected chequing balance for six weeks. It covers the households the selected user belongs to, whichever household is on screen. Other months have no panel.
 
 While something is missing or out of date the panel shows no figures, only what to do. If the position cannot be loaded, the panel says so and the rest of the page renders. Like the rest of the dashboard it is view-only; accounts, pay, bills and planned costs are recorded with the CLI.
 
