@@ -1,0 +1,464 @@
+package webui
+
+templ ForecastPage(view ForecastView) {
+	@Shell("Forecast") {
+		<section class="page-heading">
+			<div>
+				<h1>Goals and forecast</h1>
+				<p>Where the plan leads. Nothing on this page changes it.</p>
+			</div>
+		</section>
+		switch view.Status {
+			case ForecastFirstRun:
+				@Card("No plan yet") {
+					<p class="sub">Once there is a goal or a salary to work from, the forecast shows here. Add them with <code>voltr forecast</code>.</p>
+				}
+			case ForecastFailed:
+				@Card("The forecast couldn't be worked out") {
+					<p class="sub">The rest of the dashboard is unaffected. <a class="link" href="/forecast">Try again without any settings</a>.</p>
+				}
+			default:
+				<div class="forecast-layout">
+					<div class="forecast-top" id="forecast-top">
+						@forecastTop(view)
+					</div>
+					@whatIfForm(view.Form, view.Changed)
+					<div class="forecast-rest" id="forecast-rest">
+						@forecastRest(view)
+					</div>
+				</div>
+				<script src="/assets/forecast.js" defer></script>
+		}
+	}
+}
+
+templ forecastTop(view ForecastView) {
+	<div class="live-region" aria-live="polite">
+		if view.Changed {
+			<p class="unsaved">
+				<strong>What-if, not saved.</strong>
+				<span>Differences are against your current plan.</span>
+				<a class="link" href={ templ.SafeURL(view.ResetURL) }>Reset</a>
+			</p>
+		}
+		for _, problem := range view.Problems {
+			<p class="caveat-line">{ problem }</p>
+		}
+		if view.Scenario != "" {
+			<p class="sub">Showing scenario: <strong class="text-fg">{ view.Scenario }</strong></p>
+		}
+	</div>
+	if len(view.Rough)+len(view.Cautions) > 0 {
+		<section class="panel" aria-label="About the opening balance">
+			if len(view.Rough) > 0 {
+				<p class="caveat-line"><strong>Starts from old or missing balances, so treat it as rough.</strong></p>
+				<ul class="note-list">
+					for _, reason := range view.Rough {
+						<li>{ reason }</li>
+					}
+				</ul>
+			}
+			for _, caution := range view.Cautions {
+				<p class="caveat-line">{ caution }</p>
+			}
+		</section>
+	}
+	<section class="panel" aria-labelledby="goals-title">
+		<header class="scope-head"><h2 id="goals-title">Goals</h2><span class="label">in priority order</span></header>
+		if len(view.Goals) == 0 {
+			<p class="empty-copy">No goals yet.</p>
+		} else {
+			<ol class="goal-list">
+				for _, goal := range view.Goals {
+					@goalCard(goal)
+				}
+			</ol>
+		}
+	</section>
+	<section class="panel" aria-label="Key numbers">
+		<dl class="key-figures">
+			for _, figure := range view.Figures {
+				<div class={ "key-figure", templ.KV("key-problem", figure.Problem) }>
+					<dt>{ figure.Label }</dt>
+					<dd class="figure-value">{ figure.Value }</dd>
+					<dd class="label">{ figure.Note }</dd>
+					if figure.Tight != "" {
+						<dd class={ "key-tight", templ.KV("text-problem", figure.TightBelow) }>{ figure.Tight }</dd>
+					}
+					if figure.Caveat != "" {
+						<dd class="label">{ figure.Caveat }</dd>
+					}
+					if figure.Delta != "" {
+						<dd class="key-delta">{ figure.Delta }</dd>
+					}
+				</div>
+			}
+		</dl>
+		if len(view.Warnings) > 0 {
+			<ul class="warning-list" aria-label="Warnings">
+				for _, w := range view.Warnings {
+					<li data-level={ w.Level }><strong>{ w.Level }:</strong> { w.Text }</li>
+				}
+			</ul>
+		}
+		if len(view.Notes) > 0 {
+			<details class="fold">
+				<summary><span>Notes on these figures ({ len(view.Notes) })</span><span class="marker" aria-hidden="true"></span></summary>
+				<ul class="note-list">
+					for _, note := range view.Notes {
+						<li>{ note }</li>
+					}
+				</ul>
+			</details>
+		}
+	</section>
+}
+
+templ goalCard(goal ForecastGoal) {
+	<li class="goal">
+		<div class="goal-head">
+			<h3>{ goal.Name }</h3>
+			if goal.Paused {
+				<span class="label">paused</span>
+			}
+			if goal.Private {
+				<span class="goal-amount sub">amounts hidden</span>
+			} else if goal.Known {
+				<span class="goal-amount"><strong>{ goal.Saved }</strong> <span class="sub">of { goal.Target }</span></span>
+			} else {
+				<span class="goal-amount"><strong>Saved: not known</strong> <span class="sub">of { goal.Target }</span></span>
+			}
+		</div>
+		if goal.Known {
+			<progress value={ goal.Percent } max="100" aria-label={ goal.Name + " saved so far" }>{ goal.Percent }%</progress>
+		}
+		if goal.SavedNote != "" {
+			<p class="label">{ goal.SavedNote }</p>
+		}
+		<ul class="goal-lines">
+			for _, line := range goal.Lines {
+				<li>{ line }</li>
+			}
+		</ul>
+		for _, short := range goal.Short {
+			<p class="caveat-line">{ short }</p>
+		}
+	</li>
+}
+
+templ seriesChart(p SeriesPanel) {
+	<figure class="series">
+		<figcaption>
+			<h3>{ p.Title }</h3>
+			<p class="label">{ p.Summary }</p>
+		</figcaption>
+		<div class="chart-scale" aria-hidden="true">{ p.Top }</div>
+		<svg class="series-plot" role="img" aria-label={ p.Title + " from " + p.Start + " to " + p.End + ". " + p.Summary + ". Monthly figures are in the table below." }>
+			<line class="chart-zero" x1="0" x2="100%" y1={ p.ZeroY } y2={ p.ZeroY }></line>
+			if p.FloorY != "" {
+				<line class="chart-cushion" x1="0" x2="100%" y1={ p.FloorY } y2={ p.FloorY }></line>
+			}
+			for _, mark := range p.Marks {
+				<line class="series-mark" x1={ mark.X } x2={ mark.X } y1="0" y2="100%"></line>
+			}
+			for _, s := range p.Segments {
+				<line class="chart-line" x1={ s.X1 } y1={ s.Y1 } x2={ s.X2 } y2={ s.Y2 }></line>
+			}
+			for _, mark := range p.Marks {
+				<circle class="chart-lowest" cx={ mark.X } cy={ mark.Y } r="4.5"></circle>
+			}
+			for _, point := range p.Points {
+				<rect class="chart-hit" x={ point.X } y="0" width={ point.Width } height="100%">
+					<title>{ point.Date + ": " + point.Balance }</title>
+				</rect>
+			}
+		</svg>
+		<div class="chart-scale chart-axis" aria-hidden="true">
+			<span>{ p.Start }</span>
+			<span>{ p.Bottom } at bottom</span>
+			<span>{ p.End }</span>
+		</div>
+		if p.Floor != "" {
+			<p class="label"><span class="key key-cushion" aria-hidden="true"></span> Floor { p.Floor }</p>
+		}
+		if len(p.Marks) > 0 {
+			<ul class="mark-list">
+				for _, mark := range p.Marks {
+					<li><span class="key key-lowest" aria-hidden="true"></span>{ mark.Label }</li>
+				}
+			</ul>
+		}
+	</figure>
+}
+
+templ forecastRest(view ForecastView) {
+	if len(view.Panels) > 0 {
+		<section class="panel" aria-labelledby="chart-title">
+			<header class="scope-head"><h2 id="chart-title">Month by month</h2><span class="label">each on its own scale</span></header>
+			<div class="series-grid">
+				for _, panel := range view.Panels {
+					@seriesChart(panel)
+				}
+			</div>
+			if view.HiddenGoals > 0 {
+				<p class="empty-copy">Private goals are not drawn.</p>
+			}
+			<details class="fold" id="month-table">
+				<summary><span>Monthly figures</span><span class="marker" aria-hidden="true"></span></summary>
+				<div class="table-scroll" tabindex="0" role="region" aria-label="Monthly figures">
+					<table class="data-table">
+						<thead>
+							<tr>
+								for _, column := range view.Table.Columns {
+									<th scope="col">{ column }</th>
+								}
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range view.Table.Rows {
+								<tr>
+									<th scope="row">{ row[0] }</th>
+									for _, cell := range row[1:] {
+										<td>{ cell }</td>
+									}
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			</details>
+		</section>
+	}
+	if len(view.Compare.Rows) > 0 || len(view.Broken) > 0 {
+		<section class="panel" aria-labelledby="compare-title">
+			<header class="scope-head"><h2 id="compare-title">Scenarios</h2><span class="label">without what-ifs<span class="sm:hidden">, swipe for more</span></span></header>
+			if len(view.Compare.Rows) > 0 {
+				<div class="table-scroll" tabindex="0" role="region" aria-label="Scenario comparison">
+					<table class="data-table">
+						<thead>
+							<tr>
+								for _, column := range view.Compare.Columns {
+									<th scope="col">{ column }</th>
+								}
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range view.Compare.Rows {
+								<tr data-current={ boolText(row.Current) }>
+									<th scope="row">
+										{ row.Name }
+										if row.Current {
+											<span class="label">shown</span>
+										}
+									</th>
+									for _, cell := range row.Cells {
+										<td>{ cell }</td>
+									}
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+			if len(view.Broken) > 0 {
+				<ul class="note-list">
+					for _, broken := range view.Broken {
+						<li><strong>{ broken.Name }</strong> no longer fits the plan: { broken.Reason }</li>
+					}
+				</ul>
+			}
+		</section>
+	}
+	if view.Since != nil {
+		@sinceSaved(view.Since)
+	}
+	if view.Actual != nil {
+		<section class="panel" aria-labelledby="actual-title">
+			<header class="scope-head"><h2 id="actual-title">Plan against actual</h2><span class="label">latest baseline</span></header>
+			if view.Actual.Empty != "" {
+				<p class="empty-copy">{ view.Actual.Empty }</p>
+			} else {
+				<div class="table-scroll" tabindex="0" role="region" aria-label="Plan against actual">
+					<table class="data-table actual-table">
+						<thead>
+							<tr>
+								for _, column := range view.Actual.Columns {
+									<th scope="col">{ column }</th>
+								}
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range view.Actual.Rows {
+								<tr>
+									<th scope="row">{ row.Month }</th>
+									for _, cell := range row.Cells {
+										<td>
+											if cell.Value != "" {
+												<span>{ cell.Value }</span>
+											} else {
+												<span class="actual-why">{ cell.Why }</span>
+											}
+											if cell.Planned != "" {
+												<span class="label">plan { cell.Planned }</span>
+											}
+										</td>
+									}
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+				for _, note := range view.Actual.Notes {
+					<p class="actual-note">{ note }</p>
+				}
+			}
+		</section>
+	}
+	if len(view.Basis) > 0 {
+		<section class="panel" aria-labelledby="basis-title">
+			<header class="scope-head"><h2 id="basis-title">Rests on</h2><span class="label">assumed or rough figures</span></header>
+			<ul class="basis-list">
+				for _, b := range view.Basis {
+					<li>
+						<span class="basis-what">
+							{ b.What }
+							if b.Note != "" {
+								<small>{ b.Note }</small>
+							}
+						</span>
+						<span class="basis-value">{ b.Value }</span>
+						<span class="label">{ string(b.Confidence) }</span>
+					</li>
+				}
+			</ul>
+		</section>
+	}
+}
+
+templ sinceSaved(since *SinceView) {
+	<section class="panel" aria-labelledby="since-title">
+		<header class="scope-head"><h2 id="since-title">Since { since.Saved }</h2><span class="label">last saved forecast, without what-ifs</span></header>
+		if since.Rough {
+			<p class="caveat-line">Balances needed an update when it was saved, so it is rough.</p>
+		}
+		if len(since.Goals) > 0 {
+			<div class="table-scroll" tabindex="0" role="region" aria-label="When each goal is funded, then and now">
+				<table class="data-table">
+					<thead>
+						<tr><th scope="col">Funded</th><th scope="col">Then</th><th scope="col">Now</th><th scope="col">Moved</th></tr>
+					</thead>
+					<tbody>
+						for _, goal := range since.Goals {
+							<tr><th scope="row">{ goal.Name }</th><td>{ goal.Then }</td><td>{ goal.Now }</td><td>{ goal.Moved }</td></tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+		if len(since.Changes) == 0 {
+			<p class="empty-copy">Nothing in the plan changed. Any difference comes from balances and time passing.</p>
+		} else {
+			<ul class="note-list" aria-label="What changed in the plan">
+				for _, change := range since.Changes {
+					<li>
+						<strong>{ change.What }</strong>
+						if change.Then != "" || change.Now != "" {
+							{ change.Then } &rarr; { change.Now }
+						}
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+templ options(items []Option) {
+	for _, item := range items {
+		<option value={ item.Value } selected?={ item.Selected }>{ item.Label }</option>
+	}
+}
+
+templ slider(s Slider) {
+	<div class="slider">
+		<label for={ "in-" + s.Name }>{ s.Label }</label>
+		<output for={ "in-" + s.Name } data-prefix={ s.Prefix } data-suffix={ s.Suffix }>{ s.Prefix + s.Shown + s.Suffix }</output>
+		<input id={ "in-" + s.Name } type="range" name={ s.Name } min={ s.Min } max={ s.Max } step={ s.Step } value={ s.Value }/>
+		<span class="label">plan: { s.Plan }</span>
+	</div>
+}
+
+templ whatIfForm(form ForecastForm, changed bool) {
+	<form class="panel what-if" id="what-if" method="get" action="/forecast" aria-label="Scenario and what-if settings">
+		<header class="scope-head"><h2>Try it</h2><span class="label">never saved</span></header>
+		<div class="what-if-body" id="what-if-body">
+			for _, was := range form.Was {
+				<input type="hidden" name={ was.Label } value={ was.Value }/>
+			}
+			<label class="field">
+				Scenario
+				<select name="s">
+					@options(form.Scenarios)
+				</select>
+			</label>
+			<fieldset class="switch">
+				<legend>Numbers</legend>
+				for _, item := range form.Numbers {
+					<label><input type="radio" name="numbers" value={ item.Value } checked?={ item.Selected }/><span>{ item.Label }</span></label>
+				}
+			</fieldset>
+			<label class="field">
+				Months
+				<select name="months">
+					@options(form.Months)
+				</select>
+			</label>
+			@slider(form.Raise)
+			<label class="field">
+				Raise starts
+				<select name="raiseFrom">
+					@options(form.RaiseFrom)
+				</select>
+			</label>
+			if form.Flexible != nil {
+				@slider(*form.Flexible)
+			}
+			for _, target := range form.Targets {
+				@slider(target)
+			}
+			<div id="goal-order">
+				<input type="hidden" name="order" value={ form.OrderText }/>
+				if len(form.Order) > 1 {
+					<p class="label">Goal order</p>
+					<ol class="order-list">
+						for _, item := range form.Order {
+							<li>
+								<span>{ item.Name }</span>
+								if item.UpURL != "" {
+									<a class="order-move" href={ templ.SafeURL(item.UpURL) } aria-label={ "Move " + item.Name + " up" }>&uarr;</a>
+								} else {
+									<span class="order-move" aria-hidden="true"></span>
+								}
+								if item.DownURL != "" {
+									<a class="order-move" href={ templ.SafeURL(item.DownURL) } aria-label={ "Move " + item.Name + " down" }>&darr;</a>
+								} else {
+									<span class="order-move" aria-hidden="true"></span>
+								}
+							</li>
+						}
+					</ol>
+				}
+			</div>
+			<div class="what-if-actions">
+				<button class="btn" type="submit">Update</button>
+				<a class="link" href="/forecast">Reset all</a>
+			</div>
+		</div>
+	</form>
+}
+
+func boolText(v bool) string {
+	if v {
+		return "true"
+	}
+	return "false"
+}

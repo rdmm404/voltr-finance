@@ -34,7 +34,8 @@ The CLI reads a strict JSON config. Config-path precedence is:
 ```
 
 `defaults` is optional. It is used by the cash commands (`cash`, `accounts`,
-`transfers`, `pay`, `recurring` and `costs`).
+`transfers`, `pay`, `recurring` and `costs`) and by `goals`, `forecast`,
+`scenarios` and `plan`.
 
 Non-empty `VOLTR_API_URL` and `VOLTR_API_KEY` values override the corresponding file settings. Production API clients should migrate from the previous API hostname to `https://finance-api.homelab.voltr.org`; the human dashboard hostname is not an API endpoint. Use HTTPS outside trusted local development; bearer credentials are sent on every finance request. Help commands do not require configuration.
 
@@ -681,3 +682,132 @@ $VOLTR transactions create \
   --author-whatsapp-id "$sender_id" \
   --household-id 1
 ```
+
+## Goals and forecast
+
+These commands take `--user-id` and `--household-id` like `cash position`, with
+the same environment variables and config defaults. Money is a decimal string,
+months are `YYYY-MM`. Goals, scenarios, budget lines and costs go by name.
+
+Goals marked private show `private: true`. **Private goals must not go into
+shared messages:** add `--hide-private` to anything others will see. It leaves
+out their names and amounts. Totals still include their money, so totals can
+hint at a private goal: a month where little else moves can show its amount.
+
+Differences never count "never" as a month. `fundedSooner` and `spentSooner` are
+null unless the goal gets there in both forecasts; `planFundedMonth` and
+`planSpentMonth` give the month compared against (null: not within the
+forecast's months), and `fundedMonth` and `spentMonth` the new one.
+
+### goals
+
+```bash
+$VOLTR goals list
+$VOLTR goals show Trip
+$VOLTR goals add Trip --kind buy --target 6000 --account travel --spend 2027-10
+$VOLTR goals add "Buffer" --kind keep --target 10000 --account buffer
+$VOLTR goals edit Trip --target 6500
+$VOLTR goals reorder "Buffer" Trip
+$VOLTR goals pause Trip      # also resume, finish, delete
+$VOLTR goals earmark Trip --amount 200   # --amount=-200 takes it back
+```
+
+`list` gives the order, the money saved so far (from account balances; `null`
+if unknown), target, percent, and the month each goal is funded and bought in
+the current plan. `--kind buy` is spent when funded unless `--spend YYYY-MM`
+says when.
+`--pays-shortfall=false` (default true) stops chequing paying what a goal lacks
+when it is bought. A target in pieces is `--part price=5000 --part tax=650`. `--target`
+on `edit` replaces the pieces with one figure. Earmarks split an account that
+several goals share. When a second goal joins an account, the balance is
+earmarked to the first one and listed among the changes. Saved is `null` when a
+shared account's split is unknown.
+A goal with earmarks or in a saved baseline cannot be deleted; finish it.
+A cost that follows a goal is removed with `plan apply`:
+`{"goals":[{"name":"Trip","followCosts":[{"name":"Insurance","remove":true}]}]}`.
+
+### forecast
+
+```bash
+$VOLTR forecast --format text
+$VOLTR forecast --change "salary.raise percent=10 from=2027-03" --format text
+$VOLTR forecast --scenario "Raise" --change "goal.target key=Bike amount=30000"
+$VOLTR forecast changes
+$VOLTR forecast compare "Raise" "Dearer rent" --format text
+$VOLTR forecast sensitivity --format text
+```
+
+The answer lists each goal's funded and bought month and shortfall, free money
+per month (first year average), `freeAfterPurchases` (once every goal with a
+running cost is bought; `null` if there is none), `tightestAfterPurchases` (the
+lowest of those months with only the usual number of pays and no refund; it can
+be negative, so quote it with the average), the lowest chequing balance and its month, and
+warnings. With `--scenario` or `--change` it also has the `difference` from the
+current plan; in text, no difference reads `same`. `assumptions` lists the figures it rests on that are only assumed
+or rough: say so when repeating the answer.
+
+`status` is `needs_update` when the forecast starts from old or missing
+balances: the answer is still given, but **say it is rough**, with the `reasons`.
+`cautions` say the opening balance may be high or low. `cash position` lists the
+commands that fix the reasons.
+
+With `--hide-private`, figures that would give away a private goal's running or
+following costs read `left out: includes a private goal`.
+
+`--change` is an operation followed by `field=value`, and can be repeated.
+`forecast changes` lists every operation with an example. Names may hold spaces.
+`--input changes.json` (or `-`) takes the same changes as JSON. Other flags:
+`--months` (36), `--from YYYY-MM`, `--monthly` for a row per month, and
+`--corrections all|none` for one run without changing what is stored.
+
+### scenarios
+
+```bash
+$VOLTR scenarios save "Raise" --change "salary.raise percent=10 from=2027-03"
+$VOLTR scenarios list
+$VOLTR scenarios show Raise
+$VOLTR scenarios rename Raise "Big raise"
+$VOLTR scenarios delete "Big raise"
+```
+
+A scenario that no longer fits the plan is listed with the reason in `broken`.
+
+### plan
+
+```bash
+$VOLTR plan export > plan.json       # includes private goals: never share it
+$VOLTR plan show --hide-private
+$VOLTR plan apply --input plan.json --dry-run
+$VOLTR plan apply --input plan.json
+$VOLTR plan facts
+$VOLTR plan corrections all          # or none
+$VOLTR plan baseline save --name start
+$VOLTR plan baseline list
+$VOLTR plan baseline since --format text   # the latest; or since 1
+$VOLTR plan actuals --baseline 1 --through 2027-03
+```
+
+`apply` takes a document in the shape `export` writes, changes only what the
+document gives, and lists what changed; applying an export changes nothing. It
+is how to set what has no command, such as a payroll:
+
+```json
+{"incomeSources": [{"name": "Day job",
+  "payroll": {"salary": [{"effectiveOn": "2026-01-01", "annual": "70000.00"}]}}],
+ "facts": {"assumptions": [{"name": "flexible_monthly", "value": 600,
+  "confidence": "rough"}]}}
+```
+
+The nine corrections are on unless switched off with `plan corrections none`, or
+with `correctionsOff` in a document. In a document, `plannedCosts` holds bills and
+subscriptions too: `kind`, `every` (`{"count": 1, "unit": "month"}`),
+`statementNames`, `varies` for a rough amount, and the price in force today.
+
+A baseline is a saved forecast. Voltr also saves one each month (`origin`
+`monthly`), and one before the first change to the plan on a day
+(`before_change`). `rough` marks one taken while the cash position needed an
+update. `baseline since` compares one with today's forecast: when each goal is
+funded and bought then and now, and what changed in the plan.
+
+`actuals` compares a saved baseline with the records. A figure that cannot be
+known has `actual: null` and `missing` says why.

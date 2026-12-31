@@ -346,6 +346,152 @@ ALTER TABLE transactions.category ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTI
 
 
 --
+-- Name: goal; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.goal (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    name character varying NOT NULL,
+    kind character varying NOT NULL,
+    priority integer NOT NULL,
+    spend_rule character varying,
+    spend_on date,
+    advance_amount numeric(12,2),
+    advance_on date,
+    monthly_cost numeric(12,2) DEFAULT 0 NOT NULL,
+    pays_shortfall boolean DEFAULT true NOT NULL,
+    account_id bigint,
+    registered boolean DEFAULT false NOT NULL,
+    borrow_rank smallint,
+    private boolean DEFAULT false NOT NULL,
+    status character varying DEFAULT 'active'::character varying NOT NULL,
+    confidence character varying DEFAULT 'confirmed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT goal_advance_amount_check CHECK ((advance_amount > (0)::numeric)),
+    CONSTRAINT goal_advance_on_check CHECK ((EXTRACT(day FROM advance_on) = (1)::numeric)),
+    CONSTRAINT goal_check CHECK ((((kind)::text = 'keep'::text) = (spend_rule IS NULL))),
+    CONSTRAINT goal_check1 CHECK (((NOT ((spend_rule)::text IS DISTINCT FROM 'month'::text)) = (spend_on IS NOT NULL))),
+    CONSTRAINT goal_check2 CHECK (((advance_amount IS NULL) = (advance_on IS NULL))),
+    CONSTRAINT goal_check3 CHECK ((((kind)::text = 'buy'::text) OR ((advance_amount IS NULL) AND (monthly_cost = (0)::numeric)))),
+    CONSTRAINT goal_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[]))),
+    CONSTRAINT goal_kind_check CHECK (((kind)::text = ANY ((ARRAY['keep'::character varying, 'buy'::character varying])::text[]))),
+    CONSTRAINT goal_monthly_cost_check CHECK ((monthly_cost >= (0)::numeric)),
+    CONSTRAINT goal_name_check CHECK (((name)::text <> ''::text)),
+    CONSTRAINT goal_spend_on_check CHECK ((EXTRACT(day FROM spend_on) = (1)::numeric)),
+    CONSTRAINT goal_spend_rule_check CHECK (((spend_rule)::text = ANY ((ARRAY['funded'::character varying, 'month'::character varying])::text[]))),
+    CONSTRAINT goal_status_check CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'paused'::character varying, 'done'::character varying])::text[])))
+);
+
+
+--
+-- Name: goal_earmark; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.goal_earmark (
+    id bigint NOT NULL,
+    goal_id bigint NOT NULL,
+    amount numeric(12,2) NOT NULL,
+    effective_on date NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    recorded_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT goal_earmark_amount_check CHECK ((amount <> (0)::numeric))
+);
+
+
+--
+-- Name: goal_earmark_id_seq; Type: SEQUENCE; Schema: transactions; Owner: -
+--
+
+ALTER TABLE transactions.goal_earmark ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME transactions.goal_earmark_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: goal_follow_cost; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.goal_follow_cost (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    goal_id bigint NOT NULL,
+    name character varying NOT NULL,
+    amount numeric(12,2) NOT NULL,
+    months_after integer NOT NULL,
+    not_before date,
+    confidence character varying DEFAULT 'confirmed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    CONSTRAINT goal_follow_cost_amount_check CHECK ((amount > (0)::numeric)),
+    CONSTRAINT goal_follow_cost_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[]))),
+    CONSTRAINT goal_follow_cost_months_after_check CHECK ((months_after >= 0)),
+    CONSTRAINT goal_follow_cost_name_check CHECK (((name)::text <> ''::text)),
+    CONSTRAINT goal_follow_cost_not_before_check CHECK ((EXTRACT(day FROM not_before) = (1)::numeric))
+);
+
+
+--
+-- Name: goal_follow_cost_id_seq; Type: SEQUENCE; Schema: transactions; Owner: -
+--
+
+ALTER TABLE transactions.goal_follow_cost ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME transactions.goal_follow_cost_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: goal_id_seq; Type: SEQUENCE; Schema: transactions; Owner: -
+--
+
+ALTER TABLE transactions.goal ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME transactions.goal_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: goal_part; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.goal_part (
+    goal_id bigint NOT NULL,
+    "position" smallint NOT NULL,
+    name character varying DEFAULT ''::character varying NOT NULL,
+    amount numeric(12,2) NOT NULL,
+    confidence character varying DEFAULT 'confirmed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    CONSTRAINT goal_part_amount_check CHECK ((amount >= (0)::numeric)),
+    CONSTRAINT goal_part_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[])))
+);
+
+
+--
+-- Name: goal_prerequisite; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.goal_prerequisite (
+    goal_id bigint NOT NULL,
+    planned_cost_id bigint NOT NULL
+);
+
+
+--
 -- Name: household; Type: TABLE; Schema: transactions; Owner: -
 --
 
@@ -555,6 +701,35 @@ ALTER TABLE transactions.llm_session ALTER COLUMN id ADD GENERATED ALWAYS AS IDE
 
 
 --
+-- Name: match_tier; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.match_tier (
+    income_source_id bigint NOT NULL,
+    up_to_percent numeric(5,2) NOT NULL,
+    rate numeric(6,4) NOT NULL,
+    CONSTRAINT match_tier_rate_check CHECK ((rate >= (0)::numeric)),
+    CONSTRAINT match_tier_up_to_percent_check CHECK ((up_to_percent > (0)::numeric))
+);
+
+
+--
+-- Name: pay_deduction; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.pay_deduction (
+    income_source_id bigint NOT NULL,
+    name character varying NOT NULL,
+    per_pay numeric(12,2) NOT NULL,
+    confidence character varying DEFAULT 'confirmed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    CONSTRAINT pay_deduction_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[]))),
+    CONSTRAINT pay_deduction_name_check CHECK (((name)::text <> ''::text)),
+    CONSTRAINT pay_deduction_per_pay_check CHECK ((per_pay >= (0)::numeric))
+);
+
+
+--
 -- Name: paycheque; Type: TABLE; Schema: transactions; Owner: -
 --
 
@@ -593,6 +768,161 @@ ALTER TABLE transactions.paycheque ALTER COLUMN id ADD GENERATED ALWAYS AS IDENT
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+--
+-- Name: payroll; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.payroll (
+    income_source_id bigint NOT NULL,
+    retirement_percent numeric(5,2) DEFAULT 0 NOT NULL,
+    retirement_from date,
+    tax_at_source boolean DEFAULT false NOT NULL,
+    refund_month smallint,
+    withholding_scale numeric(8,6) DEFAULT 1 NOT NULL,
+    shared_household_id bigint,
+    confidence character varying DEFAULT 'confirmed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT payroll_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[]))),
+    CONSTRAINT payroll_refund_month_check CHECK (((refund_month >= 1) AND (refund_month <= 12))),
+    CONSTRAINT payroll_retirement_from_check CHECK ((EXTRACT(day FROM retirement_from) = (1)::numeric)),
+    CONSTRAINT payroll_retirement_percent_check CHECK (((retirement_percent >= (0)::numeric) AND (retirement_percent <= (100)::numeric))),
+    CONSTRAINT payroll_withholding_scale_check CHECK ((withholding_scale > (0)::numeric))
+);
+
+
+--
+-- Name: payroll_year_to_date; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.payroll_year_to_date (
+    income_source_id bigint NOT NULL,
+    through_on date NOT NULL,
+    gross numeric(12,2) NOT NULL,
+    cpp numeric(12,2) NOT NULL,
+    cpp2 numeric(12,2) NOT NULL,
+    ei numeric(12,2) NOT NULL,
+    retirement numeric(12,2) DEFAULT 0 NOT NULL,
+    tax_saved numeric(12,2) DEFAULT 0 NOT NULL,
+    last_year_tax_saved numeric(12,2) DEFAULT 0 NOT NULL,
+    confidence character varying DEFAULT 'confirmed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    CONSTRAINT payroll_year_to_date_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[]))),
+    CONSTRAINT payroll_year_to_date_cpp2_check CHECK ((cpp2 >= (0)::numeric)),
+    CONSTRAINT payroll_year_to_date_cpp_check CHECK ((cpp >= (0)::numeric)),
+    CONSTRAINT payroll_year_to_date_ei_check CHECK ((ei >= (0)::numeric)),
+    CONSTRAINT payroll_year_to_date_gross_check CHECK ((gross >= (0)::numeric)),
+    CONSTRAINT payroll_year_to_date_last_year_tax_saved_check CHECK ((last_year_tax_saved >= (0)::numeric)),
+    CONSTRAINT payroll_year_to_date_retirement_check CHECK ((retirement >= (0)::numeric)),
+    CONSTRAINT payroll_year_to_date_tax_saved_check CHECK ((tax_saved >= (0)::numeric))
+);
+
+
+--
+-- Name: plan_assumption; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.plan_assumption (
+    user_id bigint NOT NULL,
+    name character varying NOT NULL,
+    value numeric(14,4) NOT NULL,
+    confidence character varying DEFAULT 'confirmed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT plan_assumption_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[]))),
+    CONSTRAINT plan_assumption_name_check CHECK (((name)::text = ANY ((ARRAY['flexible_monthly'::character varying, 'off_the_top_percent'::character varying, 'savings_target'::character varying, 'savings_target_tolerance'::character varying, 'inflation_percent'::character varying, 'frozen_tax_year'::character varying, 'overflow_borrow_rank'::character varying])::text[]))),
+    CONSTRAINT plan_assumption_value_check CHECK ((value >= (0)::numeric))
+);
+
+
+--
+-- Name: plan_correction_off; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.plan_correction_off (
+    user_id bigint NOT NULL,
+    name character varying NOT NULL,
+    CONSTRAINT plan_correction_off_name_check CHECK (((name)::text = ANY ((ARRAY['pay_goal_shortfalls'::character varying, 'running_costs_are_spending'::character varying, 'index_tax_tables'::character varying, 'deduct_enhanced_cpp'::character varying, 'claim_employment_amount'::character varying, 'cpp_by_payroll_formula'::character varying, 'inflate_running_costs'::character varying, 'inflate_keep_targets'::character varying, 'published_tax_tables'::character varying])::text[])))
+);
+
+
+--
+-- Name: plan_snapshot; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.plan_snapshot (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    name character varying DEFAULT ''::character varying NOT NULL,
+    origin character varying DEFAULT 'manual'::character varying NOT NULL,
+    rough boolean DEFAULT false NOT NULL,
+    taken_on date NOT NULL,
+    inputs jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT plan_snapshot_origin_check CHECK (((origin)::text = ANY ((ARRAY['manual'::character varying, 'monthly'::character varying, 'before_change'::character varying])::text[])))
+);
+
+
+--
+-- Name: plan_snapshot_goal; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.plan_snapshot_goal (
+    plan_snapshot_id bigint NOT NULL,
+    month date NOT NULL,
+    goal_id bigint NOT NULL,
+    balance numeric(12,2) NOT NULL
+);
+
+
+--
+-- Name: plan_snapshot_id_seq; Type: SEQUENCE; Schema: transactions; Owner: -
+--
+
+ALTER TABLE transactions.plan_snapshot ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME transactions.plan_snapshot_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: plan_snapshot_month; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.plan_snapshot_month (
+    plan_snapshot_id bigint NOT NULL,
+    month date NOT NULL,
+    take_home numeric(12,2) NOT NULL,
+    spending numeric(12,2) NOT NULL,
+    chequing numeric(12,2) NOT NULL,
+    saved numeric(12,2) NOT NULL,
+    savings_target numeric(12,2),
+    CONSTRAINT plan_snapshot_month_month_check CHECK ((EXTRACT(day FROM month) = (1)::numeric))
+);
+
+
+--
+-- Name: plan_snapshot_outcome; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.plan_snapshot_outcome (
+    plan_snapshot_id bigint NOT NULL,
+    goal_id bigint NOT NULL,
+    name character varying NOT NULL,
+    private boolean NOT NULL,
+    target numeric(12,2) NOT NULL,
+    funded_month date,
+    spent_month date,
+    shortfall numeric(12,2) DEFAULT 0 NOT NULL,
+    CONSTRAINT plan_snapshot_outcome_funded_month_check CHECK ((EXTRACT(day FROM funded_month) = (1)::numeric)),
+    CONSTRAINT plan_snapshot_outcome_spent_month_check CHECK ((EXTRACT(day FROM spent_month) = (1)::numeric))
 );
 
 
@@ -691,6 +1021,84 @@ CREATE TABLE transactions.planned_cost_price (
 
 
 --
+-- Name: registered_limit; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.registered_limit (
+    user_id bigint NOT NULL,
+    year integer NOT NULL,
+    amount numeric(12,2) NOT NULL,
+    confidence character varying DEFAULT 'confirmed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    CONSTRAINT registered_limit_amount_check CHECK ((amount >= (0)::numeric)),
+    CONSTRAINT registered_limit_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[]))),
+    CONSTRAINT registered_limit_year_check CHECK (((year >= 2000) AND (year <= 2200)))
+);
+
+
+--
+-- Name: registered_room; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.registered_room (
+    user_id bigint NOT NULL,
+    as_of date NOT NULL,
+    amount numeric(12,2) NOT NULL,
+    withdrawn_this_year numeric(12,2) DEFAULT 0 NOT NULL,
+    confidence character varying DEFAULT 'confirmed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    CONSTRAINT registered_room_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[]))),
+    CONSTRAINT registered_room_withdrawn_this_year_check CHECK ((withdrawn_this_year >= (0)::numeric))
+);
+
+
+--
+-- Name: salary_rate; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.salary_rate (
+    income_source_id bigint NOT NULL,
+    effective_on date NOT NULL,
+    annual numeric(12,2) NOT NULL,
+    confidence character varying DEFAULT 'confirmed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    CONSTRAINT salary_rate_annual_check CHECK ((annual > (0)::numeric)),
+    CONSTRAINT salary_rate_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[])))
+);
+
+
+--
+-- Name: scenario; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.scenario (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    name character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    changes jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT scenario_changes_check CHECK ((jsonb_typeof(changes) = 'array'::text)),
+    CONSTRAINT scenario_name_check CHECK (((name)::text <> ''::text))
+);
+
+
+--
+-- Name: scenario_id_seq; Type: SEQUENCE; Schema: transactions; Owner: -
+--
+
+ALTER TABLE transactions.scenario ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME transactions.scenario_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: schema_migrations; Type: TABLE; Schema: transactions; Owner: -
 --
 
@@ -726,6 +1134,102 @@ ALTER TABLE transactions.set_aside_rule ALTER COLUMN id ADD GENERATED ALWAYS AS 
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
+);
+
+
+--
+-- Name: spending_rise; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.spending_rise (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    category_id bigint,
+    anniversary_month smallint NOT NULL,
+    first_year integer NOT NULL,
+    CONSTRAINT spending_rise_anniversary_month_check CHECK (((anniversary_month >= 1) AND (anniversary_month <= 12))),
+    CONSTRAINT spending_rise_first_year_check CHECK (((first_year >= 2000) AND (first_year <= 2200)))
+);
+
+
+--
+-- Name: spending_rise_id_seq; Type: SEQUENCE; Schema: transactions; Owner: -
+--
+
+ALTER TABLE transactions.spending_rise ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME transactions.spending_rise_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: spending_rise_rate; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.spending_rise_rate (
+    spending_rise_id bigint NOT NULL,
+    from_year integer NOT NULL,
+    percent numeric(6,3) NOT NULL,
+    confidence character varying DEFAULT 'assumed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    CONSTRAINT spending_rise_rate_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[]))),
+    CONSTRAINT spending_rise_rate_from_year_check CHECK (((from_year >= 2000) AND (from_year <= 2200))),
+    CONSTRAINT spending_rise_rate_percent_check CHECK (((percent >= ('-50'::integer)::numeric) AND (percent <= (100)::numeric)))
+);
+
+
+--
+-- Name: tax_bracket; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.tax_bracket (
+    year integer NOT NULL,
+    schedule character varying NOT NULL,
+    threshold numeric(12,2) NOT NULL,
+    rate numeric(7,5) NOT NULL,
+    frozen boolean DEFAULT false NOT NULL,
+    CONSTRAINT tax_bracket_schedule_check CHECK (((schedule)::text = ANY ((ARRAY['federal'::character varying, 'provincial'::character varying, 'surtax'::character varying])::text[])))
+);
+
+
+--
+-- Name: tax_health_premium; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.tax_health_premium (
+    year integer NOT NULL,
+    over_income numeric(12,2) NOT NULL,
+    base numeric(12,2) NOT NULL,
+    rate numeric(7,5) NOT NULL,
+    maximum numeric(12,2) NOT NULL
+);
+
+
+--
+-- Name: tax_year; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.tax_year (
+    year integer NOT NULL,
+    cpp_rate numeric(7,5) NOT NULL,
+    cpp_base_rate numeric(7,5) NOT NULL,
+    cpp_exemption numeric(12,2) NOT NULL,
+    cpp_maximum numeric(12,2) NOT NULL,
+    ympe numeric(12,2) NOT NULL,
+    cpp2_rate numeric(7,5) NOT NULL,
+    cpp2_maximum numeric(12,2) NOT NULL,
+    yampe numeric(12,2) NOT NULL,
+    ei_rate numeric(7,5) NOT NULL,
+    ei_maximum numeric(12,2) NOT NULL,
+    ei_insurable numeric(12,2) NOT NULL,
+    employment_amount numeric(12,2) NOT NULL,
+    federal_basic_amount numeric(12,2) NOT NULL,
+    provincial_basic_amount numeric(12,2) NOT NULL,
+    source_url text NOT NULL
 );
 
 
@@ -928,6 +1432,41 @@ ALTER TABLE transactions.users ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY 
 
 
 --
+-- Name: yearly_refund; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.yearly_refund (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    name character varying NOT NULL,
+    month smallint NOT NULL,
+    amount numeric(12,2) NOT NULL,
+    phase_out numeric(12,2),
+    confidence character varying DEFAULT 'assumed'::character varying NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    CONSTRAINT yearly_refund_amount_check CHECK ((amount >= (0)::numeric)),
+    CONSTRAINT yearly_refund_confidence_check CHECK (((confidence)::text = ANY ((ARRAY['confirmed'::character varying, 'assumed'::character varying, 'rough'::character varying])::text[]))),
+    CONSTRAINT yearly_refund_month_check CHECK (((month >= 1) AND (month <= 12))),
+    CONSTRAINT yearly_refund_name_check CHECK (((name)::text <> ''::text)),
+    CONSTRAINT yearly_refund_phase_out_check CHECK ((phase_out > (0)::numeric))
+);
+
+
+--
+-- Name: yearly_refund_id_seq; Type: SEQUENCE; Schema: transactions; Owner: -
+--
+
+ALTER TABLE transactions.yearly_refund ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME transactions.yearly_refund_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: account_adjustment account_adjustment_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1048,6 +1587,54 @@ ALTER TABLE ONLY transactions.category
 
 
 --
+-- Name: goal_earmark goal_earmark_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal_earmark
+    ADD CONSTRAINT goal_earmark_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: goal_follow_cost goal_follow_cost_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal_follow_cost
+    ADD CONSTRAINT goal_follow_cost_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: goal_part goal_part_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal_part
+    ADD CONSTRAINT goal_part_pkey PRIMARY KEY (goal_id, "position");
+
+
+--
+-- Name: goal goal_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal
+    ADD CONSTRAINT goal_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: goal_prerequisite goal_prerequisite_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal_prerequisite
+    ADD CONSTRAINT goal_prerequisite_pkey PRIMARY KEY (goal_id, planned_cost_id);
+
+
+--
+-- Name: goal goal_user_id_id_key; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal
+    ADD CONSTRAINT goal_user_id_id_key UNIQUE (user_id, id);
+
+
+--
 -- Name: household household_guild_id_key; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1104,6 +1691,22 @@ ALTER TABLE ONLY transactions.llm_session
 
 
 --
+-- Name: match_tier match_tier_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.match_tier
+    ADD CONSTRAINT match_tier_pkey PRIMARY KEY (income_source_id, up_to_percent);
+
+
+--
+-- Name: pay_deduction pay_deduction_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.pay_deduction
+    ADD CONSTRAINT pay_deduction_pkey PRIMARY KEY (income_source_id, name);
+
+
+--
 -- Name: paycheque paycheque_income_source_id_pay_on_key; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1125,6 +1728,70 @@ ALTER TABLE ONLY transactions.paycheque
 
 ALTER TABLE ONLY transactions.paycheque
     ADD CONSTRAINT paycheque_set_aside_transfer_id_key UNIQUE (set_aside_transfer_id);
+
+
+--
+-- Name: payroll payroll_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.payroll
+    ADD CONSTRAINT payroll_pkey PRIMARY KEY (income_source_id);
+
+
+--
+-- Name: payroll_year_to_date payroll_year_to_date_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.payroll_year_to_date
+    ADD CONSTRAINT payroll_year_to_date_pkey PRIMARY KEY (income_source_id, through_on);
+
+
+--
+-- Name: plan_assumption plan_assumption_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_assumption
+    ADD CONSTRAINT plan_assumption_pkey PRIMARY KEY (user_id, name);
+
+
+--
+-- Name: plan_correction_off plan_correction_off_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_correction_off
+    ADD CONSTRAINT plan_correction_off_pkey PRIMARY KEY (user_id, name);
+
+
+--
+-- Name: plan_snapshot_goal plan_snapshot_goal_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_snapshot_goal
+    ADD CONSTRAINT plan_snapshot_goal_pkey PRIMARY KEY (plan_snapshot_id, month, goal_id);
+
+
+--
+-- Name: plan_snapshot_month plan_snapshot_month_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_snapshot_month
+    ADD CONSTRAINT plan_snapshot_month_pkey PRIMARY KEY (plan_snapshot_id, month);
+
+
+--
+-- Name: plan_snapshot_outcome plan_snapshot_outcome_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_snapshot_outcome
+    ADD CONSTRAINT plan_snapshot_outcome_pkey PRIMARY KEY (plan_snapshot_id, goal_id);
+
+
+--
+-- Name: plan_snapshot plan_snapshot_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_snapshot
+    ADD CONSTRAINT plan_snapshot_pkey PRIMARY KEY (id);
 
 
 --
@@ -1168,6 +1835,38 @@ ALTER TABLE ONLY transactions.planned_cost_price
 
 
 --
+-- Name: registered_limit registered_limit_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.registered_limit
+    ADD CONSTRAINT registered_limit_pkey PRIMARY KEY (user_id, year);
+
+
+--
+-- Name: registered_room registered_room_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.registered_room
+    ADD CONSTRAINT registered_room_pkey PRIMARY KEY (user_id, as_of);
+
+
+--
+-- Name: salary_rate salary_rate_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.salary_rate
+    ADD CONSTRAINT salary_rate_pkey PRIMARY KEY (income_source_id, effective_on);
+
+
+--
+-- Name: scenario scenario_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.scenario
+    ADD CONSTRAINT scenario_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: schema_migrations schema_migrations_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1181,6 +1880,46 @@ ALTER TABLE ONLY transactions.schema_migrations
 
 ALTER TABLE ONLY transactions.set_aside_rule
     ADD CONSTRAINT set_aside_rule_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: spending_rise spending_rise_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.spending_rise
+    ADD CONSTRAINT spending_rise_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: spending_rise_rate spending_rise_rate_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.spending_rise_rate
+    ADD CONSTRAINT spending_rise_rate_pkey PRIMARY KEY (spending_rise_id, from_year);
+
+
+--
+-- Name: tax_bracket tax_bracket_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.tax_bracket
+    ADD CONSTRAINT tax_bracket_pkey PRIMARY KEY (year, schedule, threshold);
+
+
+--
+-- Name: tax_health_premium tax_health_premium_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.tax_health_premium
+    ADD CONSTRAINT tax_health_premium_pkey PRIMARY KEY (year, over_income);
+
+
+--
+-- Name: tax_year tax_year_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.tax_year
+    ADD CONSTRAINT tax_year_pkey PRIMARY KEY (year);
 
 
 --
@@ -1221,6 +1960,14 @@ ALTER TABLE ONLY transactions.users
 
 ALTER TABLE ONLY transactions.users
     ADD CONSTRAINT users_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: yearly_refund yearly_refund_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.yearly_refund
+    ADD CONSTRAINT yearly_refund_pkey PRIMARY KEY (id);
 
 
 --
@@ -1329,6 +2076,27 @@ CREATE INDEX idx_category_is_active ON transactions.category USING btree (is_act
 
 
 --
+-- Name: idx_goal_earmark_goal; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE INDEX idx_goal_earmark_goal ON transactions.goal_earmark USING btree (goal_id, effective_on);
+
+
+--
+-- Name: idx_goal_follow_cost_name; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_goal_follow_cost_name ON transactions.goal_follow_cost USING btree (goal_id, lower((name)::text));
+
+
+--
+-- Name: idx_goal_name; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_goal_name ON transactions.goal USING btree (user_id, lower((name)::text)) WHERE ((status)::text <> 'done'::text);
+
+
+--
 -- Name: idx_household_guild_id; Type: INDEX; Schema: transactions; Owner: -
 --
 
@@ -1385,10 +2153,45 @@ CREATE INDEX idx_llm_session_user_id ON transactions.llm_session USING btree (us
 
 
 --
+-- Name: idx_plan_snapshot_before_change; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_plan_snapshot_before_change ON transactions.plan_snapshot USING btree (user_id, taken_on) WHERE ((origin)::text = 'before_change'::text);
+
+
+--
+-- Name: idx_plan_snapshot_monthly; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_plan_snapshot_monthly ON transactions.plan_snapshot USING btree (user_id, (((EXTRACT(year FROM taken_on) * (12)::numeric) + EXTRACT(month FROM taken_on)))) WHERE ((origin)::text = 'monthly'::text);
+
+
+--
+-- Name: idx_plan_snapshot_user; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE INDEX idx_plan_snapshot_user ON transactions.plan_snapshot USING btree (user_id, taken_on DESC, id DESC);
+
+
+--
 -- Name: idx_planned_cost_open_name; Type: INDEX; Schema: transactions; Owner: -
 --
 
 CREATE UNIQUE INDEX idx_planned_cost_open_name ON transactions.planned_cost USING btree (user_id, lower((name)::text)) WHERE (ends_on IS NULL);
+
+
+--
+-- Name: idx_scenario_name; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_scenario_name ON transactions.scenario USING btree (user_id, lower((name)::text));
+
+
+--
+-- Name: idx_spending_rise_category; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_spending_rise_category ON transactions.spending_rise USING btree (user_id, COALESCE(category_id, (0)::bigint));
 
 
 --
@@ -1469,6 +2272,13 @@ CREATE UNIQUE INDEX idx_users_whatsapp_id_unique_not_null ON transactions.users 
 
 
 --
+-- Name: idx_yearly_refund_name; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_yearly_refund_name ON transactions.yearly_refund USING btree (user_id, lower((name)::text));
+
+
+--
 -- Name: account_reading account_reading_no_update; Type: TRIGGER; Schema: transactions; Owner: -
 --
 
@@ -1487,6 +2297,13 @@ CREATE TRIGGER budget_change_no_rewrite BEFORE DELETE OR UPDATE ON transactions.
 --
 
 CREATE TRIGGER budget_change_no_truncate BEFORE TRUNCATE ON transactions.budget_change FOR EACH STATEMENT EXECUTE FUNCTION transactions.budget_change_is_append_only();
+
+
+--
+-- Name: goal_earmark goal_earmark_no_update; Type: TRIGGER; Schema: transactions; Owner: -
+--
+
+CREATE TRIGGER goal_earmark_no_update BEFORE UPDATE ON transactions.goal_earmark FOR EACH ROW EXECUTE FUNCTION transactions.cash_history_is_append_only();
 
 
 --
@@ -1609,6 +2426,70 @@ ALTER TABLE ONLY transactions.cash_settings
 
 
 --
+-- Name: goal_earmark goal_earmark_goal_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal_earmark
+    ADD CONSTRAINT goal_earmark_goal_id_fkey FOREIGN KEY (goal_id) REFERENCES transactions.goal(id);
+
+
+--
+-- Name: goal_follow_cost goal_follow_cost_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal_follow_cost
+    ADD CONSTRAINT goal_follow_cost_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
+
+
+--
+-- Name: goal_follow_cost goal_follow_cost_user_id_goal_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal_follow_cost
+    ADD CONSTRAINT goal_follow_cost_user_id_goal_id_fkey FOREIGN KEY (user_id, goal_id) REFERENCES transactions.goal(user_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: goal_part goal_part_goal_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal_part
+    ADD CONSTRAINT goal_part_goal_id_fkey FOREIGN KEY (goal_id) REFERENCES transactions.goal(id) ON DELETE CASCADE;
+
+
+--
+-- Name: goal_prerequisite goal_prerequisite_goal_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal_prerequisite
+    ADD CONSTRAINT goal_prerequisite_goal_id_fkey FOREIGN KEY (goal_id) REFERENCES transactions.goal(id) ON DELETE CASCADE;
+
+
+--
+-- Name: goal_prerequisite goal_prerequisite_planned_cost_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal_prerequisite
+    ADD CONSTRAINT goal_prerequisite_planned_cost_id_fkey FOREIGN KEY (planned_cost_id) REFERENCES transactions.planned_cost(id) ON DELETE CASCADE;
+
+
+--
+-- Name: goal goal_user_id_account_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal
+    ADD CONSTRAINT goal_user_id_account_id_fkey FOREIGN KEY (user_id, account_id) REFERENCES transactions.account(user_id, id);
+
+
+--
+-- Name: goal goal_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.goal
+    ADD CONSTRAINT goal_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
+
+
+--
 -- Name: household_user household_user_household_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1665,6 +2546,22 @@ ALTER TABLE ONLY transactions.llm_session
 
 
 --
+-- Name: match_tier match_tier_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.match_tier
+    ADD CONSTRAINT match_tier_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.payroll(income_source_id) ON DELETE CASCADE;
+
+
+--
+-- Name: pay_deduction pay_deduction_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.pay_deduction
+    ADD CONSTRAINT pay_deduction_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.payroll(income_source_id) ON DELETE CASCADE;
+
+
+--
 -- Name: paycheque paycheque_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1678,6 +2575,78 @@ ALTER TABLE ONLY transactions.paycheque
 
 ALTER TABLE ONLY transactions.paycheque
     ADD CONSTRAINT paycheque_set_aside_transfer_id_fkey FOREIGN KEY (set_aside_transfer_id) REFERENCES transactions.account_transfer(id) ON DELETE SET NULL;
+
+
+--
+-- Name: payroll payroll_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.payroll
+    ADD CONSTRAINT payroll_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.income_source(id) ON DELETE CASCADE;
+
+
+--
+-- Name: payroll payroll_shared_household_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.payroll
+    ADD CONSTRAINT payroll_shared_household_id_fkey FOREIGN KEY (shared_household_id) REFERENCES transactions.household(id);
+
+
+--
+-- Name: payroll_year_to_date payroll_year_to_date_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.payroll_year_to_date
+    ADD CONSTRAINT payroll_year_to_date_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.payroll(income_source_id) ON DELETE CASCADE;
+
+
+--
+-- Name: plan_assumption plan_assumption_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_assumption
+    ADD CONSTRAINT plan_assumption_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
+
+
+--
+-- Name: plan_correction_off plan_correction_off_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_correction_off
+    ADD CONSTRAINT plan_correction_off_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
+
+
+--
+-- Name: plan_snapshot_goal plan_snapshot_goal_plan_snapshot_id_month_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_snapshot_goal
+    ADD CONSTRAINT plan_snapshot_goal_plan_snapshot_id_month_fkey FOREIGN KEY (plan_snapshot_id, month) REFERENCES transactions.plan_snapshot_month(plan_snapshot_id, month) ON DELETE CASCADE;
+
+
+--
+-- Name: plan_snapshot_month plan_snapshot_month_plan_snapshot_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_snapshot_month
+    ADD CONSTRAINT plan_snapshot_month_plan_snapshot_id_fkey FOREIGN KEY (plan_snapshot_id) REFERENCES transactions.plan_snapshot(id) ON DELETE CASCADE;
+
+
+--
+-- Name: plan_snapshot_outcome plan_snapshot_outcome_plan_snapshot_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_snapshot_outcome
+    ADD CONSTRAINT plan_snapshot_outcome_plan_snapshot_id_fkey FOREIGN KEY (plan_snapshot_id) REFERENCES transactions.plan_snapshot(id) ON DELETE CASCADE;
+
+
+--
+-- Name: plan_snapshot plan_snapshot_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.plan_snapshot
+    ADD CONSTRAINT plan_snapshot_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
 
 
 --
@@ -1753,11 +2722,83 @@ ALTER TABLE ONLY transactions.planned_cost
 
 
 --
+-- Name: registered_limit registered_limit_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.registered_limit
+    ADD CONSTRAINT registered_limit_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
+
+
+--
+-- Name: registered_room registered_room_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.registered_room
+    ADD CONSTRAINT registered_room_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
+
+
+--
+-- Name: salary_rate salary_rate_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.salary_rate
+    ADD CONSTRAINT salary_rate_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.payroll(income_source_id) ON DELETE CASCADE;
+
+
+--
+-- Name: scenario scenario_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.scenario
+    ADD CONSTRAINT scenario_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
+
+
+--
 -- Name: set_aside_rule set_aside_rule_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
 ALTER TABLE ONLY transactions.set_aside_rule
     ADD CONSTRAINT set_aside_rule_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.income_source(id) ON DELETE CASCADE;
+
+
+--
+-- Name: spending_rise spending_rise_category_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.spending_rise
+    ADD CONSTRAINT spending_rise_category_id_fkey FOREIGN KEY (category_id) REFERENCES transactions.category(id);
+
+
+--
+-- Name: spending_rise_rate spending_rise_rate_spending_rise_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.spending_rise_rate
+    ADD CONSTRAINT spending_rise_rate_spending_rise_id_fkey FOREIGN KEY (spending_rise_id) REFERENCES transactions.spending_rise(id) ON DELETE CASCADE;
+
+
+--
+-- Name: spending_rise spending_rise_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.spending_rise
+    ADD CONSTRAINT spending_rise_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
+
+
+--
+-- Name: tax_bracket tax_bracket_year_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.tax_bracket
+    ADD CONSTRAINT tax_bracket_year_fkey FOREIGN KEY (year) REFERENCES transactions.tax_year(year) ON DELETE CASCADE;
+
+
+--
+-- Name: tax_health_premium tax_health_premium_year_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.tax_health_premium
+    ADD CONSTRAINT tax_health_premium_year_fkey FOREIGN KEY (year) REFERENCES transactions.tax_year(year) ON DELETE CASCADE;
 
 
 --
@@ -1809,6 +2850,14 @@ ALTER TABLE ONLY transactions.transaction
 
 
 --
+-- Name: yearly_refund yearly_refund_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.yearly_refund
+    ADD CONSTRAINT yearly_refund_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
+
+
+--
 -- PostgreSQL database dump complete
 --
 
@@ -1826,4 +2875,5 @@ INSERT INTO transactions.schema_migrations (version) VALUES
     ('20260508000000'),
     ('20260510000000'),
     ('20261224010000'),
-    ('20261224020000');
+    ('20261224020000'),
+    ('20261224030000');

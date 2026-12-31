@@ -140,6 +140,7 @@ func TestCompositionExecutesEveryFeatureFlow(t *testing.T) {
 		categoryServiceStub{calls: &categoryCalls},
 		budgetServiceStub{calls: &budgetCalls},
 		nil,
+		nil,
 	)
 	if err != nil {
 		t.Fatal(err)
