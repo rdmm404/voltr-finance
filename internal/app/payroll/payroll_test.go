@@ -63,3 +63,14 @@ func TestAnotherGross(t *testing.T) {
 		t.Fatalf("%+v %+v", after[14], plain[14])
 	}
 }
+
+func TestTheFederalBasicAmountShrinks(t *testing.T) {
+	for income, want := range map[float64]float64{100000: 16452, 181440: 16452, 219961: 15640.5, 258482: 14829, 400000: 14829} {
+		if got := years[2026].federal.personal(income); got != want {
+			t.Errorf("%.0f: %.2f, want %.2f", income, got, want)
+		}
+	}
+	if got := years[2026].provincial.personal(400000); got != 12989 {
+		t.Errorf("provincial: %.2f", got)
+	}
+}

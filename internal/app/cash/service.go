@@ -161,7 +161,7 @@ func (s *Service) AddAccount(ctx context.Context, userID int64, input AccountInp
 	if err := validPaymentDay(account); err != nil {
 		return Account{}, err
 	}
-	err = s.atomically(ctx, func(repo Repository) error {
+	err = s.changing(ctx, userID, AccountRows, func(repo Repository) error {
 		items, err := repo.ListAccounts(ctx, userID)
 		if err != nil {
 			return err
@@ -1336,6 +1336,9 @@ func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, ed
 				cost.Kind = Bill
 			}
 		}
+		if before.Repeats() && !cost.Repeats() {
+			cost.AmountCents, cost.Prices = before.PriceOn(s.today()), nil
+		}
 		if edit.AmountCents.Present() && edit.AmountCents.Value() != nil {
 			if err := s.reprice(ctx, repo, userID, &cost, *edit.AmountCents.Value(), edit.PriceFrom); err != nil {
 				return err
@@ -1400,8 +1403,8 @@ func (s *Service) reprice(ctx context.Context, repo Repository, userID int64, co
 		c := newCalculation(snapshot, s.now())
 		c.match()
 		from = s.today()
-		if next, o, ok := c.next(*cost, s.today().MonthStart()); ok {
-			from = min(next, o.DueOn)
+		if next, ok := c.next(*cost, s.today().MonthStart()); ok {
+			from = min(next.on, next.dueOn)
 		}
 	}
 	if !from.Valid() {
@@ -1549,16 +1552,22 @@ func (s *Service) LinkTransactions(ctx context.Context, userID int64, ref Ref, d
 				o.Payments = append(o.Payments, id)
 			}
 		}
-		if link.Close && len(o.Payments) == 0 {
-			// What was recognised by name is what a person closes it with.
+		if link.Close {
+			// A person closes it with what is still there of what paid it, or was
+			// recognised by name.
 			items, err := s.dues(ctx, repo, userID, []PlannedCost{cost}, max(dueOn, o.MovedTo))
 			if err != nil {
 				return err
 			}
-			for _, item := range items {
-				if item.DueOn == dueOn {
-					o.Payments = item.TransactionIDs
-				}
+			var there []int64
+			if i := slices.IndexFunc(items, func(item CostItem) bool { return item.DueOn == dueOn }); i >= 0 {
+				there = items[i].TransactionIDs
+			}
+			o.Payments = slices.DeleteFunc(o.Payments, func(id int64) bool {
+				return !slices.Contains(there, id) && !slices.Contains(link.TransactionIDs, id)
+			})
+			if len(o.Payments) == 0 {
+				o.Payments = there
 			}
 			if len(o.Payments) == 0 {
 				return apperrors.Validation("nothing has paid it yet: link the transaction that did, or skip it if someone else paid")

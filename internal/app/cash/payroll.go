@@ -2,6 +2,7 @@ package cash
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strings"
 
@@ -124,7 +125,7 @@ func (p Payroll) valid() error {
 	if p.RetirementPercent < 0 || p.RetirementPercent > 100 {
 		return apperrors.Validation("the retirement percent is from 0 to 100")
 	}
-	if p.WithholdingScale <= 0 || p.WithholdingScale >= 10 {
+	if math.Round(p.WithholdingScale*1e6) <= 0 || p.WithholdingScale >= 10 {
 		return apperrors.Validation("the withholding scale is a positive number near 1")
 	}
 	if p.RetirementFrom != "" && !p.RetirementFrom.Valid() {
@@ -145,7 +146,7 @@ func (p Payroll) valid() error {
 	}
 	floor := 0.0
 	for _, m := range p.Match {
-		if m.UpToPercent <= floor || m.UpToPercent > 100 || m.Rate < 0 || m.Rate >= 100 {
+		if math.Round(m.UpToPercent*100) <= math.Round(floor*100) || m.UpToPercent > 100 || m.Rate < 0 || m.Rate >= 100 {
 			return apperrors.Validation("match tiers go up in percent, each with a rate that is not negative")
 		}
 		floor = m.UpToPercent

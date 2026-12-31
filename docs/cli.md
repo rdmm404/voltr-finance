@@ -482,6 +482,9 @@ A warning leaves the figures in place. Those that a command can settle carry a
 - `partly_paid`: some of a payment is in and the rest is still held. Link the
   rest, or `link --close` if nothing more is coming.
 - `pockets_hold_too_much`: more is assigned to pockets than their account holds.
+  Costs count only on what the account has.
+- `pocket_overdrawn`: more left a pocket than was in it. The rest of its account
+  is short by that much.
 - `overdue_cost`, `pay_waiting`, `pay_may_have_landed`, `taken_as_in_opening`,
   `same_day_as_opening`, `savings_check_due`: the message says what is uncertain.
 
@@ -679,7 +682,7 @@ about right.
 ### Saving ahead
 
 A one-off cost, and a bill that comes rarely, is saved for a share a month: from
-the month it was added, or the one the bill was last due in, until the month
+the month it was added, or the one the bill is due in before that, until the month
 before it is due. A cost due the next month is saved for whole. `savedForBills`
 has the `target` for today and where it is.
 
@@ -689,7 +692,8 @@ Where the money is depends on what pays the cost:
   spend is lower by the target.
 - A savings account or a pocket (`--from-account`): what is in it counts first,
   for the earliest cost when several share it. Chequing holds only the rest, until
-  it is moved. `suggestedTransfers` says how much, never more than chequing can
+  it is moved. What it pays by the horizon has to be there in full, saved for or
+  not. `suggestedTransfers` says how much, never more than chequing can
   spare before the next pay.
 
 `postpone` puts off this month's share, and next month catches up. `--spread`

@@ -461,7 +461,7 @@ func TestCase08EarlyRent(t *testing.T) {
 			wantWarning(t, w.position("2027-01-02"), CodePartlyPaid)
 		})
 		t.Run("closed early", func(t *testing.T) {
-			w.Costs[0].Occurrences[0].Status = Paid
+			w.Costs[0].Occurrences[0].Status, w.Costs[0].Occurrences[0].Payments = Paid, []int64{first}
 			p := w.position("2027-01-02")
 			// The 800 is still January's rent money: a budget is not cut by a bill.
 			wantOK(t, p, before-1200-800-january, free)

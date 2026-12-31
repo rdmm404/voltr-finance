@@ -43,6 +43,9 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 			`DELETE FROM paycheque WHERE income_source_id IN (SELECT id FROM income_source WHERE user_id=$1)`,
 			`DELETE FROM income_source WHERE user_id=$1`,
 			`DELETE FROM cash_settings WHERE user_id=$1`,
+			`DELETE FROM account_reading WHERE account_id IN (SELECT id FROM account WHERE user_id=$1)`,
+			`DELETE FROM account WHERE user_id=$1 AND parent_account_id IS NOT NULL`,
+			`DELETE FROM account WHERE user_id=$1`,
 			`DELETE FROM users WHERE id=$1`,
 		} {
 			if _, err := pool.Exec(ctx, sql, userID); err != nil {
@@ -123,6 +126,45 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 		ok(err)
 		if settings.HorizonDays != horizon || settings.MaxAgeDays != age {
 			t.Fatalf("round %d lost a setting: %+v", i, settings)
+		}
+	}
+
+	// Closed with a payment that is deleted later, it is open again until someone
+	// closes it with what is left.
+	status := func() appcash.OccurrenceStatus {
+		t.Helper()
+		items, err := service.Dues(ctx, userID, &costRef, today)
+		ok(err)
+		return items[0].Status
+	}
+	closing := appcash.Link{Close: true}
+	ok(service.LinkTransactions(ctx, userID, costRef, due, closing))
+	if _, err := pool.Exec(ctx, `UPDATE transaction SET deleted_at=now(), deleted_by_user_id=$2, delete_reason='test' WHERE id=$1`, payments[0], userID); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got != appcash.Expected {
+		t.Fatalf("a payment is gone and it is still %s", got)
+	}
+	ok(service.LinkTransactions(ctx, userID, costRef, due, closing))
+	if got := status(); got != appcash.Paid {
+		t.Fatalf("closed again, it is %s", got)
+	}
+
+	// A pocket is not added to an account that is being closed.
+	zero := int64(0)
+	for i := range 20 {
+		name := fmt.Sprintf("Savings %d", i)
+		_, err := service.AddAccount(ctx, userID, appcash.AccountInput{Name: name, Kind: appcash.Savings, OpeningCents: &zero})
+		ok(err)
+		var added, closed error
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			_, added = service.AddAccount(ctx, userID, appcash.AccountInput{Name: "Pocket " + name, PocketOf: &appcash.Ref{Name: name}})
+		})
+		wg.Go(func() { closed = service.CloseAccount(ctx, userID, appcash.Ref{Name: name}, today) })
+		wg.Wait()
+		if (added == nil) == (closed == nil) {
+			t.Fatalf("round %d: adding a pocket: %v, closing its account: %v", i, added, closed)
 		}
 	}
 }

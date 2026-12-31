@@ -237,3 +237,193 @@ func TestTheBreakdownNamesEveryPart(t *testing.T) {
 		t.Fatalf("total %d: %+v", total, p.Breakdown)
 	}
 }
+
+func (w *world) free(t *testing.T) int64 {
+	t.Helper()
+	p := w.position("2026-12-22")
+	if p.FreeCents == nil {
+		t.Fatalf("no figure: %+v", p.Reasons)
+	}
+	return *p.FreeCents / 100
+}
+
+// wantFree compares free to spend, in dollars, and that the list still adds up.
+func (w *world) wantFree(t *testing.T, want int64) Position {
+	t.Helper()
+	if got := w.free(t); got != want {
+		t.Fatalf("free to spend is %d, want %d", got, want)
+	}
+	p := w.position("2026-12-22")
+	var total int64
+	for _, use := range p.Breakdown {
+		total += use.AmountCents
+	}
+	if total != p.Totals.ChequingCents {
+		t.Fatalf("the list adds up to %d: %+v", total, p.Breakdown)
+	}
+	return p
+}
+
+func TestSayingMoreIsComingKeepsSaving(t *testing.T) {
+	w := tripWorld()
+	w.Costs[0].Occurrences = []Occurrence{{DueOn: "2027-10-15", Status: Open}}
+	w.wantFree(t, 4790-300)
+}
+
+func TestMovingAPostponedCostCloserSavesAllOfIt(t *testing.T) {
+	for name, saving := range map[string]Saving{
+		"waiting": {PausedFrom: "2026-12-01", PausedUntil: "2027-01-01"}, "spread": {From: "2027-01-01"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := tripWorld()
+			w.Costs[0].FirstDueOn, w.Costs[0].Saving = "2027-03-15", saving
+			w.wantFree(t, 4790)
+			w.Costs[0].Occurrences = []Occurrence{{DueOn: "2027-03-15", MovedTo: "2027-01-25", Status: Expected}}
+			if p := w.wantFree(t, 4790-3000); p.SavedForBills[0].PausedUntil != "" {
+				t.Fatalf("%+v", p.SavedForBills)
+			}
+		})
+	}
+}
+
+func TestAnOverdrawnPocketIsNoMoney(t *testing.T) {
+	w := tripWorld().inPocket(0)
+	w.spend("2026-12-21", 600, shopping, nil)
+	w.on(pocketID)
+	savings := savingsID
+	w.Costs[0].PaidFromAccountID, w.Costs[0].AmountCents, w.Costs[0].FirstDueOn = &savings, dollars(9000), "2027-01-15"
+	wantWarning(t, w.wantFree(t, 4790-600), CodePocketOverdrawn)
+
+	// What moves into an overdrawn pocket fills the hole first.
+	pocket := pocketID
+	w.Costs[0].PaidFromAccountID, w.Costs[0].AmountCents = &pocket, dollars(1000)
+	w.wantFree(t, 4790-1600)
+	w.transfer("2026-12-22", chequingID, pocketID, 1600)
+	w.wantFree(t, 4790-1600)
+}
+
+func TestPocketsHaveNoMoreThanTheirAccount(t *testing.T) {
+	w := tripWorld().inPocket(9500)
+	w.Costs[0].AmountCents, w.Costs[0].FirstDueOn = dollars(9500), "2027-01-15"
+	wantWarning(t, w.wantFree(t, 4790-500), CodePocketsOver)
+}
+
+func TestSavingsHasToHoldWhatItPaysSoon(t *testing.T) {
+	t.Run("a monthly bill", func(t *testing.T) {
+		w := tripWorld().inPocket(0)
+		w.Costs[0] = PlannedCost{ID: 1, Name: "Bill", Kind: Bill, AmountCents: dollars(500), FirstDueOn: "2026-12-24", Every: &Every{1, Months}, PaidFromAccountID: ptr(pocketID)}
+		w.wantFree(t, 4790-500)
+		w.transfer("2026-12-21", savingsID, pocketID, 500)
+		w.wantFree(t, 4790)
+	})
+	t.Run("not saved for", func(t *testing.T) {
+		w := tripWorld().inPocket(0)
+		w.Costs[0].SaveUp, w.Costs[0].FirstDueOn = ptr(false), "2026-12-24"
+		w.wantFree(t, 4790-3000)
+		w.Costs[0].FirstDueOn = "2027-03-24"
+		w.wantFree(t, 4790)
+	})
+}
+
+func TestSavingForTheNextOneStartsBeforeThisOneIsPaid(t *testing.T) {
+	w := base()
+	w.Costs = []PlannedCost{{ID: 1, Name: "Water", Kind: Bill, AmountCents: dollars(300), FirstDueOn: "2026-12-22", Every: &Every{3, Months}}}
+	w.wantFree(t, 4790-300-100)
+	paid := w.spend("2026-12-22", 300, shopping, nil)
+	w.on(chequingID)
+	w.paid(0, "2026-12-22", paid)
+	w.wantFree(t, 4790-300-100)
+}
+
+func TestACostInThisMonthsBudgetIsHeldOnce(t *testing.T) {
+	w := tripWorld()
+	w.Budgets[1].Lines = append(w.Budgets[1].Lines, budgetLine(6, "Trip", 250, 77))
+	w.Costs[0].AmountCents, w.Costs[0].FirstDueOn, w.Costs[0].CategoryID = dollars(250), "2026-12-23", ptr(int64(77))
+	w.wantFree(t, 4790-250)
+	w.Costs[0].Occurrences = []Occurrence{{DueOn: "2026-12-23", MovedTo: "2027-02-23", Status: Expected}}
+	if p := w.wantFree(t, 4790-250); slices.ContainsFunc(p.Breakdown, func(u ChequingUse) bool { return u.Kind == UseSaved }) {
+		t.Fatalf("%+v", p.Breakdown)
+	}
+}
+
+func TestATransferDoesNotSpendAPayThatIsStillComing(t *testing.T) {
+	w := tripWorld().inPocket(0)
+	w.opened("2026-12-20", 100, 0, 0)
+	w.Settings.CushionCents = 0
+	w.Sources[0].AnchorOn, w.Sources[0].Paycheques = "2026-12-22", nil
+	p := w.position("2026-12-22")
+	if len(p.Transfers) != 1 || p.Transfers[0].AmountCents != dollars(100) {
+		t.Fatalf("%+v", p.Transfers)
+	}
+}
+
+func TestNextMonthsLeftoverCountsAllThatIsDue(t *testing.T) {
+	left := func(w *world, today Date) int64 {
+		c := newCalculation(w.Snapshot, at(today, 15))
+		c.run()
+		return *c.leftNextMonth() / 100
+	}
+	t.Run("partly paid, with more coming", func(t *testing.T) {
+		w := base()
+		w.Costs = []PlannedCost{{ID: 1, Name: "Course", Kind: OneOff, AmountCents: dollars(3000), FirstDueOn: "2027-01-20", CreatedOn: "2026-12-05"}}
+		part := w.spend("2026-12-21", 100, shopping, nil)
+		w.on(chequingID)
+		o := w.paid(0, "2027-01-20", part)
+		o.Status = Expected
+		want := left(w, "2026-12-22")
+		w.Costs[0].Occurrences[0].Status = Open
+		if got := left(w, "2026-12-22"); got != want {
+			t.Fatalf("%d left with more coming, %d without", got, want)
+		}
+	})
+	t.Run("from a pocket, late in the month", func(t *testing.T) {
+		w := tripWorld().inPocket(0)
+		w.Transfers = nil
+		w.opened("2026-12-01", 5000, 500, 300)
+		w.CompleteThrough = "2026-12-02"
+		w.Costs[0].CreatedOn = "2026-12-01"
+		w.Costs[0].SaveUp = ptr(false)
+		w.Costs[0].FirstDueOn = "2027-01-05"
+		early := left(w, "2026-12-02")
+		w.Costs[0].FirstDueOn = "2027-01-28"
+		if late := left(w, "2026-12-02"); late != early {
+			t.Fatalf("%d left when it is due on the 28th, %d on the 5th", late, early)
+		}
+	})
+}
+
+func TestAPaymentOfSomeoneElsesBillIsNotMine(t *testing.T) {
+	w, h := base(), household
+	bill := PlannedCost{ID: 1, Name: "Phone", Kind: Bill, AmountCents: dollars(200), FirstDueOn: "2026-12-22", Every: &Every{1, Months}}
+	w.Costs = []PlannedCost{bill}
+	id := w.spend("2026-12-21", 200, shopping, &h)
+	w.on(chequingID).Description = "PHONE"
+	theirs := bill
+	theirs.ID, theirs.HouseholdID, theirs.Occurrences = 9, &h, []Occurrence{{DueOn: "2026-12-22", Status: Expected, Payments: []int64{id}}}
+	w.SharedCosts = []PlannedCost{theirs}
+	w.wantFree(t, 4790-200-200)
+}
+
+func TestAClosedCostWithAPaymentGoneIsOpenAgain(t *testing.T) {
+	w := base()
+	w.Costs = []PlannedCost{{ID: 1, Name: "Course", Kind: OneOff, AmountCents: dollars(2000), FirstDueOn: "2026-12-22"}}
+	most := w.spend("2026-12-21", 1900, shopping, nil)
+	w.on(chequingID)
+	rest := w.spend("2026-12-21", 50, shopping, nil)
+	w.on(chequingID)
+	w.paid(0, "2026-12-22", most, rest).Status = Paid
+	w.wantFree(t, 4790-1950)
+	w.Transactions = slices.DeleteFunc(w.Transactions, func(x Transaction) bool { return x.ID == most })
+	wantWarning(t, w.wantFree(t, 4790-2000), CodePartlyPaid)
+}
+
+func TestMoneyBackPaysNothing(t *testing.T) {
+	w := base()
+	w.Costs = []PlannedCost{{ID: 1, Name: "Power", Kind: Bill, Varies: true, AmountCents: dollars(200), FirstDueOn: "2026-12-22", Every: &Every{1, Months}}}
+	id := w.spend("2026-12-21", -20, shopping, nil)
+	w.on(chequingID)
+	w.paid(0, "2026-12-22", id)
+	if free := w.free(t); free > 4790-200+20 {
+		t.Fatalf("free to spend is %d", free)
+	}
+}

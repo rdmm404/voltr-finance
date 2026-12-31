@@ -114,7 +114,7 @@ func (c *calculation) settle() {
 	for _, a := range c.p.Accounts {
 		if a.Kind == Pocket && a.Balance != nil {
 			if parent := c.account(a.ParentID); parent != nil {
-				parent.PocketCents += a.Balance.AmountCents
+				parent.PocketCents += max(0, a.Balance.AmountCents)
 			}
 		}
 	}

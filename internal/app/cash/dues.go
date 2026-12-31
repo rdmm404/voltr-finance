@@ -13,6 +13,7 @@ type due struct {
 	budgetMonth Date     // empty when no budget plans for it
 	payer       *Account // nil when what was named is closed
 	payments    []*Transaction
+	reopened    bool // closed by a person with a transaction that is gone since
 }
 
 // left is what is still to be paid of it.
@@ -23,14 +24,55 @@ func (d *due) left() int64 { return max(d.item.AmountCents-d.item.PaidCents, 0) 
 // unless a person said that more is coming. Only transactions pay anything.
 func (d *due) settled() bool {
 	switch {
-	case len(d.payments) == 0:
+	case d.item.PaidCents <= 0:
 		return false
-	case d.o.Status == Paid:
+	case d.o.Status == Paid && !d.reopened:
 		return true
 	case d.o.Status == Open:
 		return d.left() == 0 && !d.cost.Varies
 	}
 	return d.left() == 0 || d.cost.Varies
+}
+
+// pending is a due date that is not paid or skipped, however far ahead.
+type pending struct {
+	on      Date // the day it is due, moved or not
+	dueOn   Date
+	cents   int64
+	paid    int64
+	covered int64 // held in a line of this month's budget
+}
+
+func (p pending) left() int64 { return max(0, p.cents-p.paid) }
+
+// pending lists what is still to be paid of a cost up to a day.
+func (c *calculation) pending(cost PlannedCost, to Date) []pending {
+	var out []pending
+	for _, o := range occurrences(cost, to) {
+		p := pending{on: o.DueOn, dueOn: o.DueOn, cents: amountOf(cost, o)}
+		if o.MovedTo != "" {
+			p.on = o.MovedTo
+		}
+		if d := c.dueOn(cost, o.DueOn); d != nil {
+			if d.item.Status != Expected {
+				continue
+			}
+			p.paid, p.covered = d.item.PaidCents, d.item.CoveredByBudgetCents
+		} else if o.Status == Skipped {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func (c *calculation) dueOn(cost PlannedCost, on Date) *due {
+	for _, d := range c.dues {
+		if d.cost.ID == cost.ID && d.o.DueOn == on {
+			return d
+		}
+	}
+	return nil
 }
 
 func (c *calculation) listDues() []*due {
@@ -78,12 +120,20 @@ func (c *calculation) match() {
 			}
 		}
 	}
+	for _, cost := range c.in.SharedCosts {
+		for _, o := range cost.Occurrences {
+			for _, id := range o.Payments {
+				c.elsewhere[id] = true
+			}
+		}
+	}
 	for _, d := range c.dues {
 		for i, t := range c.in.Transactions {
 			if d.o.Status != Skipped && slices.Contains(d.o.Payments, t.ID) {
 				c.take(d, &c.in.Transactions[i])
 			}
 		}
+		d.reopened = len(d.payments) < len(d.o.Payments)
 	}
 	for _, d := range c.dues {
 		if d.cost.Repeats() && d.o.Status != Skipped && !d.settled() {
@@ -101,6 +151,9 @@ func (c *calculation) match() {
 	}
 }
 
+// free reports a transaction that pays nothing yet, for anyone.
+func (c *calculation) free(t Transaction) bool { return c.pays[t.ID] == nil && !c.elsewhere[t.ID] }
+
 func (c *calculation) take(d *due, t *Transaction) {
 	d.payments, c.pays[t.ID] = append(d.payments, t), d
 	d.item.PaidCents += t.AmountCents
@@ -114,7 +167,7 @@ func (c *calculation) recognise(d *due) {
 	var whole, parts []*Transaction
 	for i := range c.in.Transactions {
 		t := &c.in.Transactions[i]
-		if c.pays[t.ID] != nil || t.AmountCents <= 0 || !c.sharesCost(*t, d.cost) || !calledIt(d.cost, *t) || distance(DateOf(t.At), d.item.Date) > matchDays {
+		if !c.free(*t) || t.AmountCents <= 0 || !c.sharesCost(*t, d.cost) || !calledIt(d.cost, *t) || distance(DateOf(t.At), d.item.Date) > matchDays {
 			continue
 		}
 		if within(t.AmountCents, d.item.AmountCents, matchPercent) {
@@ -180,7 +233,7 @@ func (c *calculation) budgetedAs(t Transaction, d *due) bool {
 // as it.
 func (c *calculation) likely(d *due) *Transaction {
 	for i, t := range c.in.Transactions {
-		if c.pays[t.ID] != nil || t.AmountCents <= 0 || (t.AuthorID != c.in.UserID && t.HouseholdID == nil) {
+		if !c.free(t) || t.AmountCents <= 0 || (t.AuthorID != c.in.UserID && t.HouseholdID == nil) {
 			continue
 		}
 		if (c.budgetedAs(t, d) && within(t.AmountCents, d.left(), matchPercent)) ||
@@ -229,7 +282,7 @@ func (c *calculation) ask(d *due) {
 			return
 		}
 		for i, x := range c.in.Transactions {
-			if c.pays[x.ID] == nil && x.AmountCents > 0 && c.sharesCost(x, d.cost) && calledIt(d.cost, x) && distance(DateOf(x.At), d.item.Date) <= matchDays {
+			if c.free(x) && x.AmountCents > 0 && c.sharesCost(x, d.cost) && calledIt(d.cost, x) && distance(DateOf(x.At), d.item.Date) <= matchDays {
 				t = &c.in.Transactions[i]
 				break
 			}
@@ -298,7 +351,7 @@ func (c *calculation) charges(cost PlannedCost) {
 		return
 	}
 	for _, t := range c.in.Transactions {
-		if on := DateOf(t.At); on > cost.EndsOn && DaysBetween(on, c.today) <= 31 && t.AmountCents > 0 && c.pays[t.ID] == nil && c.sharesCost(t, cost) && calledIt(cost, t) {
+		if on := DateOf(t.At); on > cost.EndsOn && DaysBetween(on, c.today) <= 31 && t.AmountCents > 0 && c.free(t) && c.sharesCost(t, cost) && calledIt(cost, t) {
 			c.warn(Notice{Code: CodeChargedAfterEnd, PlannedCostID: cost.ID, TransactionID: t.ID, Date: on, AmountCents: t.AmountCents},
 				"%s ended on %s but charged %s on %s", cost.Name, cost.EndsOn, money(t.AmountCents), on)
 			return

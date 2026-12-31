@@ -99,22 +99,22 @@ func Recurring(in Snapshot, now time.Time) []RecurringItem {
 				late = d
 			}
 		}
-		next, o, ok := c.next(cost, c.today)
+		next, ok := c.next(cost, c.today)
 		if ok {
-			item.NextDueOn, item.PriceCents = next, amountOf(cost, o)
+			item.NextDueOn, item.PriceCents = next.on, next.cents
 		} else {
 			item.PriceCents = cost.PriceOn(max(c.today, cost.FirstDueOn))
 		}
 		if late != nil {
 			item.DueOn, item.PaidSoFar = late.item.Date, late.item.PaidCents
 		}
-		item.State = c.state(cost, late, next, ok, item.LastPaidOn != "")
+		item.State = c.state(cost, late, next.on, ok, item.LastPaidOn != "")
 		if times, over := cost.Every.perYear(); item.State != StateEnded {
 			item.YearCents = item.PriceCents * times / over
 			item.MonthCents = item.PriceCents * times / over / 12
 		}
 		for i, saved := range c.p.SavedForBills {
-			if saved.PlannedCostID == cost.ID {
+			if saved.PlannedCostID == cost.ID && item.Saved == nil {
 				item.Saved = &c.p.SavedForBills[i]
 			}
 		}
@@ -164,27 +164,17 @@ func (c *calculation) isLate(d *due) bool {
 }
 
 // next is the first unpaid date of a cost from a day on.
-func (c *calculation) next(cost PlannedCost, from Date) (Date, Occurrence, bool) {
+func (c *calculation) next(cost PlannedCost, from Date) (pending, bool) {
 	to := Date("9999-12-31")
 	if cost.Repeats() {
 		to = max(from, cost.FirstDueOn).AddMonths(2*cost.Every.months() + 2)
 	}
-	for _, o := range occurrences(cost, to) {
-		date := o.DueOn
-		if o.MovedTo != "" {
-			date = o.MovedTo
-		}
-		status := o.Status
-		for _, d := range c.dues {
-			if d.cost.ID == cost.ID && d.o.DueOn == o.DueOn {
-				status = d.item.Status
-			}
-		}
-		if date >= from && status == Expected {
-			return date, o, true
+	for _, p := range c.pending(cost, to) {
+		if p.on >= from {
+			return p, true
 		}
 	}
-	return "", Occurrence{}, false
+	return pending{}, false
 }
 
 // ---- suggestions ----

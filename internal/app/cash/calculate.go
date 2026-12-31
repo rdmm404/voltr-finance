@@ -62,7 +62,8 @@ type calculation struct {
 	pays  map[int64]*due    // the cost each transaction pays, for those that do
 	moves map[int64][]entry // by account
 
-	months map[int64]Date // the budget month of each transaction linked to a cost
+	months    map[int64]Date // the budget month of each transaction linked to a cost
+	elsewhere map[int64]bool // the transactions linked to someone else's cost
 
 	lines  []*line
 	events []movement // projected
@@ -83,7 +84,7 @@ type movement struct {
 
 func newCalculation(in Snapshot, now time.Time) *calculation {
 	today := DateOf(now)
-	c := &calculation{in: in, now: now, today: today, monthEnd: today.MonthEnd(), pays: map[int64]*due{}, months: map[int64]Date{}}
+	c := &calculation{in: in, now: now, today: today, monthEnd: today.MonthEnd(), pays: map[int64]*due{}, months: map[int64]Date{}, elsewhere: map[int64]bool{}}
 	c.horizon = max(c.monthEnd, today.AddDays(in.Settings.HorizonDays))
 	c.until = max(c.horizon, today.AddDays(projectionDays-1))
 	c.p = Position{
@@ -124,7 +125,12 @@ func (c *calculation) accounts() {
 		about := Notice{AccountID: a.ID}
 		hasChequing = hasChequing || a.Kind == Chequing
 		if a.Kind == Pocket {
-			continue // in its account
+			// Its money is in its account.
+			if a.Balance != nil && a.Balance.AmountCents < 0 {
+				about.Code, about.AmountCents = CodePocketOverdrawn, -a.Balance.AmountCents
+				c.warn(about, "%s more left %s than was in it: move that much into it", money(-a.Balance.AmountCents), a.Name)
+			}
+			continue
 		}
 		if a.Balance == nil {
 			if a.spends() {

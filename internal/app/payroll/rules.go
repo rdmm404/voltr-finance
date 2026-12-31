@@ -25,7 +25,18 @@ type rules struct {
 
 type schedule struct {
 	basic    float64 // the basic personal amount
+	least    float64 // what is left of it above the last bracket; zero is all
 	brackets []bracket
+}
+
+// personal is the basic personal amount of an income. The federal one shrinks
+// evenly over the next to last bracket.
+func (s schedule) personal(income float64) float64 {
+	if s.least == 0 {
+		return s.basic
+	}
+	from, to := s.brackets[len(s.brackets)-2].over, s.brackets[len(s.brackets)-1].over
+	return s.basic - (s.basic-s.least)*clamp((income-from)/(to-from), 1)
 }
 
 // bracket applies its rate above its threshold.
@@ -39,16 +50,16 @@ var years = map[int]rules{
 		cppRate: .0595, cppBaseRate: .0495, cppExemption: 3500, cppMaximum: 4230.45, cppCeiling: 74600,
 		cpp2Rate: .04, cpp2Maximum: 416, cpp2Ceiling: 85000,
 		eiRate: .0163, eiMaximum: 1123.07, eiCeiling: 68900, employment: 1501,
-		federal:    schedule{16452, []bracket{{0, .14}, {58523, .205}, {117045, .26}, {181440, .29}, {258482, .33}}},
-		provincial: schedule{12989, []bracket{{0, .0505}, {53891, .0915}, {107785, .1116}, {150000, .1216}, {220000, .1316}}},
+		federal:    schedule{16452, 14829, []bracket{{0, .14}, {58523, .205}, {117045, .26}, {181440, .29}, {258482, .33}}},
+		provincial: schedule{12989, 0, []bracket{{0, .0505}, {53891, .0915}, {107785, .1116}, {150000, .1216}, {220000, .1316}}},
 		surtax:     []bracket{{5818, .20}, {7446, .36}},
 	},
 	2027: {
 		cppRate: .0575, cppBaseRate: .0475, cppExemption: 3500, cppMaximum: 4209, cppCeiling: 76700,
 		cpp2Rate: .04, cpp2Maximum: 428, cpp2Ceiling: 87400,
 		eiRate: .0164, eiMaximum: 1161.12, eiCeiling: 70800, employment: 1540,
-		federal:    schedule{16879, []bracket{{0, .14}, {60044, .205}, {120088, .26}, {186157, .29}, {265203, .33}}},
-		provincial: schedule{13261, []bracket{{0, .0505}, {55023, .0915}, {110049, .1116}, {150000, .1216}, {220000, .1316}}},
+		federal:    schedule{16879, 15214, []bracket{{0, .14}, {60044, .205}, {120088, .26}, {186157, .29}, {265203, .33}}},
+		provincial: schedule{13261, 0, []bracket{{0, .0505}, {55023, .0915}, {110049, .1116}, {150000, .1216}, {220000, .1316}}},
 		surtax:     []bracket{{5940, .20}, {7603, .36}},
 	},
 }
@@ -96,7 +107,7 @@ func (r rules) incomeTax(salary, sheltered float64) float64 {
 	ei := math.Min(r.eiMaximum, r.eiRate*math.Min(salary, r.eiCeiling))
 	taxable := math.Max(0, salary-sheltered-(cpp-base)-cpp2)
 	tax := func(s schedule, extra float64) float64 {
-		return math.Max(0, progressive(taxable, s.brackets)-(s.basic+extra+base+ei)*s.brackets[0].rate)
+		return math.Max(0, progressive(taxable, s.brackets)-(s.personal(taxable)+extra+base+ei)*s.brackets[0].rate)
 	}
 	provincial := tax(r.provincial, 0)
 	total := tax(r.federal, math.Min(salary, r.employment)) + provincial + healthPremium(taxable)

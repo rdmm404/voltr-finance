@@ -111,7 +111,8 @@ type AccountState struct {
 	DifferenceCents int64 `json:"differenceCents"`
 	SinceCheck      int   `json:"transactionsSinceCheck"`
 	CheckDueOn      Date  `json:"checkDueOn,omitempty"`
-	// PocketCents is the part of the balance that is in its pockets.
+	// PocketCents is the part of the balance that is in its pockets. What left a
+	// pocket that did not have it came out of the rest.
 	PocketCents int64 `json:"pocketCents,omitempty"`
 }
 
@@ -370,6 +371,7 @@ const (
 	CodePriceChanged      Code = "price_changed"
 	CodeChargedAfterEnd   Code = "charged_after_end"
 	CodePocketsOver       Code = "pockets_hold_too_much"
+	CodePocketOverdrawn   Code = "pocket_overdrawn"
 )
 
 // Notice is a reason or a warning, with whatever it is about.
@@ -447,7 +449,7 @@ type SavedBill struct {
 	AmountCents   int64  `json:"amountCents"` // what is left to pay of it
 	// TargetCents is what should be put by today. AwayCents of it is in
 	// AccountID, which pays the cost; nil is chequing. The rest, SavedCents, is
-	// held in chequing.
+	// held in chequing, with what that account is overdrawn.
 	TargetCents int64  `json:"targetCents"`
 	AwayCents   int64  `json:"awayCents"`
 	SavedCents  int64  `json:"savedCents"`
@@ -456,6 +458,16 @@ type SavedBill struct {
 	Counted bool `json:"counted"`
 	// PausedUntil is the month saving goes on, if it was postponed.
 	PausedUntil Date `json:"pausedUntil,omitempty"`
+
+	inBudget int64 // the part of SavedCents a line of this month's budget holds
+}
+
+// extra is what chequing holds for it that nothing else counts.
+func (b SavedBill) extra() int64 {
+	if b.Counted {
+		return 0
+	}
+	return b.SavedCents - b.inBudget
 }
 
 type UseKind string

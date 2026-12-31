@@ -55,10 +55,11 @@ func (s *Service) PostponeSaving(ctx context.Context, userID int64, householdIDs
 		before := newCalculation(snapshot, s.now())
 		before.run()
 		month := before.today.MonthStart()
-		on, o, ok := before.next(cost, before.today)
+		due, ok := before.next(cost, before.today)
 		if !ok {
 			return apperrors.Validation(cost.Name + " has nothing more to pay")
 		}
+		on := due.on
 		start := cost.saveStart(on)
 		switch {
 		case !before.in.Settings.Saves(cost):
@@ -69,7 +70,7 @@ func (s *Service) PostponeSaving(ctx context.Context, userID int64, householdIDs
 			return apperrors.Validation(cost.Name + " is due " + string(on) + ": this is the last month to put money by for it, so it cannot wait")
 		}
 		out = Postponed{DueOn: on, Next: month.AddMonths(1)}
-		cost.Saving = postponed(cost, month, start, on, amountOf(cost, o), change)
+		cost.Saving = postponed(cost, month, start, on, due.cents, change)
 		out.Cost = cost
 		out.Before = before.side(cost.ID, on)
 
@@ -155,23 +156,16 @@ func (c *calculation) leftNextMonth() *int64 {
 		if payer := c.account(cost.PaidFromAccountID); payer != nil && !payer.spends() {
 			continue // below, as money to be put by
 		}
-		for _, o := range occurrences(cost, end) {
-			on := o.DueOn
-			if o.MovedTo != "" {
-				on = o.MovedTo
-			}
-			if on < month || on > end || o.Status != Expected {
+		for _, p := range c.pending(cost, end) {
+			if p.on < month || p.on > end {
 				continue
 			}
-			covered := cost.CategoryID != nil && o.DueOn.AddMonths(cost.BudgetMonthOffset) == month &&
+			covered := cost.CategoryID != nil && p.dueOn.AddMonths(cost.BudgetMonthOffset) == month &&
 				slices.ContainsFunc(lines, func(l *line) bool {
 					return sameID(l.HouseholdID, cost.HouseholdID) && slices.Contains(l.categories, *cost.CategoryID)
 				})
-			if d := c.dueOn(cost, o.DueOn); !covered && (d == nil || d.item.Status == Expected) {
-				left -= amountOf(cost, o)
-				if d != nil {
-					left += d.item.PaidCents
-				}
+			if !covered {
+				left -= p.left()
 			}
 		}
 	}

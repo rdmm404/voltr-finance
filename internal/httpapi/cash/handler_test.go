@@ -214,6 +214,12 @@ func TestRecurringPayments(t *testing.T) {
 		get("/v1/cash/recurring?userId=1", 200, `"state":"due_soon","nextDueOn":"2026-03-15","nextAmount":"55.00"`, `"perMonth":"55.00","perYear":"660.00"`),
 		// A new price starts at the next unpaid date and leaves March as it is.
 		patched("/v1/cash/costs", `{"userId":1,"cost":"phone","amount":"60","priceFrom":"2026-04-01"}`, 200, `"prices":[{"startsOn":"2026-03-15","amount":"55.00"},{"startsOn":"2026-04-01","amount":"60.00"}]`),
+		post("/v1/cash/costs", `{"userId":1,"name":"Club","amount":"20","firstDueOn":"2026-03-15","every":{"count":1,"unit":"month"}}`, 201),
+		patched("/v1/cash/costs", `{"userId":1,"cost":"club","amount":"25","priceFrom":"2026-04-01"}`, 200, `"prices":[`),
+		// Paid only once from now on, it has one amount.
+		patched("/v1/cash/costs", `{"userId":1,"cost":"club","clearEvery":true,"amount":"50"}`, 200, `"kind":"one_off","amount":"50.00"`),
+		get("/v1/cash/costs/upcoming?userId=1&to=2026-04-30", 200, `"amount":"50.00"`),
+		post("/v1/cash/costs/end", `{"userId":1,"cost":"club","lastOn":"2026-03-01"}`, 200),
 		post("/v1/cash/costs", `{"userId":1,"name":"Gym","amount":"30","firstDueOn":"2026-02-20","every":{"count":1,"unit":"month"}}`, 201, `"kind":"bill"`),
 		patched("/v1/cash/costs", `{"userId":1,"cost":"gym","amount":"35","priceFrom":"2026-02-01"}`, 400, "past months keep"),
 		post("/v1/cash/costs/end", `{"userId":1,"cost":"gym","lastOn":"2026-03-01"}`, 200, `"endsOn":"2026-03-01"`),
@@ -297,6 +303,7 @@ func TestPayroll(t *testing.T) {
 		patched(path, `{"userId":1,"note":"kept out","match":[{"upToPercent":5,"rate":1},{"upToPercent":3,"rate":1}]}`, 400, "match tiers go up"),
 		patched(path, `{"userId":1,"removeSalaries":["2026-05-01"]}`, 404, "salary from 2026-05-01"),
 		patched(path, `{"userId":1,"removeSalaries":["2026-01-09","2026-04-01"]}`, 400, "yearly salary, or the take-home"),
+		patched(path, `{"userId":1,"withholdingScale":0.0000001}`, 400, "withholding scale"),
 		patched(path, `{"userId":1,"removeDeductions":["insurance"],"withholdingScale":1.1}`, 200, `"withholdingScale":1.1`, `"incomeTax":"352.02"`, `"deductions":[]`),
 		patched(path, `{"userId":1}`, 400, "at least one"),
 		// The gross of a received pay stays with it.

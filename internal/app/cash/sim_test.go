@@ -288,8 +288,7 @@ func explains(s simtest.Scenario) string {
 	for i, t := range p.Transfers {
 		in.Transfers = append(slices.Clone(in.Transfers), cash.Transfer{ID: 1<<41 + int64(i), FromAccountID: t.FromAccountID, ToAccountID: t.ToAccountID, AmountCents: t.AmountCents, At: s.Now, RecordedAt: s.Now})
 	}
-	// Savings that seem overdrawn swallow what is moved there.
-	if len(p.Transfers) == 0 || slices.ContainsFunc(p.Accounts, func(a cash.AccountState) bool { return a.Balance.AmountCents < 0 && a.Kind != cash.Card }) {
+	if len(p.Transfers) == 0 {
 		return ""
 	}
 	q := cash.Calculate(in, s.Now)
