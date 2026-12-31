@@ -10,6 +10,17 @@ Warnings:
   If it is paid, log the transaction and run: voltr-finance costs link 'Bike tax' 2026-12-15 --transaction-id ID
   If someone else paid it, or it is not due this time, run: voltr-finance costs skip 'Bike tax' 2026-12-15
 
+Where the 5000.00 in chequing is going:
+Owed on TD Visa: 500.00
+Pay still to come this month: -2500.00
+Free to spend: 1910.00
+
+Worth moving:
+300.00 from Chequing to Big trip (for Trip)
+  Once it is moved, run: voltr-finance transfers add 300.00 --from Chequing --to 'Big trip'
+40.00 from Big trip to Chequing (chequing or a card paid Hotel, Trip)
+  Once it is moved, run: voltr-finance transfers add 40.00 --from 'Big trip' --to Chequing
+
 How:
 Chequing: 5000.00 (checked 2 days ago, 3 logged since)
 + Pay still coming this month: 2500.00
@@ -19,7 +30,7 @@ Chequing: 5000.00 (checked 2 days ago, 3 logged since)
 - Left in budget lines: 410.00
 = Unbudgeted cash: 6610.00
 - Planned costs to Tue Jan 5: 2000.00
-- Saved for bills: 100.00
+- Saved for bills and costs: 100.00
 - Cushion: 1500.00
 = Left this month: 3010.00
 Lowest chequing from Thu Dec 31, less the same saved money and cushion: 1910.00 (on Thu Jan 7)

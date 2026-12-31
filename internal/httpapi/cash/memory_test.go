@@ -28,10 +28,14 @@ func (m *memory) id() int64 { m.next++; return m.next }
 
 func (m *memory) Lock(context.Context, int64, appcash.Rows) error                       { return nil }
 func (m *memory) Atomically(_ context.Context, fn func(appcash.Repository) error) error { return fn(m) }
-func (m *memory) Load(context.Context, int64, []int64, time.Time) (appcash.Snapshot, error) {
+func (m *memory) Load(ctx context.Context, userID int64, _ []int64, _ time.Time) (appcash.Snapshot, error) {
 	snapshot := appcash.Snapshot{UserID: 1, Sources: m.sources, Costs: m.costs, Settings: m.settings, Transfers: m.transfers, Transactions: m.spending}
-	for _, a := range m.accounts {
+	accounts, _ := m.ListAccounts(ctx, userID)
+	for _, a := range accounts {
 		if a.ClosedOn != "" {
+			if a.Kind == appcash.Pocket {
+				snapshot.ClosedPockets = append(snapshot.ClosedPockets, a)
+			}
 			continue
 		}
 		state := appcash.AccountState{Account: a}
@@ -45,7 +49,13 @@ func (m *memory) Load(context.Context, int64, []int64, time.Time) (appcash.Snaps
 	return snapshot, nil
 }
 func (m *memory) ListAccounts(context.Context, int64) ([]appcash.Account, error) {
-	return slices.Clone(m.accounts), nil
+	out := slices.Clone(m.accounts)
+	for i, a := range out {
+		if a.ParentID != nil {
+			out[i].Parent = out[slices.IndexFunc(out, func(v appcash.Account) bool { return v.ID == *a.ParentID })].Name
+		}
+	}
+	return out, nil
 }
 func (m *memory) InsertAccount(_ context.Context, _ int64, a appcash.Account) (appcash.Account, error) {
 	a.ID = m.id()

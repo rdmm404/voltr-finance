@@ -13,7 +13,16 @@ var kindOrder = map[appcash.AccountKind]int{appcash.Chequing: 0, appcash.Card: 1
 
 // compareAccounts is the order accounts are shown in everywhere.
 func compareAccounts(a, b appcash.Account) int {
-	return cmp.Or(cmp.Compare(kindOrder[a.Kind], kindOrder[b.Kind]), strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
+	// A pocket comes after its account.
+	rank := func(x appcash.Account) (int, string, string) {
+		if x.Kind == appcash.Pocket {
+			return kindOrder[appcash.Savings], strings.ToLower(x.Parent), strings.ToLower(x.Name)
+		}
+		return kindOrder[x.Kind], strings.ToLower(x.Name), ""
+	}
+	kindA, inA, nameA := rank(a)
+	kindB, inB, nameB := rank(b)
+	return cmp.Or(cmp.Compare(kindA, kindB), strings.Compare(inA, inB), strings.Compare(nameA, nameB))
 }
 
 // orderNotices puts the notices about accounts in account order, leaving every

@@ -39,6 +39,7 @@ type Account struct {
 	Kind       string `json:"kind"`
 	PaymentDay int    `json:"paymentDay,omitempty"` // cards; 31 is the last day of any month
 	ClosedOn   string `json:"closedOn,omitempty"`
+	PocketOf   string `json:"pocketOf,omitempty"` // the savings account a pocket is in
 }
 
 // AccountStatus is an account as it stands. Its balance is worked out from the
@@ -46,6 +47,9 @@ type Account struct {
 type AccountStatus struct {
 	Account
 	Balance *string `json:"balance"` // null is unknown, not zero; on cards, positive is owed
+	// NotAssigned is what an account with pockets holds outside them. Its balance
+	// holds both.
+	NotAssigned *string `json:"notAssigned,omitempty"`
 	// LastCheck is the last thing the bank showed: the opening balance until
 	// there is a check.
 	LastCheck      *AccountReading `json:"lastCheck,omitempty"`
@@ -75,6 +79,9 @@ type CreateAccountRequest struct {
 	PaymentDay int        `json:"paymentDay,omitempty"` // cards; the last day of the month if absent
 	Balance    *string    `json:"balance,omitempty"`
 	AsOf       *time.Time `json:"asOf,omitempty"` // now if absent
+	// PocketOf adds a pocket of that savings account, empty and without a balance
+	// or a kind.
+	PocketOf string `json:"pocketOf,omitempty"`
 }
 
 type UpdateAccountRequest struct {
@@ -284,8 +291,12 @@ type CashPosition struct {
 	Unassigned                  []CashTxn        `json:"unassigned"` // the user's, naming no account
 	Unmapped                    []CashTxn        `json:"unmapped"`   // in no budget line
 	SavedForBills               []SavedBill      `json:"savedForBills"`
-	Settings                    CashSettings     `json:"settings"`
-	Projection                  *CashProjection  `json:"projection,omitempty"`
+	// ChequingBreakdown says where the money in chequing is going and adds up to
+	// it. SuggestedTransfers put money for a cost in the account that pays it.
+	ChequingBreakdown  []ChequingUse       `json:"chequingBreakdown"`
+	SuggestedTransfers []SuggestedTransfer `json:"suggestedTransfers"`
+	Settings           CashSettings        `json:"settings"`
+	Projection         *CashProjection     `json:"projection,omitempty"`
 }
 
 // CashNotice is a reason or a warning, naming what it is about.
@@ -322,14 +333,36 @@ type CashLimit struct {
 	From        string `json:"from"`
 }
 
-// SavedBill is money held back for a payment too rare for one month to carry.
-// Counted is false once the payment itself is subtracted in full.
+// SavedBill is money put by for a bill or a cost ahead of time: Target by now, of
+// which InAccount is in the account that pays it and Saved is held in chequing.
 type SavedBill struct {
-	Name    string `json:"name"`
-	DueOn   string `json:"dueOn"`
-	Amount  string `json:"amount"`
-	Saved   string `json:"saved"`
-	Counted bool   `json:"counted"`
+	Name        string `json:"name"`
+	DueOn       string `json:"dueOn"`
+	Amount      string `json:"amount"` // left to pay of it
+	Target      string `json:"target"`
+	Account     string `json:"account,omitempty"` // absent is chequing
+	InAccount   string `json:"inAccount,omitempty"`
+	Saved       string `json:"saved"`
+	Counted     bool   `json:"counted"`               // the cost itself is subtracted in full
+	PausedUntil string `json:"pausedUntil,omitempty"` // YYYY-MM, when it was postponed
+}
+
+// ChequingUse is one part of the money in chequing. Kind is card, no_account,
+// costs, budgets, saved, cushion, lowest_point, pay_to_come (negative) or free.
+type ChequingUse struct {
+	Kind   string `json:"kind"`
+	Label  string `json:"label"`
+	Amount string `json:"amount"`
+}
+
+type SuggestedTransfer struct {
+	From   string   `json:"from"`
+	To     string   `json:"to"`
+	Amount string   `json:"amount"`
+	Costs  []string `json:"costs"`
+	Back   bool     `json:"back,omitempty"` // repays chequing for what it paid
+	// Run is added by the CLI: the command that logs it once it is made.
+	Run string `json:"run,omitempty"`
 }
 
 // CashTotals are the terms of the results:
@@ -666,4 +699,37 @@ type LinkTransactionRequest struct {
 	TransactionIDs []int64 `json:"transactionIds,omitempty"`
 	Close          bool    `json:"close,omitempty"`
 	More           bool    `json:"more,omitempty"`
+}
+
+// PostponeRequest puts off this month's share of money put by for a cost. Next
+// month catches up, or with Spread the months left share it. Nothing changes
+// without Save.
+type PostponeRequest struct {
+	UserID       int64   `json:"userId"`
+	Cost         string  `json:"cost"`
+	Spread       bool    `json:"spread,omitempty"`
+	Undo         bool    `json:"undo,omitempty"`
+	Save         bool    `json:"save,omitempty"`
+	HouseholdIDs []int64 `json:"householdIds,omitempty"` // whose budgets count next month
+}
+
+// PostponedSaving compares the plan with the change.
+type PostponedSaving struct {
+	Cost      string       `json:"cost"`
+	DueOn     string       `json:"dueOn"`
+	Saved     bool         `json:"saved"`
+	NextMonth string       `json:"nextMonth"` // YYYY-MM
+	Before    PostponeSide `json:"before"`
+	After     PostponeSide `json:"after"`
+}
+
+type PostponeSide struct {
+	Target         string `json:"target"`          // put by by the end of this month
+	HeldInChequing string `json:"heldInChequing"`  // the part of it that chequing holds
+	NextTarget     string `json:"nextMonthTarget"` // put by by the end of next month
+	ShareAfter     string `json:"monthlyAfterThat"`
+	// FreeToSpend is null when the position needs an update, and NextMonthLeft
+	// when no pay is known for next month.
+	FreeToSpend   *string `json:"freeToSpend"`
+	NextMonthLeft *string `json:"nextMonthLeft"`
 }

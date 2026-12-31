@@ -35,6 +35,9 @@ func (h *Handler) labels(ctx context.Context, userID int64) (labels, error) {
 	return result, err
 }
 
+// position names the accounts in a part of the position.
+func (l labels) position() names { return names{accounts: l.accounts} }
+
 func (l labels) account(id *int64) string {
 	if id == nil {
 		return ""
@@ -520,6 +523,7 @@ func (h *Handler) recurring(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	names, err := h.labels(ctx, userID)
+	accounts := names.position()
 	result := api.RecurringPayments{Payments: make([]api.RecurringPayment, 0, len(items))}
 	var month, year int64
 	for _, item := range items {
@@ -535,7 +539,7 @@ func (h *Handler) recurring(w http.ResponseWriter, request *http.Request) {
 			payment.LastPaid = money(item.LastPaid)
 		}
 		if item.Saved != nil {
-			bill := savedBill(*item.Saved)
+			bill := accounts.savedBill(*item.Saved)
 			payment.Saved = &bill
 		}
 		month, year = month+item.MonthCents, year+item.YearCents
@@ -570,4 +574,39 @@ func (h *Handler) suggestions(w http.ResponseWriter, request *http.Request) {
 		result = append(result, suggestion)
 	}
 	h.reply(w, request, http.StatusOK, result, err)
+}
+
+// ---- saving ahead ----
+
+func (h *Handler) postponeCost(w http.ResponseWriter, request *http.Request) {
+	var body api.PostponeRequest
+	if !h.body(w, request, &body, &body.UserID) {
+		return
+	}
+	result, err := h.postpone(request.Context(), body)
+	h.reply(w, request, http.StatusOK, result, err)
+}
+
+func (h *Handler) postpone(ctx context.Context, body api.PostponeRequest) (api.PostponedSaving, error) {
+	if err := h.requireMember(ctx, body.UserID, body.HouseholdIDs); err != nil {
+		return api.PostponedSaving{}, err
+	}
+	cost, err := h.resolveCost(ctx, body.UserID, body.Cost)
+	if err != nil {
+		return api.PostponedSaving{}, err
+	}
+	item, err := h.service.PostponeSaving(ctx, body.UserID, body.HouseholdIDs, appcash.Ref{ID: cost.ID}, appcash.Postpone{Spread: body.Spread, Undo: body.Undo, Save: body.Save})
+	if err != nil {
+		return api.PostponedSaving{}, err
+	}
+	side := func(s appcash.PostponedSide) api.PostponeSide {
+		return api.PostponeSide{
+			Target: money(s.TargetCents), HeldInChequing: money(s.HeldCents), NextTarget: money(s.NextCents), ShareAfter: money(s.ShareCents),
+			FreeToSpend: optionalMoney(s.FreeCents), NextMonthLeft: optionalMoney(s.LeftCents),
+		}
+	}
+	return api.PostponedSaving{
+		Cost: item.Cost.Name, DueOn: string(item.DueOn), Saved: item.Saved, NextMonth: month(item.Next),
+		Before: side(item.Before), After: side(item.After),
+	}, nil
 }

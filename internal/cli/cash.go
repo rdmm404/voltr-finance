@@ -46,6 +46,7 @@ type cashClient interface {
 	ChangeOccurrence(context.Context, api.ChangeOccurrenceRequest) (api.Occurrence, error)
 	LinkTransaction(context.Context, api.LinkTransactionRequest) (api.Occurrence, error)
 	UndoOccurrence(context.Context, api.OccurrenceRequest) (api.Occurrence, error)
+	PostponeSaving(context.Context, api.PostponeRequest) (api.PostponedSaving, error)
 
 	ListRecurring(context.Context, int64, []int64) (api.RecurringPayments, error)
 	SuggestRecurring(context.Context, int64) ([]api.SuggestedPayment, error)

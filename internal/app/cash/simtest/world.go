@@ -126,8 +126,35 @@ func (s Scenario) Truth() Figures {
 	}
 	var holds []held
 	owing := map[int]int64{} // still to be paid out of each line this month
+	// What is put by for a cost by now, of all of it.
+	share := func(c Cost, next time.Time) int64 {
+		// A share a month from when the last was due, or from the start.
+		start := MonthStart(DayOf(s.Config.Opened))
+		if last := MonthStart(next).AddDate(0, -c.Every, 0); c.Repeats() && last.After(start) {
+			start = last
+		}
+		n, k := months(start, next), months(start, today)+1
+		if n <= 0 || k <= 0 {
+			return 0
+		}
+		return c.Cents * int64(min(n, k)) / int64(n)
+	}
+	var claims []held // on savings
 	for _, c := range s.Config.Costs {
+		saves := c.Every >= 3 || !c.Repeats()
 		if c.PaidFrom == Savings {
+			for _, due := range c.Dues(today.AddDate(2, 0, 0)) {
+				owed, on := s.owed(c, due), c.when(due)
+				switch {
+				case owed == 0 || c.skips(due) || !saves:
+					continue
+				case !on.After(horizon):
+					claims = append(claims, held{on, owed})
+					continue
+				}
+				claims = append(claims, held{on, share(c, on)})
+				break
+			}
 			continue
 		}
 		var next time.Time
@@ -154,20 +181,24 @@ func (s Scenario) Truth() Figures {
 			}
 			moves = append(moves, from)
 		}
-		// A share a month from when the last was due, or from the start.
-		if c.Every >= 3 && !next.IsZero() && (c.EndsOn.IsZero() || !c.EndsOn.Before(today)) {
-			start := MonthStart(next).AddDate(0, -c.Every, 0)
-			if opened := MonthStart(DayOf(s.Config.Opened)); opened.After(start) {
-				start = opened
-			}
-			if n, k := months(start, next), months(start, today)+1; n > 0 && k > 0 {
-				share := c.Cents * int64(min(n, k)) / int64(n)
-				holds = append(holds, held{next, share})
+		if saves && !next.IsZero() && (c.EndsOn.IsZero() || !c.EndsOn.Before(today)) {
+			if cents := share(c, next); cents > 0 {
+				holds = append(holds, held{next, cents})
 				if next.After(horizon) {
-					f.Saved += share
+					f.Saved += cents
 				}
 			}
 		}
+	}
+	// Savings pays its earliest cost first; what it is short of has to come from
+	// chequing, whatever the day.
+	slices.SortStableFunc(claims, func(a, b held) int { return a.due.Compare(b.due) })
+	there := max(0, s.Balance(Savings, s.Now))
+	for _, claim := range claims {
+		short := claim.cents - min(there, claim.cents)
+		there -= claim.cents - short
+		holds = append(holds, held{far.AddDate(1, 0, 0), short})
+		f.Saved += short
 	}
 
 	var toSpend int64

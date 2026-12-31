@@ -112,10 +112,14 @@ func TestCashCommandsSendWhatWasAsked(t *testing.T) {
 			args: []string{"costs", "link", "Bike tax", "2026-03-31", "--transaction-id", "9", "--transaction-id", "12", "--more"}, response: `{}`, method: "POST", uri: "/v1/cash/costs/link",
 			body: `{"userId":1,"cost":"Bike tax","dueOn":"2026-03-31","transactionIds":[9,12],"more":true}`,
 		},
-		"bill closed": {args: []string{"recurring", "link", "Rent", "2026-03-31", "--close"}, response: `{}`, method: "POST", uri: "/v1/cash/costs/link", body: `{"userId":1,"cost":"Rent","dueOn":"2026-03-31","close":true}`},
-		"cost change": {args: []string{"costs", "change", "rent", "2026-04-01", "--to", "2026-04-03"}, response: `{}`, method: "POST", uri: "/v1/cash/costs/change", body: `{"userId":1,"cost":"rent","dueOn":"2026-04-01","movedTo":"2026-04-03"}`},
-		"cost add":    {args: []string{"costs", "add", "Bike tax", "--amount", "90", "--due", "2026-04-01", "--rough"}, response: `{}`, method: "POST", uri: "/v1/cash/costs", body: `{"userId":1,"name":"Bike tax","kind":"one_off","amount":"90","rough":true,"firstDueOn":"2026-04-01"}`},
-		"cost edit":   {args: []string{"costs", "edit", "rent", "--next-month-budget=false"}, response: `{}`, method: "PATCH", uri: "/v1/cash/costs", body: `{"userId":1,"cost":"rent","budgetMonthOffset":0}`},
+		"bill closed":        {args: []string{"recurring", "link", "Rent", "2026-03-31", "--close"}, response: `{}`, method: "POST", uri: "/v1/cash/costs/link", body: `{"userId":1,"cost":"Rent","dueOn":"2026-03-31","close":true}`},
+		"cost change":        {args: []string{"costs", "change", "rent", "2026-04-01", "--to", "2026-04-03"}, response: `{}`, method: "POST", uri: "/v1/cash/costs/change", body: `{"userId":1,"cost":"rent","dueOn":"2026-04-01","movedTo":"2026-04-03"}`},
+		"cost add":           {args: []string{"costs", "add", "Bike tax", "--amount", "90", "--due", "2026-04-01", "--rough"}, response: `{}`, method: "POST", uri: "/v1/cash/costs", body: `{"userId":1,"name":"Bike tax","kind":"one_off","amount":"90","rough":true,"firstDueOn":"2026-04-01"}`},
+		"cost from a pocket": {args: []string{"costs", "add", "Trip", "--amount", "3000", "--due", "2026-11-20", "--from-account", "Big trip", "--no-save-up"}, response: `{}`, method: "POST", uri: "/v1/cash/costs", body: `{"userId":1,"name":"Trip","kind":"one_off","amount":"3000","firstDueOn":"2026-11-20","fromAccount":"Big trip","saveUp":false}`},
+		"postpone":           {args: []string{"costs", "postpone", "Trip", "--household-id", "2"}, response: `{}`, method: "POST", uri: "/v1/cash/costs/postpone", body: `{"userId":1,"cost":"Trip","householdIds":[2]}`},
+		"postpone a bill":    {args: []string{"recurring", "postpone", "Insurance", "--spread", "--yes"}, response: `{}`, method: "POST", uri: "/v1/cash/costs/postpone", body: `{"userId":1,"cost":"Insurance","spread":true,"save":true}`},
+		"pocket":             {args: []string{"accounts", "add", "Big trip", "--pocket-of", "Savings"}, response: `{}`, method: "POST", uri: "/v1/cash/accounts", body: `{"userId":1,"name":"Big trip","kind":"","pocketOf":"Savings"}`},
+		"cost edit":          {args: []string{"costs", "edit", "rent", "--next-month-budget=false"}, response: `{}`, method: "PATCH", uri: "/v1/cash/costs", body: `{"userId":1,"cost":"rent","budgetMonthOffset":0}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, calls, stderr := runCash(t, test.response, test.stdin, defaults, test.args...)
@@ -144,6 +148,8 @@ func TestCashCommandsExplainMistakesWithoutCalling(t *testing.T) {
 		"nothing to link": {defaults: Defaults{UserID: 1}, args: []string{"costs", "link", "Rent", "2026-04-01"}, want: "--transaction-id"},
 		"close and more":  {defaults: Defaults{UserID: 1}, args: []string{"costs", "link", "Rent", "2026-04-01", "--close", "--more"}, want: "can't be used together"},
 		"cost owner":      {defaults: Defaults{UserID: 1, HouseholdIDs: []int64{2}}, args: []string{"costs", "add", "Rent", "--amount", "1", "--due", "2026-04-01", "--category", "rent"}, want: "--personal"},
+		"account kind":    {defaults: Defaults{UserID: 1}, args: []string{"accounts", "add", "X"}, want: "--pocket-of"},
+		"kind and pocket": {defaults: Defaults{UserID: 1}, args: []string{"accounts", "add", "X", "--kind", "savings", "--pocket-of", "Y"}, want: "can't be used together"},
 		"source pay":      {defaults: Defaults{UserID: 1}, args: []string{"pay", "sources", "add", "Job", "--frequency", "monthly", "--anchor", "2026-01-09"}, want: "--salary"},
 		"match":           {defaults: Defaults{UserID: 1}, args: []string{"pay", "payroll", "match", "3"}, want: "percent=rate"},
 		"bad schedule":    {defaults: Defaults{UserID: 1}, args: []string{"pay", "load"}, want: "cannot read the schedule"},

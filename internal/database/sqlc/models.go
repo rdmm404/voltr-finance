@@ -9,14 +9,15 @@ import (
 )
 
 type Account struct {
-	ID         int64              `json:"id"`
-	UserID     int64              `json:"userId"`
-	Name       string             `json:"name"`
-	Kind       string             `json:"kind"`
-	PaymentDay *int16             `json:"paymentDay"`
-	ClosedOn   pgtype.Date        `json:"closedOn"`
-	CreatedAt  pgtype.Timestamptz `json:"createdAt"`
-	UpdatedAt  pgtype.Timestamptz `json:"updatedAt"`
+	ID              int64              `json:"id"`
+	UserID          int64              `json:"userId"`
+	Name            string             `json:"name"`
+	Kind            string             `json:"kind"`
+	ParentAccountID *int64             `json:"parentAccountId"`
+	PaymentDay      *int16             `json:"paymentDay"`
+	ClosedOn        pgtype.Date        `json:"closedOn"`
+	CreatedAt       pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt       pgtype.Timestamptz `json:"updatedAt"`
 }
 
 type AccountAdjustment struct {
@@ -225,6 +226,10 @@ type PlannedCost struct {
 	EveryCount        *int32             `json:"everyCount"`
 	EveryUnit         *string            `json:"everyUnit"`
 	SaveUp            *bool              `json:"saveUp"`
+	SaveFrom          pgtype.Date        `json:"saveFrom"`
+	SaveBase          pgtype.Numeric     `json:"saveBase"`
+	SavePausedFrom    pgtype.Date        `json:"savePausedFrom"`
+	SavePausedUntil   pgtype.Date        `json:"savePausedUntil"`
 	EndsOn            pgtype.Date        `json:"endsOn"`
 	CategoryID        *int64             `json:"categoryId"`
 	HouseholdID       *int64             `json:"householdId"`

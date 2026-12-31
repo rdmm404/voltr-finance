@@ -39,6 +39,9 @@ type CashView struct {
 	Notes            []string // other warnings
 	Missing          []string // why there are no figures
 	Fresh            []string
+	Uses             []SumRow // where the money in chequing is going
+	Chequing         Figure   // what Uses come to
+	Moves            []string // transfers worth making
 	Sum, FreeRows    []SumRow
 	ThisMonth        Figure // what FreeRows come to
 	Lowest           SumRow // the other figure Free may not pass
@@ -144,7 +147,7 @@ func recurring(items []appcash.RecurringItem, today appcash.Date) *RecurringView
 			notes = append(notes, "paid "+shortDate(item.LastPaidOn, today))
 		}
 		if item.Saved != nil && !item.Saved.Counted {
-			notes = append(notes, formatCAD(item.Saved.SavedCents)+" saved")
+			notes = append(notes, formatCAD(item.Saved.TargetCents)+" saved")
 		}
 		if item.NoBudgetLine {
 			notes = append(notes, "in no budget line")
@@ -182,7 +185,7 @@ func mapCash(p appcash.Position) CashView {
 		view.Limit = "Limited by chequing's lowest point ahead, " + shortDate(p.Limit.LowestOn, p.Today)
 	}
 	low := p.Limit.LowestCents
-	view.Lowest = SumRow{Label: "Chequing on " + shortDate(p.Limit.LowestOn, p.Today) + ", its lowest from the next card payment, less money saved for bills and the cushion", Amount: formatCAD(max(low, -low))}
+	view.Lowest = SumRow{Label: "Chequing on " + shortDate(p.Limit.LowestOn, p.Today) + ", its lowest from the next card payment, less money saved for bills and costs and the cushion", Amount: formatCAD(max(low, -low))}
 	if low < 0 {
 		view.Lowest.Sign = "-"
 	}
@@ -195,9 +198,29 @@ func mapCash(p appcash.Position) CashView {
 	}
 	view.Sum, view.FreeRows = sumRows(p)
 	view.Upcoming = upcoming(p)
+	view.Chequing = figure(p.Totals.ChequingCents)
+	for _, use := range p.Breakdown {
+		row := SumRow{Label: use.Label, Amount: formatCAD(max(use.AmountCents, -use.AmountCents))}
+		if use.AmountCents < 0 {
+			row.Sign = "-"
+		}
+		view.Uses = append(view.Uses, row)
+	}
+	for _, t := range p.Transfers {
+		why := "for " + strings.Join(t.Costs, ", ")
+		if t.Back {
+			why = "since chequing or a card paid " + strings.Join(t.Costs, ", ")
+		}
+		view.Moves = append(view.Moves, "Move "+formatCAD(t.AmountCents)+" from "+t.From+" to "+t.To+", "+why)
+	}
 	for _, a := range p.Accounts {
 		if (a.Kind == appcash.Savings || a.Kind == appcash.Investment) && a.Balance != nil && a.LastCheck != nil {
 			view.Savings = append(view.Savings, SavingsRow{Name: a.Name, Amount: formatCAD(a.Balance.AmountCents), Freshness: "checked " + age(appcash.DateOf(a.LastCheck.AsOf), p.Today)})
+			for _, pocket := range p.Accounts {
+				if pocket.ParentID != nil && *pocket.ParentID == a.ID && pocket.Balance != nil {
+					view.Savings = append(view.Savings, SavingsRow{Name: pocket.Name, Amount: formatCAD(pocket.Balance.AmountCents), Freshness: "part of " + a.Name})
+				}
+			}
 		}
 	}
 	view.Chart = chart(p)
@@ -243,7 +266,7 @@ func sumRows(p appcash.Position) (unbudgeted, free []SumRow) {
 	term(&unbudgeted, "Spending that names no account", t.UnassignedCents, -1, false)
 	term(&unbudgeted, "Left in budget lines", t.UnspentCents, -1, true)
 	term(&free, "Planned costs to "+shortDate(p.Horizon, p.Today), t.CostsCents, -1, false)
-	term(&free, "Saved for bills", t.SavedForBillsCents, -1, false)
+	term(&free, "Saved for bills and costs", t.SavedForBillsCents, -1, false)
 	term(&free, "Cushion", t.CushionCents, -1, false)
 	return unbudgeted, free
 }

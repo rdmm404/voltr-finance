@@ -20,6 +20,8 @@ type RecurringCmd struct {
 	Change  CostChangeCmd       `cmd:"" help:"Move one due date or change its amount."`
 	Link    CostLinkCmd         `cmd:"" help:"Say which transactions paid a due date. Only needed when they do not carry its name."`
 	Undo    CostUndoCmd         `cmd:"" help:"Forget what was said about a due date."`
+
+	Postpone CostPostponeCmd `cmd:"" help:"Put off this month's share of money saved for one. Shows what it does; --yes does it."`
 }
 
 type RecurringListCmd struct {
@@ -108,7 +110,6 @@ type RecurringEditCmd struct {
 	Every            string   `help:"How often: week, month, year, or a number of them like 2weeks or 3months."`
 	StatementName    []string `sep:"none" xor:"names" help:"What statements call it; repeatable. Replaces the names there were."`
 	NoStatementNames bool     `xor:"names" help:"Match its own name only."`
-	SaveUp           *bool    `xor:"save" negatable:"" help:"Hold money back for it ahead of time, or not."`
 	SaveUpBySettings bool     `xor:"save" help:"Back to the settings for saving up."`
 	Until            *string  `xor:"until" placeholder:"YYYY-MM-DD" help:"Nothing is due after this day."`
 	NoEnd            bool     `xor:"until" help:"Remove its end date."`
@@ -120,7 +121,7 @@ func (c *RecurringEditCmd) Run(ctx *runContext) error {
 		return err
 	}
 	request := c.request(userID, c.Payment)
-	request.Kind, request.SaveUp, request.ClearSaveUp, request.EndsOn = c.Kind, c.SaveUp, c.SaveUpBySettings, c.Until
+	request.Kind, request.ClearSaveUp, request.EndsOn = c.Kind, c.SaveUpBySettings, c.Until
 	if c.Every != "" {
 		if request.Every, err = every(c.Every); err != nil {
 			return err

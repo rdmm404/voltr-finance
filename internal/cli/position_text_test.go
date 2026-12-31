@@ -41,6 +41,14 @@ func TestCashPositionTextGolden(t *testing.T) {
 					Chequing: "5000.00", PayThisMonth: "2500.00", PayAfterMonthEnd: "0.00", Cards: "480.00", Unassigned: "-10.00", SavedForBills: "100.00",
 					UnspentBudget: "410.00", PlannedCosts: "2000.00", Cushion: "1500.00",
 				},
+				ChequingBreakdown: []api.ChequingUse{
+					{Kind: "card", Label: "Owed on TD Visa", Amount: "500.00"}, {Kind: "pay_to_come", Label: "Pay still to come this month", Amount: "-2500.00"},
+					{Kind: "free", Label: "Free to spend", Amount: "1910.00"},
+				},
+				SuggestedTransfers: []api.SuggestedTransfer{
+					{From: "Chequing", To: "Big trip", Amount: "300.00", Costs: []string{"Trip"}},
+					{From: "Big trip", To: "Chequing", Amount: "40.00", Costs: []string{"Hotel", "Trip"}, Back: true},
+				},
 				Pays: []api.CashPay{
 					{PayOn: "2027-01-22", Date: "2027-01-22", Amount: "2500.00"},
 					{PayOn: "2026-12-25", Date: "2026-12-25", Amount: "2500.00"},
@@ -166,5 +174,30 @@ func TestWarningsCarryTheCommandThatSettlesThem(t *testing.T) {
 		if len(fix) == 0 || fix[0].Run != want || !strings.Contains(text.String(), want) {
 			t.Fatalf("%s: fix = %+v, text:\n%s", position.Warnings[i].Code, fix, text.String())
 		}
+	}
+}
+
+func TestPostponedText(t *testing.T) {
+	was, now, left, short := "500.00", "800.00", "200.00", "-100.00"
+	result := api.PostponedSaving{
+		Cost: "Trip", DueOn: "2026-11-20", NextMonth: "2026-04",
+		Before: api.PostponeSide{Target: "900.00", NextTarget: "1200.00", ShareAfter: "300.00", FreeToSpend: &was, NextMonthLeft: &left},
+		After:  api.PostponeSide{Target: "600.00", NextTarget: "1200.00", ShareAfter: "300.00", FreeToSpend: &now, NextMonthLeft: &short},
+	}
+	var out bytes.Buffer
+	if err := RenderPostponed(&out, result); err != nil {
+		t.Fatal(err)
+	}
+	want := `Would change saving for Trip, due Fri Nov 20:
+Saved for it this month: 600.00, was 900.00
+Saved for it by the end of April: 1200.00
+Each month after that: 300.00
+Free to spend now: 800.00, was 500.00
+Left over in April, after its budgets, costs and saving: -100.00, was 200.00
+! April does not have the money for this: it comes up 100.00 short.
+Nothing is changed yet. Add --yes to do it.
+`
+	if out.String() != want {
+		t.Fatalf("%s", out.String())
 	}
 }

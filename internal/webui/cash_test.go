@@ -46,7 +46,7 @@ func okPosition() appcash.Position {
 			Balance:   &appcash.Balance{AmountCents: cents, AsOf: at("2026-07-14")},
 			LastCheck: &appcash.Reading{Kind: appcash.Check, AmountCents: cents, AsOf: at(day)}}
 	}
-	unbudgeted, free := int64(150000), int64(40000)
+	unbudgeted, free, parent := int64(150000), int64(40000), int64(3)
 	days := []appcash.DayBalance{{Date: "2026-07-14", BalanceCents: 180000}, {Date: "2026-07-15", BalanceCents: 40000}, {Date: "2026-07-16", BalanceCents: 250000}}
 	return appcash.Position{
 		Status: appcash.StatusOK, Today: "2026-07-14", Horizon: "2026-07-31", CompleteThrough: "2026-07-13",
@@ -54,6 +54,7 @@ func okPosition() appcash.Position {
 			account(1, "Chequing", appcash.Chequing, 200000, "2026-07-14"),
 			account(2, "Blue card", appcash.Card, 30000, "2026-07-14"),
 			account(3, "Rainy day", appcash.Savings, 500000, "2026-07-01"),
+			{Account: appcash.Account{ID: 4, Name: "Trip", Kind: appcash.Pocket, ParentID: &parent, Parent: "Rainy day"}, Balance: &appcash.Balance{AmountCents: 60000}},
 		},
 		Pays: []appcash.PayItem{{Source: "Work", Date: "2026-07-24", AmountCents: 100000, State: appcash.PayComing}},
 		Costs: []appcash.CostItem{
@@ -63,6 +64,11 @@ func okPosition() appcash.Position {
 		},
 		Totals: appcash.Totals{ChequingCents: 200000, PayThisMonthCents: 100000, CardsCents: 30000, UnassignedCents: -5000,
 			UnspentCents: 125000, CostsCents: 60000, SavedForBillsCents: 10000, CushionCents: 10000, SavingsCents: 500000},
+		Breakdown: []appcash.ChequingUse{
+			{Kind: appcash.UseCard, Label: "Owed on Blue card", AmountCents: 30000}, {Kind: appcash.UsePay, Label: "Pay still to come this month", AmountCents: -100000},
+			{Kind: appcash.UseFree, Label: "Free to spend", AmountCents: 40000},
+		},
+		Transfers:       []appcash.SuggestedTransfer{{From: "Chequing", To: "Trip", AmountCents: 12000, Costs: []string{"Trip"}}},
 		UnbudgetedCents: &unbudgeted, FreeCents: &free,
 		Limit:      &appcash.Limit{By: appcash.LowestPoint, Date: "2026-07-31", MonthCents: 70000, LowestCents: 40000, LowestOn: "2026-07-31", From: "2026-07-31"},
 		Projection: &appcash.Projection{Days: days, Lowest: days[1]},
@@ -82,7 +88,7 @@ func TestMapCashSumsToTheResults(t *testing.T) {
 	if !reflect.DeepEqual(view.Sum, want) {
 		t.Fatalf("sum=%+v", view.Sum)
 	}
-	if want := []SumRow{{"Planned costs to Jul 31", "-", "$600.00"}, {"Saved for bills", "-", "$100.00"}, {"Cushion", "-", "$100.00"}}; !reflect.DeepEqual(view.FreeRows, want) {
+	if want := []SumRow{{"Planned costs to Jul 31", "-", "$600.00"}, {"Saved for bills and costs", "-", "$100.00"}, {"Cushion", "-", "$100.00"}}; !reflect.DeepEqual(view.FreeRows, want) {
 		t.Fatalf("free=%+v", view.FreeRows)
 	}
 	total := int64(0)
@@ -113,6 +119,15 @@ func TestMapCashSumsToTheResults(t *testing.T) {
 	if !slices.Equal(view.Fresh, []string{"Chequing: checked today", "Blue card: checked today", "Spending entered through Jul 13"}) {
 		t.Fatalf("fresh=%v", view.Fresh)
 	}
+	if want := []SumRow{{"Owed on Blue card", "", "$300.00"}, {"Pay still to come this month", "-", "$1,000.00"}, {"Free to spend", "", "$400.00"}}; !reflect.DeepEqual(view.Uses, want) || view.Chequing.Amount != "$2,000.00" {
+		t.Fatalf("uses=%+v chequing=%+v", view.Uses, view.Chequing)
+	}
+	if !slices.Equal(view.Moves, []string{"Move $120.00 from Chequing to Trip, for Trip"}) {
+		t.Fatalf("moves=%v", view.Moves)
+	}
+	if len(view.Savings) != 2 || view.Savings[1] != (SavingsRow{Name: "Trip", Amount: "$600.00", Freshness: "part of Rainy day"}) {
+		t.Fatalf("savings=%+v", view.Savings)
+	}
 	if view.Savings[0].Freshness != "checked Jul 1, 13 days ago" || view.Chart.LowestDate != "Jul 15" || view.Chart.BelowCushion || view.Chart.Lowest != "$400.00" {
 		t.Fatalf("savings=%+v chart=%+v", view.Savings, view.Chart)
 	}
@@ -135,7 +150,7 @@ func TestRecurringPaymentsSayTheirState(t *testing.T) {
 		item("Insurance", 60000, 10000, 120000, every(6, appcash.Months)), item("Gone", 1, 1, 12, every(1, appcash.Months))
 	phone.State, phone.LastPaidOn, phone.NextDueOn = appcash.StatePaid, "2026-07-10", "2026-08-10"
 	water.State, water.DueOn, water.Varies = appcash.StateLate, "2026-07-05", true
-	insurance.State, insurance.NextDueOn, insurance.Saved = appcash.StateUpcoming, "2026-10-01", &appcash.SavedBill{SavedCents: 30000}
+	insurance.State, insurance.NextDueOn, insurance.Saved = appcash.StateUpcoming, "2026-10-01", &appcash.SavedBill{TargetCents: 30000}
 	gone.State = appcash.StateEnded
 	view := recurring([]appcash.RecurringItem{phone, water, insurance, gone}, "2026-07-14")
 	want := []RecurringRow{

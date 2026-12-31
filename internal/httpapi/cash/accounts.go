@@ -16,7 +16,7 @@ import (
 )
 
 func account(item appcash.Account) api.Account {
-	return api.Account{ID: item.ID, Name: item.Name, Kind: string(item.Kind), PaymentDay: item.PaymentDay, ClosedOn: string(item.ClosedOn)}
+	return api.Account{ID: item.ID, Name: item.Name, Kind: string(item.Kind), PaymentDay: item.PaymentDay, ClosedOn: string(item.ClosedOn), PocketOf: item.Parent}
 }
 
 func reading(item appcash.Reading) api.AccountReading {
@@ -33,6 +33,10 @@ func accountStatus(item appcash.AccountState, today appcash.Date) api.AccountSta
 	}
 	if item.Balance != nil {
 		result.Balance = optionalMoney(&item.Balance.AmountCents)
+		if item.PocketCents != 0 {
+			rest := money(item.Balance.AmountCents - item.PocketCents)
+			result.NotAssigned = &rest
+		}
 	}
 	if item.LastCheck != nil {
 		last := reading(*item.LastCheck)
@@ -145,6 +149,9 @@ func (h *Handler) addAccount(w http.ResponseWriter, request *http.Request) {
 
 func (h *Handler) createAccount(ctx context.Context, body api.CreateAccountRequest) (api.AccountStatus, error) {
 	input := appcash.AccountInput{Name: body.Name, Kind: appcash.AccountKind(body.Kind), PaymentDay: body.PaymentDay}
+	if body.PocketOf != "" {
+		input.PocketOf = &appcash.Ref{Name: body.PocketOf}
+	}
 	switch {
 	case body.Balance != nil:
 		cents, err := parseMoney("balance", *body.Balance)
@@ -157,6 +164,9 @@ func (h *Handler) createAccount(ctx context.Context, body api.CreateAccountReque
 	}
 	created, err := h.service.AddAccount(ctx, body.UserID, input)
 	if err != nil {
+		if body.PocketOf != "" {
+			err = h.unknownAccount(ctx, body.UserID, err, body.PocketOf)
+		}
 		return api.AccountStatus{}, err
 	}
 	states, err := h.service.Accounts(ctx, body.UserID)

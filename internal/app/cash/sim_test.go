@@ -10,6 +10,7 @@ package cash_test
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
@@ -87,6 +88,21 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 			}
 		}
 		out.Accounts = append(out.Accounts, a)
+	}
+
+	accountIDs := accountIDs
+	if cfg.Pocket {
+		const pocketID = 5
+		accountIDs = maps.Clone(accountIDs)
+		accountIDs[simtest.Savings] = pocketID
+		out.Accounts = append(out.Accounts, cash.AccountState{
+			Account:  cash.Account{ID: pocketID, Name: "pocket", Kind: cash.Pocket, ParentID: ptr(int64(4)), Parent: simtest.Savings},
+			Readings: []cash.Reading{{ID: 1 << 30, AccountID: pocketID, Kind: cash.Opening, AsOf: cfg.Opened, RecordedAt: cfg.Opened}},
+		})
+		if held := cfg.Opening[simtest.Savings]; held > 0 {
+			start := cfg.Opened.Add(time.Minute)
+			out.Transfers = append(out.Transfers, cash.Transfer{ID: 1 << 30, FromAccountID: 4, ToAccountID: pocketID, AmountCents: held, At: start, RecordedAt: start})
+		}
 	}
 
 	source := cash.IncomeSource{ID: 1, Name: "Pay", Frequency: cash.Biweekly, AnchorOn: day(cfg.PayAnchor), FixedNetCents: ptr(cfg.PayCents)}
@@ -251,6 +267,38 @@ func complete(s simtest.Scenario) string {
 	return ""
 }
 
+// The list of where chequing is going adds up to chequing, and moving money to
+// savings as suggested never lowers what is free.
+func explains(s simtest.Scenario) string {
+	in := snapshot(s)
+	p := cash.Calculate(in, s.Now)
+	if !ok(p) {
+		return ""
+	}
+	var total int64
+	for _, use := range p.Breakdown {
+		total += use.AmountCents
+		if use.AmountCents < 0 && !slices.Contains([]cash.UseKind{cash.UsePay, cash.UseCard, cash.UseFree}, use.Kind) {
+			return fmt.Sprintf("%s takes %s", use.Label, dollars(use.AmountCents))
+		}
+	}
+	if total != p.Totals.ChequingCents {
+		return fmt.Sprintf("the list adds up to %s, not %s: %+v", dollars(total), dollars(p.Totals.ChequingCents), p.Breakdown)
+	}
+	for i, t := range p.Transfers {
+		in.Transfers = append(slices.Clone(in.Transfers), cash.Transfer{ID: 1<<41 + int64(i), FromAccountID: t.FromAccountID, ToAccountID: t.ToAccountID, AmountCents: t.AmountCents, At: s.Now, RecordedAt: s.Now})
+	}
+	// Savings that seem overdrawn swallow what is moved there.
+	if len(p.Transfers) == 0 || slices.ContainsFunc(p.Accounts, func(a cash.AccountState) bool { return a.Balance.AmountCents < 0 && a.Kind != cash.Card }) {
+		return ""
+	}
+	q := cash.Calculate(in, s.Now)
+	if ok(q) && (*q.FreeCents < *p.FreeCents || len(q.Transfers) > len(p.Transfers)) {
+		return fmt.Sprintf("free %s became %s after %+v, then %+v", dollars(*p.FreeCents), dollars(*q.FreeCents), p.Transfers, q.Transfers)
+	}
+	return ""
+}
+
 // With a mistake in the books, a figure above the truth comes with a warning
 // that says it may be high, by enough, unless nothing could have shown it.
 func explained(s simtest.Scenario) string {
@@ -355,6 +403,9 @@ func accepted(s simtest.Scenario) string {
 	}
 	cash.Settle(&in, s.Now)
 	for _, a := range in.Accounts {
+		if a.Kind == cash.Pocket {
+			continue
+		}
 		if a.DifferenceCents != 0 {
 			return fmt.Sprintf("%s still differs by %s", a.Name, dollars(a.DifferenceCents))
 		}
@@ -425,6 +476,7 @@ var properties = []struct {
 	run  func(simtest.Scenario) string
 }{
 	{"complete books are exact", complete},
+	{"the list adds up to chequing", explains},
 	{"a high answer says so", explained},
 	{"all of it can be spent", spendable},
 	{"an accepted difference settles the account", accepted},

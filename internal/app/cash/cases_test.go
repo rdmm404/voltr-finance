@@ -507,7 +507,7 @@ func TestCase08EarlyRent(t *testing.T) {
 func TestCase09UnbudgetedCost(t *testing.T) {
 	cost := func() *world {
 		w := base()
-		w.Costs = []PlannedCost{{ID: 1, Name: "festival", AmountCents: dollars(400), FirstDueOn: "2027-01-20"}}
+		w.Costs = []PlannedCost{{ID: 1, Name: "festival", AmountCents: dollars(400), FirstDueOn: "2027-01-20", SaveUp: ptr(false)}}
 		return w
 	}
 	t.Run("visible before the horizon reaches it", func(t *testing.T) {
@@ -809,7 +809,7 @@ func TestCardPaymentDays(t *testing.T) {
 
 func TestLowPointAfterTheNextCardPayment(t *testing.T) {
 	w := base()
-	w.Costs = []PlannedCost{{ID: 1, Name: "Course", AmountCents: dollars(5000), FirstDueOn: "2027-01-07"}}
+	w.Costs = []PlannedCost{{ID: 1, Name: "Course", AmountCents: dollars(5000), FirstDueOn: "2027-01-07", SaveUp: ptr(false)}}
 	// Out of the month's sum, but chequing holds 6290 until the pay of the 8th.
 	p := w.position("2026-12-22")
 	wantOK(t, p, 6290, 6290-5000-1500)

@@ -18,7 +18,7 @@ func TestVersionedRouteContracts(t *testing.T) {
 		CashPaySourcesPath, CashPaySourceEndPath, CashPayrollPath, CashPositionPath, CashPaysPath, CashPaySchedulePath,
 		CashPayReceivePath, CashPayUndoPath, CashPayWaitingPath, CashCostsPath,
 		CashCostEndPath, CashCostUpcomingPath, CashCostSkipPath, CashCostChangePath,
-		CashCostLinkPath, CashCostUndoPath,
+		CashCostLinkPath, CashCostUndoPath, CashCostPostponePath,
 	}
 	for _, route := range routes {
 		if !strings.HasPrefix(route, APIPrefix+"/") {

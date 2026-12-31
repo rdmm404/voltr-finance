@@ -125,6 +125,53 @@ func TestTransfers(t *testing.T) {
 	)
 }
 
+func TestPockets(t *testing.T) {
+	run(t, router(),
+		post("/v1/cash/accounts", `{"userId":1,"name":"Chequing","kind":"chequing","balance":"5000","asOf":"2026-03-05T14:00:00Z"}`, 201),
+		post("/v1/cash/accounts", `{"userId":1,"name":"HISA","kind":"savings"}`, 201),
+		post("/v1/cash/accounts", `{"userId":1,"name":"Trip","pocketOf":"hisa"}`, 400, "record the opening balance of HISA first"),
+		post("/v1/cash/accounts/check", `{"userId":1,"balances":[{"account":"hisa","amount":"1000"}],"asOf":"2026-03-05T14:00:00Z"}`, 201),
+		post("/v1/cash/accounts", `{"userId":1,"name":"Trip","pocketOf":"chequing"}`, 400, "only a savings account has pockets"),
+		post("/v1/cash/accounts", `{"userId":1,"name":"Trip","pocketOf":"hsa"}`, 404, `there is no account named \"hsa\"`),
+		post("/v1/cash/accounts", `{"userId":1,"name":"Trip","kind":"pocket"}`, 400, "say which one"),
+		post("/v1/cash/accounts", `{"userId":1,"name":"Trip","pocketOf":"hisa","balance":"20"}`, 400, "starts empty"),
+		post("/v1/cash/accounts", `{"userId":1,"name":"Trip","pocketOf":"hisa"}`, 201, `"kind":"pocket"`, `"pocketOf":"HISA"`, `"balance":"0.00"`),
+		post("/v1/cash/transfers", `{"userId":1,"from":"hisa","to":"trip","amount":"150"}`, 201, `"from":"HISA","to":"Trip"`),
+		post("/v1/cash/transfers", `{"userId":1,"from":"chequing","to":"trip","amount":"50"}`, 201),
+		get("/v1/cash/accounts?userId=1", 200, `"name":"HISA","kind":"savings","balance":"1050.00","notAssigned":"850.00"`, `"name":"Trip","kind":"pocket","pocketOf":"HISA","balance":"200.00"`),
+		post("/v1/cash/accounts/check", `{"userId":1,"balances":[{"account":"trip","amount":"200"}]}`, 400, "check HISA, with all its pockets"),
+		post("/v1/cash/accounts/check", `{"userId":1,"balances":[{"account":"hisa","amount":"1050"}]}`, 201, `"difference":"0.00"`),
+		post("/v1/cash/accounts/close", `{"userId":1,"account":"trip"}`, 409, "still holds $200.00"),
+		post("/v1/cash/accounts/close", `{"userId":1,"account":"hisa"}`, 409, "close the pockets of HISA first: Trip"),
+		post("/v1/cash/transfers", `{"userId":1,"from":"trip","to":"hisa","amount":"200"}`, 201),
+		post("/v1/cash/accounts/close", `{"userId":1,"account":"trip"}`, 200, `"closedOn"`),
+		get("/v1/cash/accounts?userId=1", 200, `"name":"HISA","kind":"savings","balance":"1050.00","lastCheck"`),
+	)
+}
+
+func TestSavingForACostCanWait(t *testing.T) {
+	run(t, router(),
+		post("/v1/cash/accounts", `{"userId":1,"name":"Chequing","kind":"chequing","balance":"5000","asOf":"2026-03-05T14:00:00Z"}`, 201),
+		post("/v1/cash/accounts", `{"userId":1,"name":"HISA","kind":"savings","balance":"0","asOf":"2026-03-05T14:00:00Z"}`, 201),
+		post("/v1/cash/accounts", `{"userId":1,"name":"Pocket","pocketOf":"hisa"}`, 201),
+		// Eight months from March to October.
+		post("/v1/cash/costs", `{"userId":1,"name":"Trip","kind":"one_off","amount":"800","firstDueOn":"2026-11-20","fromAccount":"pocket"}`, 201),
+		post("/v1/cash/costs", `{"userId":1,"name":"Bike","kind":"one_off","amount":"100","firstDueOn":"2026-04-02"}`, 201),
+		get("/v1/cash/position?userId=1", 200, `"savedForBills":[{"name":"Bike"`, `{"name":"Trip","dueOn":"2026-11-20","amount":"800.00","target":"100.00","account":"Pocket","inAccount":"0.00","saved":"100.00"`),
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"trip"}`, 200, `"saved":false,"nextMonth":"2026-04","before":{"target":"100.00","heldInChequing":"100.00","nextMonthTarget":"200.00"`, `"after":{"target":"0.00","heldInChequing":"0.00","nextMonthTarget":"200.00"`),
+		get("/v1/cash/position?userId=1", 200, `"target":"100.00","account":"Pocket"`), // only looked
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"trip","undo":true}`, 400, "was not postponed"),
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"trip","save":true}`, 200, `"saved":true`),
+		get("/v1/cash/position?userId=1", 200, `"target":"0.00","account":"Pocket","inAccount":"0.00","saved":"0.00","counted":false,"pausedUntil":"2026-04"`),
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"trip","spread":true,"save":true}`, 200, `"after":{"target":"0.00","heldInChequing":"0.00","nextMonthTarget":"114.28"`),
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"trip","undo":true,"save":true}`, 200, `"after":{"target":"100.00"`),
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"bike"}`, 400, "last month to put money by"),
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"trip","householdIds":[9]}`, 404, "not in household 9"),
+		patched("/v1/cash/costs", `{"userId":1,"cost":"trip","saveUp":false}`, 200, `"saveUp":false`),
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"trip"}`, 400, "nothing to postpone"),
+	)
+}
+
 func TestBalanceDatedAtMidnightUTCKeepsItsDay(t *testing.T) {
 	run(t, router(),
 		post("/v1/cash/accounts", `{"userId":1,"name":"Chequing","kind":"chequing"}`, 201),

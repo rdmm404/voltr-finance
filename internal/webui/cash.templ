@@ -64,6 +64,33 @@ templ cashFigures(view *CashView) {
 					}
 				</p>
 			</div>
+			if len(view.Uses) > 0 {
+				<div class="cash-block">
+					<h3>Where the money in chequing is going</h3>
+				</div>
+				<table class="sum">
+					<caption class="sr-only">Where the money in chequing is going</caption>
+					<tbody>
+						for _, row := range view.Uses {
+							@sumRow(row)
+						}
+						@sumResult("In chequing", view.Chequing)
+					</tbody>
+				</table>
+			}
+			if len(view.Moves) > 0 {
+				<div class="cash-block">
+					<h3>Worth moving</h3>
+					<ul class="todo-list">
+						for _, move := range view.Moves {
+							<li>{ move }</li>
+						}
+					</ul>
+				</div>
+			}
+			<div class="cash-block">
+				<h3>How free to spend is worked out</h3>
+			</div>
 			<table class="sum">
 				<caption class="sr-only">How unbudgeted cash and free to spend are worked out</caption>
 				<tbody>

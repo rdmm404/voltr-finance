@@ -140,6 +140,7 @@ type Config struct {
 	HorizonDays int
 	Midnight    bool // a day alone is written as midnight instead of noon
 	NextBudget  bool // next month's budgets are made already
+	Pocket      bool // all of savings is in one pocket of it
 	RentByMonth bool // rent is logged under the 1st of the month it is for
 }
 

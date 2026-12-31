@@ -19,17 +19,24 @@ const (
 
 // Calculate derives the position from a snapshot. It reads nothing else.
 //
-// Four rules carry it:
+// Five rules carry it:
 //   - an account holds its opening balance and everything recorded on it since;
 //   - when a record can be read two ways, the reading with the lower answer wins
 //     or a warning says so;
 //   - only transactions pay a cost: those a person linked, and for a bill or
 //     subscription those of its name, amount and date. Any other likely match
 //     only asks;
+//   - money for a cost ahead of time is put by where the cost is paid from. What
+//     is not there yet is held in chequing;
 //   - money is subtracted once. A budget line holds a cost planned in it, so only
 //     the uncovered rest is a planned cost.
 func Calculate(snapshot Snapshot, now time.Time) Position {
 	c := newCalculation(snapshot, now)
+	c.run()
+	return c.p
+}
+
+func (c *calculation) run() {
 	c.match()
 	c.settle()
 	c.accounts()
@@ -40,7 +47,6 @@ func Calculate(snapshot Snapshot, now time.Time) Position {
 	c.unassigned()
 	c.savings()
 	c.results()
-	return c.p
 }
 
 type calculation struct {
@@ -85,6 +91,7 @@ func newCalculation(in Snapshot, now time.Time) *calculation {
 		Accounts: nonNil(slices.Clone(in.Accounts)), CompleteThrough: in.CompleteThrough, Settings: in.Settings,
 		Pays: []PayItem{}, Costs: []CostItem{}, BudgetLines: []LineItem{},
 		Unmapped: []Transaction{}, Unassigned: []Transaction{}, SavedForBills: []SavedBill{},
+		Breakdown: []ChequingUse{}, Transfers: []SuggestedTransfer{},
 	}
 	c.p.Totals.CushionCents = in.Settings.CushionCents
 	return c
@@ -116,6 +123,9 @@ func (c *calculation) accounts() {
 	for _, a := range c.p.Accounts {
 		about := Notice{AccountID: a.ID}
 		hasChequing = hasChequing || a.Kind == Chequing
+		if a.Kind == Pocket {
+			continue // in its account
+		}
 		if a.Balance == nil {
 			if a.spends() {
 				about.Code = CodeMissingBalance
@@ -130,6 +140,11 @@ func (c *calculation) accounts() {
 			c.p.Totals.CardsCents += a.Balance.AmountCents
 		default:
 			c.p.Totals.SavingsCents += a.Balance.AmountCents
+		}
+		if rest := a.unassigned(); a.PocketCents > 0 && rest < 0 {
+			about.Code, about.AmountCents = CodePocketsOver, -rest
+			c.warn(about, "the pockets of %s hold %s more than it does: move some back out of them", a.Name, money(-rest))
+			about.AmountCents = 0
 		}
 		day := DateOf(a.LastCheck.AsOf)
 		about.Date, about.Days = day, DaysBetween(day, c.today)
@@ -470,9 +485,7 @@ func (c *calculation) results() {
 		}
 		held := t.CushionCents
 		for _, bill := range c.p.SavedForBills {
-			if bill.DueOn > day.Date {
-				held += bill.SavedCents
-			}
+			held += bill.heldOn(day.Date)
 		}
 		if spare := day.BalanceCents - held; limit.LowestOn == "" || spare < limit.LowestCents {
 			limit.LowestCents, limit.LowestOn = spare, day.Date
@@ -488,6 +501,8 @@ func (c *calculation) results() {
 		free, limit.By, limit.Date = limit.LowestCents, LowestPoint, limit.LowestOn
 	}
 	c.p.UnbudgetedCents, c.p.FreeCents, c.p.Limit, c.p.Projection = &unbudgeted, &free, &limit, projection
+	c.breakdown()
+	c.transfers()
 }
 
 // project adds a movement of chequing.

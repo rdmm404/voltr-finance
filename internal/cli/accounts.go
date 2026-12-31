@@ -13,7 +13,7 @@ type AccountsCmd struct {
 	Check   AccountCheckCmd   `cmd:"" help:"Compare accounts with what the bank shows. Changes no balance."`
 	Accept  AccountAcceptCmd  `cmd:"" help:"Count the last check's difference without explaining it."`
 	History AccountHistoryCmd `cmd:"" help:"Show an account's bank checks, newest first."`
-	Close   AccountCloseCmd   `cmd:"" help:"Stop counting an account."`
+	Close   AccountCloseCmd   `cmd:"" help:"Stop counting an account. A pocket has to be empty."`
 }
 
 type AccountListCmd struct{ userFlag }
@@ -30,7 +30,8 @@ func (c *AccountListCmd) Run(ctx *runContext) error {
 type AccountAddCmd struct {
 	userFlag
 	Name       string  `arg:"" help:"Account name."`
-	Kind       string  `required:"" enum:"chequing,card,savings,investment" help:"chequing, card, savings or investment."`
+	Kind       string  `required:"" xor:"kind" enum:"chequing,card,savings,investment" help:"chequing, card, savings or investment."`
+	PocketOf   string  `required:"" xor:"kind" placeholder:"ACCOUNT" help:"Make it a pocket of this savings account: a part of it kept for something. It starts empty; move money in with 'transfers add'."`
 	Balance    *string `help:"What the bank shows now; on cards, what is owed. Everything since is added to it. Can also be given later with 'accounts check'."`
 	AsOf       string  `placeholder:"RFC3339" help:"When the balance was read. Default: now."`
 	PaymentDay int     `help:"Cards: day of the month it is paid; 31 is the last day of any month. Default: 31."`
@@ -41,7 +42,7 @@ func (c *AccountAddCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	request := api.CreateAccountRequest{UserID: userID, Name: c.Name, Kind: c.Kind, PaymentDay: c.PaymentDay, Balance: c.Balance}
+	request := api.CreateAccountRequest{UserID: userID, Name: c.Name, Kind: c.Kind, PaymentDay: c.PaymentDay, Balance: c.Balance, PocketOf: c.PocketOf}
 	if request.AsOf, err = instant("--as-of", c.AsOf); err != nil {
 		return err
 	}
@@ -67,7 +68,7 @@ func (c *AccountEditCmd) Run(ctx *runContext) error {
 
 type AccountCheckCmd struct {
 	userFlag
-	Balances []string `arg:"" name:"name=amount" help:"What the bank shows, like chequing=1200.50 visa=300. On cards, a positive amount is owed. An account's first is its opening balance; for investments it is the new value."`
+	Balances []string `arg:"" name:"name=amount" help:"What the bank shows, like chequing=1200.50 visa=300. On cards, a positive amount is owed. An account's first is its opening balance; for investments it is the new value. For savings with pockets, the whole account."`
 	AsOf     string   `placeholder:"RFC3339" help:"When they were read. Default: now."`
 }
 

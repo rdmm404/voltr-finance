@@ -134,6 +134,8 @@ type AccountInput struct {
 	PaymentDay   int // cards; the last day of the month when zero
 	OpeningCents *int64
 	OpenedAt     When
+	// PocketOf makes it a pocket of that savings account. It starts empty.
+	PocketOf *Ref
 }
 
 func (s *Service) AddAccount(ctx context.Context, userID int64, input AccountInput) (Account, error) {
@@ -141,8 +143,16 @@ func (s *Service) AddAccount(ctx context.Context, userID int64, input AccountInp
 	if err != nil {
 		return Account{}, err
 	}
-	if !slices.Contains([]AccountKind{Chequing, Card, Savings, Investment}, input.Kind) {
-		return Account{}, apperrors.Validation("account kind is chequing, card, savings or investment")
+	if input.PocketOf != nil && input.Kind == "" {
+		input.Kind = Pocket
+	}
+	switch {
+	case !slices.Contains([]AccountKind{Chequing, Card, Savings, Investment, Pocket}, input.Kind):
+		return Account{}, apperrors.Validation("account kind is chequing, card, savings, investment or pocket")
+	case (input.Kind == Pocket) != (input.PocketOf != nil):
+		return Account{}, apperrors.Validation("a pocket, and nothing else, is in a savings account: say which one")
+	case input.Kind == Pocket && input.OpeningCents != nil:
+		return Account{}, apperrors.Validation("a pocket starts empty: add it, then move money into it with a transfer")
 	}
 	account := Account{Name: name, Kind: input.Kind, PaymentDay: input.PaymentDay}
 	if input.Kind == Card && input.PaymentDay == 0 {
@@ -164,6 +174,9 @@ func (s *Service) AddAccount(ctx context.Context, userID int64, input AccountInp
 				return conflict("close the current chequing account first")
 			}
 		}
+		if input.PocketOf != nil {
+			return s.addPocket(ctx, repo, userID, *input.PocketOf, &account)
+		}
 		if account, err = repo.InsertAccount(ctx, userID, account); err != nil || input.OpeningCents == nil {
 			return err
 		}
@@ -171,6 +184,35 @@ func (s *Service) AddAccount(ctx context.Context, userID int64, input AccountInp
 		return err
 	})
 	return account, err
+}
+
+// addPocket opens a pocket, empty, when its account was opened, so that anything
+// logged there since may be moved into it.
+func (s *Service) addPocket(ctx context.Context, repo Repository, userID int64, in Ref, pocket *Account) error {
+	parent, err := findAccount(ctx, repo, userID, in)
+	if err != nil {
+		return err
+	}
+	switch {
+	case parent.Kind != Savings:
+		return apperrors.Validation("only a savings account has pockets, and " + parent.Name + " is not one")
+	case parent.ClosedOn != "":
+		return apperrors.Validation(parent.Name + " is closed")
+	}
+	readings, err := repo.ListReadings(ctx, userID)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(readings, func(r Reading) bool { return r.AccountID == parent.ID && r.Kind == Opening })
+	if i < 0 {
+		return apperrors.Validation("record the opening balance of " + parent.Name + " first")
+	}
+	pocket.ParentID = &parent.ID
+	if *pocket, err = repo.InsertAccount(ctx, userID, *pocket); err != nil {
+		return err
+	}
+	pocket.Parent = parent.Name
+	return repo.InsertReading(ctx, userID, Reading{AccountID: pocket.ID, Kind: Opening, AsOf: readings[i].AsOf, Source: "manual"})
 }
 
 func validPaymentDay(a Account) error {
@@ -247,11 +289,23 @@ func (s *Service) CloseAccount(ctx context.Context, userID int64, ref Ref, on Da
 			if a.ID != account.ID || a.Balance == nil {
 				continue
 			}
-			if owed := a.Balance.AmountCents; a.Kind == Card && owed > 0 {
+			switch owed := a.Balance.AmountCents; {
+			case a.Kind == Card && owed > 0:
 				return conflict(a.Name + " still owes " + money(owed) + ": log its last payment as a transfer first")
-			} else if a.Kind != Card && owed < 0 {
+			case a.Kind == Pocket && owed != 0:
+				return conflict(a.Name + " still holds " + money(owed) + ": move it out with a transfer first")
+			case a.Kind != Card && owed < 0:
 				return conflict(a.Name + " is overdrawn by " + money(-owed) + ": log what covers it first")
 			}
+		}
+		var pockets []string
+		for _, a := range snapshot.Accounts {
+			if a.ParentID != nil && *a.ParentID == account.ID {
+				pockets = append(pockets, a.Name)
+			}
+		}
+		if len(pockets) > 0 {
+			return conflict("close the pockets of " + account.Name + " first: " + strings.Join(pockets, ", "))
 		}
 		// A cost still to be paid from it would be left naming nothing.
 		if err := repo.Lock(ctx, userID, PlannedCostRows); err != nil {
@@ -350,6 +404,9 @@ func (s *Service) read(ctx context.Context, repo Repository, userID int64, readi
 			return nil, err
 		}
 		i := slices.IndexFunc(before.Accounts, func(a AccountState) bool { return a.ID == account.ID })
+		if account.Kind == Pocket {
+			return nil, apperrors.Validation(account.Name + " is a pocket, which the bank does not show: check " + account.Parent + ", with all its pockets in the amount")
+		}
 		if i < 0 || kinds[account.ID] != "" {
 			return nil, apperrors.Validation("each balance needs a different open account")
 		}
@@ -478,7 +535,7 @@ func (s *Service) CheckTransaction(ctx context.Context, authorID int64, accountI
 		for _, a := range accounts {
 			if r := opened(a.ID); r != nil && a.ClosedOn == "" && a.Kind != Investment {
 				names = append(names, a.Name)
-				if a.Kind != Savings {
+				if a.spends() {
 					last = max(last, DateOf(r.AsOf))
 				}
 			}
@@ -1070,8 +1127,8 @@ func validCost(ctx context.Context, repo Repository, userID int64, cost PlannedC
 		return apperrors.Validation("a payment repeats every 1 to 120 weeks, months or years")
 	case (cost.Kind == OneOff) != (cost.Every == nil):
 		return apperrors.Validation("a bill or subscription repeats, and a one-off cost does not")
-	case cost.Every == nil && (len(cost.Statement) > 0 || cost.SaveUp != nil):
-		return apperrors.Validation("statement names and saving up are for bills and subscriptions")
+	case cost.Every == nil && len(cost.Statement) > 0:
+		return apperrors.Validation("statement names are for bills and subscriptions")
 	case cost.EndsOn != "" && (!cost.EndsOn.Valid() || cost.EndsOn < cost.FirstDueOn):
 		return apperrors.Validation("the end date must not be before the first due date")
 	case cost.BudgetMonthOffset != 0 && cost.BudgetMonthOffset != 1:
@@ -1247,6 +1304,9 @@ func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, ed
 			return err
 		}
 		before := cost
+		if edit.FirstDueOn.Present() || edit.Every.Present() {
+			cost.Saving = Saving{}
+		}
 		// Moving the dates would orphan what was marked and revive past ones as unpaid.
 		if (edit.FirstDueOn.Present() || edit.Every.Present()) && len(cost.Occurrences) > 0 {
 			return conflict("this cost has marked occurrences: end it and add a new one to change its dates")

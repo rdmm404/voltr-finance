@@ -59,11 +59,15 @@ CREATE TABLE transactions.account (
     user_id bigint NOT NULL,
     name character varying NOT NULL,
     kind character varying NOT NULL,
+    parent_account_id bigint,
     payment_day smallint,
     closed_on date,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT account_check CHECK ((((kind)::text = 'card'::text) = (payment_day IS NOT NULL))),
-    CONSTRAINT account_kind_check CHECK (((kind)::text = ANY ((ARRAY['chequing'::character varying, 'card'::character varying, 'savings'::character varying, 'investment'::character varying])::text[]))),
+    CONSTRAINT account_check1 CHECK ((((kind)::text = 'pocket'::text) = (parent_account_id IS NOT NULL))),
+    CONSTRAINT account_check2 CHECK ((parent_account_id <> id)),
+    CONSTRAINT account_kind_check CHECK (((kind)::text = ANY ((ARRAY['chequing'::character varying, 'card'::character varying, 'savings'::character varying, 'investment'::character varying, 'pocket'::character varying])::text[]))),
     CONSTRAINT account_name_check CHECK (((name)::text <> ''::text)),
     CONSTRAINT account_payment_day_check CHECK (((payment_day >= 1) AND (payment_day <= 31)))
 );
@@ -77,7 +81,8 @@ CREATE TABLE transactions.account_adjustment (
     account_reading_id bigint NOT NULL,
     amount numeric(12,2) NOT NULL,
     reason text DEFAULT ''::text NOT NULL,
-    recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT account_adjustment_amount_check CHECK ((amount <> (0)::numeric))
 );
 
@@ -107,7 +112,7 @@ CREATE TABLE transactions.account_reading (
     amount numeric(12,2) NOT NULL,
     as_of timestamp with time zone NOT NULL,
     source character varying DEFAULT 'manual'::character varying NOT NULL,
-    recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT account_reading_kind_check CHECK (((kind)::text = ANY ((ARRAY['opening'::character varying, 'check'::character varying, 'value'::character varying])::text[]))),
     CONSTRAINT account_reading_source_check CHECK (((source)::text = ANY ((ARRAY['manual'::character varying, 'import'::character varying])::text[])))
 );
@@ -137,10 +142,10 @@ CREATE TABLE transactions.account_transfer (
     from_account_id bigint NOT NULL,
     to_account_id bigint NOT NULL,
     amount numeric(12,2) NOT NULL,
-    transferred_on date NOT NULL,
-    transferred_at timestamp with time zone,
+    transferred_at timestamp with time zone NOT NULL,
     notes text DEFAULT ''::text NOT NULL,
-    recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT account_transfer_amount_check CHECK ((amount > (0)::numeric)),
     CONSTRAINT account_transfer_check CHECK ((from_account_id <> to_account_id))
 );
@@ -218,7 +223,7 @@ CREATE TABLE transactions.budget_change (
     after_lines jsonb NOT NULL,
     reason text DEFAULT ''::text NOT NULL,
     actor text DEFAULT ''::text NOT NULL,
-    changed_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT budget_change_check CHECK ((((kind)::text <> 'move'::text) OR (btrim(reason) <> ''::text))),
     CONSTRAINT budget_change_kind_check CHECK (((kind)::text = ANY ((ARRAY['move'::character varying, 'line_added'::character varying, 'line_updated'::character varying, 'line_deleted'::character varying, 'recurring'::character varying])::text[])))
 );
@@ -307,6 +312,7 @@ CREATE TABLE transactions.cash_settings (
     max_age_days integer DEFAULT 3 NOT NULL,
     check_days integer DEFAULT 14 NOT NULL,
     save_from_months integer DEFAULT 3 NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT cash_settings_check_days_check CHECK ((check_days >= 1)),
     CONSTRAINT cash_settings_cushion_check CHECK ((cushion >= (0)::numeric)),
@@ -469,16 +475,17 @@ CREATE TABLE transactions.income_source (
     id bigint NOT NULL,
     user_id bigint NOT NULL,
     name character varying NOT NULL,
-    pattern character varying NOT NULL,
+    frequency character varying NOT NULL,
     anchor_on date NOT NULL,
     second_day smallint,
-    amount numeric(12,2) NOT NULL,
+    fixed_net numeric(12,2),
     ends_on date,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT income_source_amount_check CHECK ((amount > (0)::numeric)),
-    CONSTRAINT income_source_check CHECK ((((pattern)::text = 'semimonthly'::text) = (second_day IS NOT NULL))),
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT income_source_check CHECK ((((frequency)::text = 'semimonthly'::text) = (second_day IS NOT NULL))),
+    CONSTRAINT income_source_fixed_net_check CHECK ((fixed_net > (0)::numeric)),
+    CONSTRAINT income_source_frequency_check CHECK (((frequency)::text = ANY ((ARRAY['weekly'::character varying, 'biweekly'::character varying, 'semimonthly'::character varying, 'monthly'::character varying])::text[]))),
     CONSTRAINT income_source_name_check CHECK (((name)::text <> ''::text)),
-    CONSTRAINT income_source_pattern_check CHECK (((pattern)::text = ANY ((ARRAY['weekly'::character varying, 'biweekly'::character varying, 'semimonthly'::character varying, 'monthly'::character varying])::text[]))),
     CONSTRAINT income_source_second_day_check CHECK (((second_day >= 1) AND (second_day <= 31)))
 );
 
@@ -555,6 +562,37 @@ ALTER TABLE transactions.llm_session ALTER COLUMN id ADD GENERATED ALWAYS AS IDE
 
 
 --
+-- Name: match_tier; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.match_tier (
+    income_source_id bigint NOT NULL,
+    up_to_percent numeric(5,2) NOT NULL,
+    rate numeric(6,4) NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT match_tier_rate_check CHECK ((rate >= (0)::numeric)),
+    CONSTRAINT match_tier_up_to_percent_check CHECK (((up_to_percent > (0)::numeric) AND (up_to_percent <= (100)::numeric)))
+);
+
+
+--
+-- Name: pay_deduction; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.pay_deduction (
+    income_source_id bigint NOT NULL,
+    name character varying NOT NULL,
+    per_pay numeric(12,2) NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT pay_deduction_name_check CHECK (((name)::text <> ''::text)),
+    CONSTRAINT pay_deduction_per_pay_check CHECK ((per_pay >= (0)::numeric))
+);
+
+
+--
 -- Name: paycheque; Type: TABLE; Schema: transactions; Owner: -
 --
 
@@ -564,21 +602,19 @@ CREATE TABLE transactions.paycheque (
     pay_on date NOT NULL,
     origin character varying NOT NULL,
     expected_amount numeric(12,2),
-    received_on date,
+    gross_amount numeric(12,2),
     received_at timestamp with time zone,
     received_amount numeric(12,2),
-    set_aside_amount numeric(12,2),
-    set_aside_transfer_id bigint,
     waiting_as_of timestamp with time zone,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT paycheque_check CHECK (((received_on IS NULL) = (received_amount IS NULL))),
-    CONSTRAINT paycheque_check1 CHECK (((received_at IS NULL) OR (received_on IS NOT NULL))),
-    CONSTRAINT paycheque_check2 CHECK (((waiting_as_of IS NULL) OR (received_on IS NULL))),
+    CONSTRAINT paycheque_check CHECK (((received_at IS NULL) = (received_amount IS NULL))),
+    CONSTRAINT paycheque_check1 CHECK (((waiting_as_of IS NULL) OR (received_at IS NULL))),
+    CONSTRAINT paycheque_check2 CHECK (((gross_amount IS NULL) OR (received_at IS NOT NULL))),
     CONSTRAINT paycheque_expected_amount_check CHECK ((expected_amount >= (0)::numeric)),
+    CONSTRAINT paycheque_gross_amount_check CHECK ((gross_amount >= (0)::numeric)),
     CONSTRAINT paycheque_origin_check CHECK (((origin)::text = ANY ((ARRAY['schedule'::character varying, 'manual'::character varying])::text[]))),
-    CONSTRAINT paycheque_received_amount_check CHECK ((received_amount >= (0)::numeric)),
-    CONSTRAINT paycheque_set_aside_amount_check CHECK ((set_aside_amount >= (0)::numeric))
+    CONSTRAINT paycheque_received_amount_check CHECK ((received_amount >= (0)::numeric))
 );
 
 
@@ -597,6 +633,25 @@ ALTER TABLE transactions.paycheque ALTER COLUMN id ADD GENERATED ALWAYS AS IDENT
 
 
 --
+-- Name: payroll; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.payroll (
+    income_source_id bigint NOT NULL,
+    retirement_percent numeric(5,2) DEFAULT 0 NOT NULL,
+    retirement_from date,
+    tax_at_source boolean DEFAULT false NOT NULL,
+    withholding_scale numeric(8,6) DEFAULT 1 NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT payroll_retirement_from_check CHECK ((EXTRACT(day FROM retirement_from) = (1)::numeric)),
+    CONSTRAINT payroll_retirement_percent_check CHECK (((retirement_percent >= (0)::numeric) AND (retirement_percent <= (100)::numeric))),
+    CONSTRAINT payroll_withholding_scale_check CHECK ((withholding_scale > (0)::numeric))
+);
+
+
+--
 -- Name: planned_cost; Type: TABLE; Schema: transactions; Owner: -
 --
 
@@ -611,6 +666,10 @@ CREATE TABLE transactions.planned_cost (
     every_count integer,
     every_unit character varying,
     save_up boolean,
+    save_from date,
+    save_base numeric(12,2),
+    save_paused_from date,
+    save_paused_until date,
     ends_on date,
     category_id bigint,
     household_id bigint,
@@ -618,15 +677,22 @@ CREATE TABLE transactions.planned_cost (
     budget_month_offset smallint DEFAULT 0 NOT NULL,
     notes text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT planned_cost_amount_check CHECK ((amount > (0)::numeric)),
     CONSTRAINT planned_cost_budget_month_offset_check CHECK ((budget_month_offset = ANY (ARRAY[0, 1]))),
     CONSTRAINT planned_cost_check CHECK (((category_id IS NOT NULL) OR ((household_id IS NULL) AND (budget_month_offset = 0)))),
     CONSTRAINT planned_cost_check1 CHECK ((((kind)::text = 'one_off'::text) = (every_count IS NULL))),
     CONSTRAINT planned_cost_check2 CHECK (((every_count IS NULL) = (every_unit IS NULL))),
+    CONSTRAINT planned_cost_check3 CHECK (((save_from IS NULL) = (save_base IS NULL))),
+    CONSTRAINT planned_cost_check4 CHECK ((((save_paused_from IS NULL) = (save_paused_until IS NULL)) AND (save_paused_from < save_paused_until))),
     CONSTRAINT planned_cost_every_count_check CHECK (((every_count >= 1) AND (every_count <= 120))),
     CONSTRAINT planned_cost_every_unit_check CHECK (((every_unit)::text = ANY ((ARRAY['week'::character varying, 'month'::character varying, 'year'::character varying])::text[]))),
     CONSTRAINT planned_cost_kind_check CHECK (((kind)::text = ANY ((ARRAY['one_off'::character varying, 'bill'::character varying, 'subscription'::character varying])::text[]))),
-    CONSTRAINT planned_cost_name_check CHECK (((name)::text <> ''::text))
+    CONSTRAINT planned_cost_name_check CHECK (((name)::text <> ''::text)),
+    CONSTRAINT planned_cost_save_base_check CHECK ((save_base >= (0)::numeric)),
+    CONSTRAINT planned_cost_save_from_check CHECK ((EXTRACT(day FROM save_from) = (1)::numeric)),
+    CONSTRAINT planned_cost_save_paused_from_check CHECK ((EXTRACT(day FROM save_paused_from) = (1)::numeric)),
+    CONSTRAINT planned_cost_save_paused_until_check CHECK ((EXTRACT(day FROM save_paused_until) = (1)::numeric))
 );
 
 
@@ -651,6 +717,8 @@ ALTER TABLE transactions.planned_cost ALTER COLUMN id ADD GENERATED ALWAYS AS ID
 CREATE TABLE transactions.planned_cost_name (
     planned_cost_id bigint NOT NULL,
     name character varying NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT planned_cost_name_name_check CHECK (((name)::text <> ''::text))
 );
 
@@ -665,16 +733,22 @@ CREATE TABLE transactions.planned_cost_occurrence (
     moved_to date,
     amount numeric(12,2),
     status character varying NOT NULL,
-    paid_on date,
-    paid_at timestamp with time zone,
-    paid_from_account_id bigint,
-    transaction_id bigint,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT planned_cost_occurrence_amount_check CHECK ((amount > (0)::numeric)),
-    CONSTRAINT planned_cost_occurrence_check CHECK ((((status)::text = 'paid'::text) = (paid_on IS NOT NULL))),
-    CONSTRAINT planned_cost_occurrence_check1 CHECK (((paid_at IS NULL) OR (paid_on IS NOT NULL))),
-    CONSTRAINT planned_cost_occurrence_check2 CHECK ((((status)::text = 'paid'::text) OR ((paid_from_account_id IS NULL) AND (transaction_id IS NULL)))),
-    CONSTRAINT planned_cost_occurrence_status_check CHECK (((status)::text = ANY ((ARRAY['expected'::character varying, 'paid'::character varying, 'skipped'::character varying])::text[])))
+    CONSTRAINT planned_cost_occurrence_status_check CHECK (((status)::text = ANY ((ARRAY['expected'::character varying, 'open'::character varying, 'paid'::character varying, 'skipped'::character varying])::text[])))
+);
+
+
+--
+-- Name: planned_cost_payment; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.planned_cost_payment (
+    transaction_id bigint NOT NULL,
+    planned_cost_id bigint NOT NULL,
+    due_on date NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
 
@@ -686,7 +760,24 @@ CREATE TABLE transactions.planned_cost_price (
     planned_cost_id bigint NOT NULL,
     starts_on date NOT NULL,
     amount numeric(12,2) NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT planned_cost_price_amount_check CHECK ((amount > (0)::numeric))
+);
+
+
+--
+-- Name: salary_rate; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.salary_rate (
+    income_source_id bigint NOT NULL,
+    effective_on date NOT NULL,
+    annual numeric(12,2) NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT salary_rate_annual_check CHECK ((annual > (0)::numeric))
 );
 
 
@@ -696,36 +787,6 @@ CREATE TABLE transactions.planned_cost_price (
 
 CREATE TABLE transactions.schema_migrations (
     version character varying NOT NULL
-);
-
-
---
--- Name: set_aside_rule; Type: TABLE; Schema: transactions; Owner: -
---
-
-CREATE TABLE transactions.set_aside_rule (
-    id bigint NOT NULL,
-    income_source_id bigint NOT NULL,
-    pay_of_month smallint,
-    amount numeric(12,2),
-    starts_on date NOT NULL,
-    ends_on date,
-    CONSTRAINT set_aside_rule_amount_check CHECK ((amount > (0)::numeric)),
-    CONSTRAINT set_aside_rule_pay_of_month_check CHECK (((pay_of_month >= 1) AND (pay_of_month <= 5)))
-);
-
-
---
--- Name: set_aside_rule_id_seq; Type: SEQUENCE; Schema: transactions; Owner: -
---
-
-ALTER TABLE transactions.set_aside_rule ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME transactions.set_aside_rule_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
 );
 
 
@@ -823,7 +884,7 @@ CREATE TABLE transactions.transaction_checkpoint (
     id bigint NOT NULL,
     user_id bigint NOT NULL,
     complete_through date NOT NULL,
-    recorded_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
 
@@ -1104,6 +1165,22 @@ ALTER TABLE ONLY transactions.llm_session
 
 
 --
+-- Name: match_tier match_tier_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.match_tier
+    ADD CONSTRAINT match_tier_pkey PRIMARY KEY (income_source_id, up_to_percent);
+
+
+--
+-- Name: pay_deduction pay_deduction_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.pay_deduction
+    ADD CONSTRAINT pay_deduction_pkey PRIMARY KEY (income_source_id, name);
+
+
+--
 -- Name: paycheque paycheque_income_source_id_pay_on_key; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1120,11 +1197,11 @@ ALTER TABLE ONLY transactions.paycheque
 
 
 --
--- Name: paycheque paycheque_set_aside_transfer_id_key; Type: CONSTRAINT; Schema: transactions; Owner: -
+-- Name: payroll payroll_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
-ALTER TABLE ONLY transactions.paycheque
-    ADD CONSTRAINT paycheque_set_aside_transfer_id_key UNIQUE (set_aside_transfer_id);
+ALTER TABLE ONLY transactions.payroll
+    ADD CONSTRAINT payroll_pkey PRIMARY KEY (income_source_id);
 
 
 --
@@ -1144,11 +1221,11 @@ ALTER TABLE ONLY transactions.planned_cost_occurrence
 
 
 --
--- Name: planned_cost_occurrence planned_cost_occurrence_transaction_id_key; Type: CONSTRAINT; Schema: transactions; Owner: -
+-- Name: planned_cost_payment planned_cost_payment_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
-ALTER TABLE ONLY transactions.planned_cost_occurrence
-    ADD CONSTRAINT planned_cost_occurrence_transaction_id_key UNIQUE (transaction_id);
+ALTER TABLE ONLY transactions.planned_cost_payment
+    ADD CONSTRAINT planned_cost_payment_pkey PRIMARY KEY (transaction_id);
 
 
 --
@@ -1168,19 +1245,19 @@ ALTER TABLE ONLY transactions.planned_cost_price
 
 
 --
+-- Name: salary_rate salary_rate_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.salary_rate
+    ADD CONSTRAINT salary_rate_pkey PRIMARY KEY (income_source_id, effective_on);
+
+
+--
 -- Name: schema_migrations schema_migrations_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
 ALTER TABLE ONLY transactions.schema_migrations
     ADD CONSTRAINT schema_migrations_pkey PRIMARY KEY (version);
-
-
---
--- Name: set_aside_rule set_aside_rule_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.set_aside_rule
-    ADD CONSTRAINT set_aside_rule_pkey PRIMARY KEY (id);
 
 
 --
@@ -1255,7 +1332,7 @@ CREATE UNIQUE INDEX idx_account_reading_one_opening ON transactions.account_read
 -- Name: idx_account_transfer_user; Type: INDEX; Schema: transactions; Owner: -
 --
 
-CREATE INDEX idx_account_transfer_user ON transactions.account_transfer USING btree (user_id, transferred_on DESC, id DESC);
+CREATE INDEX idx_account_transfer_user ON transactions.account_transfer USING btree (user_id, transferred_at DESC, id DESC);
 
 
 --
@@ -1389,6 +1466,13 @@ CREATE INDEX idx_llm_session_user_id ON transactions.llm_session USING btree (us
 --
 
 CREATE UNIQUE INDEX idx_planned_cost_open_name ON transactions.planned_cost USING btree (user_id, lower((name)::text)) WHERE (ends_on IS NULL);
+
+
+--
+-- Name: idx_planned_cost_payment_due; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE INDEX idx_planned_cost_payment_due ON transactions.planned_cost_payment USING btree (planned_cost_id, due_on);
 
 
 --
@@ -1545,6 +1629,14 @@ ALTER TABLE ONLY transactions.account
 
 
 --
+-- Name: account account_user_id_parent_account_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.account
+    ADD CONSTRAINT account_user_id_parent_account_id_fkey FOREIGN KEY (user_id, parent_account_id) REFERENCES transactions.account(user_id, id);
+
+
+--
 -- Name: budget budget_household_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1665,6 +1757,22 @@ ALTER TABLE ONLY transactions.llm_session
 
 
 --
+-- Name: match_tier match_tier_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.match_tier
+    ADD CONSTRAINT match_tier_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.payroll(income_source_id) ON DELETE CASCADE;
+
+
+--
+-- Name: pay_deduction pay_deduction_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.pay_deduction
+    ADD CONSTRAINT pay_deduction_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.payroll(income_source_id) ON DELETE CASCADE;
+
+
+--
 -- Name: paycheque paycheque_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1673,11 +1781,11 @@ ALTER TABLE ONLY transactions.paycheque
 
 
 --
--- Name: paycheque paycheque_set_aside_transfer_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+-- Name: payroll payroll_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
-ALTER TABLE ONLY transactions.paycheque
-    ADD CONSTRAINT paycheque_set_aside_transfer_id_fkey FOREIGN KEY (set_aside_transfer_id) REFERENCES transactions.account_transfer(id) ON DELETE SET NULL;
+ALTER TABLE ONLY transactions.payroll
+    ADD CONSTRAINT payroll_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.income_source(id) ON DELETE CASCADE;
 
 
 --
@@ -1705,14 +1813,6 @@ ALTER TABLE ONLY transactions.planned_cost_name
 
 
 --
--- Name: planned_cost_occurrence planned_cost_occurrence_paid_from_account_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.planned_cost_occurrence
-    ADD CONSTRAINT planned_cost_occurrence_paid_from_account_id_fkey FOREIGN KEY (paid_from_account_id) REFERENCES transactions.account(id);
-
-
---
 -- Name: planned_cost_occurrence planned_cost_occurrence_planned_cost_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1721,11 +1821,19 @@ ALTER TABLE ONLY transactions.planned_cost_occurrence
 
 
 --
--- Name: planned_cost_occurrence planned_cost_occurrence_transaction_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+-- Name: planned_cost_payment planned_cost_payment_planned_cost_id_due_on_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
-ALTER TABLE ONLY transactions.planned_cost_occurrence
-    ADD CONSTRAINT planned_cost_occurrence_transaction_id_fkey FOREIGN KEY (transaction_id) REFERENCES transactions.transaction(id);
+ALTER TABLE ONLY transactions.planned_cost_payment
+    ADD CONSTRAINT planned_cost_payment_planned_cost_id_due_on_fkey FOREIGN KEY (planned_cost_id, due_on) REFERENCES transactions.planned_cost_occurrence(planned_cost_id, due_on) ON DELETE CASCADE;
+
+
+--
+-- Name: planned_cost_payment planned_cost_payment_transaction_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.planned_cost_payment
+    ADD CONSTRAINT planned_cost_payment_transaction_id_fkey FOREIGN KEY (transaction_id) REFERENCES transactions.transaction(id);
 
 
 --
@@ -1753,11 +1861,11 @@ ALTER TABLE ONLY transactions.planned_cost
 
 
 --
--- Name: set_aside_rule set_aside_rule_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+-- Name: salary_rate salary_rate_income_source_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
-ALTER TABLE ONLY transactions.set_aside_rule
-    ADD CONSTRAINT set_aside_rule_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.income_source(id) ON DELETE CASCADE;
+ALTER TABLE ONLY transactions.salary_rate
+    ADD CONSTRAINT salary_rate_income_source_id_fkey FOREIGN KEY (income_source_id) REFERENCES transactions.payroll(income_source_id) ON DELETE CASCADE;
 
 
 --

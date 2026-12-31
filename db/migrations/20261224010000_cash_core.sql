@@ -5,13 +5,17 @@ CREATE TABLE account (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id),
     name VARCHAR NOT NULL CHECK (name <> ''),
-    kind VARCHAR NOT NULL CHECK (kind IN ('chequing', 'card', 'savings', 'investment')),
+    kind VARCHAR NOT NULL CHECK (kind IN ('chequing', 'card', 'savings', 'investment', 'pocket')),
+    parent_account_id BIGINT, -- the savings account a pocket is a part of
     payment_day SMALLINT CHECK (payment_day BETWEEN 1 AND 31), -- 31 is the last day of any month
     closed_on DATE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (user_id, id),
-    CHECK ((kind = 'card') = (payment_day IS NOT NULL))
+    FOREIGN KEY (user_id, parent_account_id) REFERENCES account(user_id, id),
+    CHECK ((kind = 'card') = (payment_day IS NOT NULL)),
+    CHECK ((kind = 'pocket') = (parent_account_id IS NOT NULL)),
+    CHECK (parent_account_id <> id)
 );
 CREATE UNIQUE INDEX idx_account_name ON account(user_id, lower(name));
 CREATE UNIQUE INDEX idx_account_one_open_chequing ON account(user_id)
@@ -25,7 +29,9 @@ END $$;
 -- What the bank showed at one moment. On cards a positive amount is money owed.
 -- The opening one is where an account starts, a check is compared with what is
 -- logged, and a value is what an investment was worth. No balance is stored: it
--- is the opening plus everything recorded on the account since.
+-- is the opening plus everything recorded on the account since. The bank does not
+-- know pockets, so one has only an opening of zero, and its account's readings
+-- hold what is in it.
 CREATE TABLE account_reading (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     account_id BIGINT NOT NULL REFERENCES account(id) ON DELETE CASCADE,
@@ -174,11 +180,16 @@ CREATE TABLE planned_cost (
     first_due_on DATE NOT NULL,
     every_count INTEGER CHECK (every_count BETWEEN 1 AND 120),
     every_unit VARCHAR CHECK (every_unit IN ('week', 'month', 'year')),
-    save_up BOOLEAN, -- hold money back for it ahead of time; NULL follows cash_settings
+    save_up BOOLEAN, -- put money by for it ahead of time; NULL does for a one-off and follows cash_settings for the rest
+    -- What was postponed of that. All are the first of a month.
+    save_from DATE CHECK (EXTRACT(DAY FROM save_from) = 1), -- save_base is put by until then, the rest evenly from then on
+    save_base NUMERIC(12, 2) CHECK (save_base >= 0),
+    save_paused_from DATE CHECK (EXTRACT(DAY FROM save_paused_from) = 1), -- nothing more is put by from here
+    save_paused_until DATE CHECK (EXTRACT(DAY FROM save_paused_until) = 1), -- until here, when it catches up
     ends_on DATE, -- before first_due_on cancels the cost
     category_id BIGINT REFERENCES category(id),
     household_id BIGINT REFERENCES household(id),
-    paid_from_account_id BIGINT, -- NULL is the open chequing account
+    paid_from_account_id BIGINT, -- NULL is the open chequing account; money for the cost is put by here
     budget_month_offset SMALLINT NOT NULL DEFAULT 0 CHECK (budget_month_offset IN (0, 1)),
     notes TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -186,7 +197,9 @@ CREATE TABLE planned_cost (
     FOREIGN KEY (user_id, paid_from_account_id) REFERENCES account(user_id, id),
     CHECK (category_id IS NOT NULL OR (household_id IS NULL AND budget_month_offset = 0)),
     CHECK ((kind = 'one_off') = (every_count IS NULL)),
-    CHECK ((every_count IS NULL) = (every_unit IS NULL))
+    CHECK ((every_count IS NULL) = (every_unit IS NULL)),
+    CHECK ((save_from IS NULL) = (save_base IS NULL)),
+    CHECK ((save_paused_from IS NULL) = (save_paused_until IS NULL) AND save_paused_from < save_paused_until)
 );
 CREATE UNIQUE INDEX idx_planned_cost_open_name ON planned_cost(user_id, lower(name)) WHERE ends_on IS NULL;
 

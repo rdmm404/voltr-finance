@@ -57,6 +57,7 @@ type Service interface {
 	ResetOccurrence(context.Context, int64, appcash.Ref, appcash.Date) error
 	LinkTransactions(context.Context, int64, appcash.Ref, appcash.Date, appcash.Link) error
 	UndoOccurrence(context.Context, int64, appcash.Ref, appcash.Date) error
+	PostponeSaving(context.Context, int64, []int64, appcash.Ref, appcash.Postpone) (appcash.Postponed, error)
 }
 
 // Categories resolves the codes planned costs are written and shown with.
@@ -120,6 +121,7 @@ func (h *Handler) Register(router *httpapi.Router) {
 	router.HandleFunc(http.MethodPost, api.CashCostChangePath, h.changeCost)
 	router.HandleFunc(http.MethodPost, api.CashCostLinkPath, h.linkCost)
 	router.HandleFunc(http.MethodPost, api.CashCostUndoPath, h.undoCost)
+	router.HandleFunc(http.MethodPost, api.CashCostPostponePath, h.postponeCost)
 }
 
 // reply writes the value, or the error if there is one.

@@ -820,8 +820,8 @@ SELECT id FROM planned_cost WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY i
 SELECT id FROM users WHERE id = sqlc.arg(user_id)::BIGINT FOR NO KEY UPDATE;
 
 -- name: InsertCashAccount :one
-INSERT INTO account (user_id, name, kind, payment_day)
-VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(name)::VARCHAR, sqlc.arg(kind)::VARCHAR, sqlc.narg(payment_day)::SMALLINT)
+INSERT INTO account (user_id, name, kind, payment_day, parent_account_id)
+VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(name)::VARCHAR, sqlc.arg(kind)::VARCHAR, sqlc.narg(payment_day)::SMALLINT, sqlc.narg(parent_account_id)::BIGINT)
 RETURNING *;
 
 -- name: UpdateCashAccount :execrows
@@ -945,6 +945,8 @@ SET name = sqlc.arg(name)::VARCHAR, kind = sqlc.arg(kind)::VARCHAR, amount = sql
     save_up = sqlc.narg(save_up)::BOOLEAN, ends_on = sqlc.narg(ends_on)::DATE,
     category_id = sqlc.narg(category_id)::BIGINT, household_id = sqlc.narg(household_id)::BIGINT,
     paid_from_account_id = sqlc.narg(paid_from_account_id)::BIGINT,
+    save_from = sqlc.narg(save_from)::DATE, save_base = sqlc.narg(save_base)::NUMERIC,
+    save_paused_from = sqlc.narg(save_paused_from)::DATE, save_paused_until = sqlc.narg(save_paused_until)::DATE,
     budget_month_offset = sqlc.arg(budget_month_offset)::SMALLINT,
     notes = sqlc.arg(notes)::TEXT, updated_at = CURRENT_TIMESTAMP
 WHERE id = sqlc.arg(id)::BIGINT AND user_id = sqlc.arg(user_id)::BIGINT;

@@ -33,52 +33,66 @@ func follows(r Reading, on Date, at *time.Time) (after, tie bool) {
 	return at.After(r.AsOf), false
 }
 
-// settle adds up each account. What names an account by its day alone, on the
+// settle adds up each account; one with pockets holds what they hold too. What names an account by its day alone, on the
 // day the account was opened, came after the opening: saying the account is how
 // one says so.
 func (c *calculation) settle() {
 	c.moves = map[int64][]entry{}
 	early := Date("")
-	add := func(account *AccountState, on Date, at *time.Time, cents int64, ifTied bool) (tie bool) {
+	add := func(id *int64, on Date, at *time.Time, cents int64, ifTied bool) (tie bool) {
+		pocket, account := c.holder(id)
+		if account == nil {
+			return false
+		}
 		opening := account.Opening()
 		if opening == nil || cents == 0 {
 			return false
 		}
 		after, tie := follows(*opening, on, at)
 		if after || (tie && ifTied) {
-			c.moves[account.ID] = append(c.moves[account.ID], entry{on: on, at: at, cents: cents, early: early})
+			e := entry{on: on, at: at, cents: cents, early: early}
+			c.moves[account.ID] = append(c.moves[account.ID], e)
+			if pocket != nil {
+				c.moves[pocket.ID] = append(c.moves[pocket.ID], e)
+			}
 		}
 		return tie
 	}
-	spend := func(account *AccountState, cents int64) int64 {
-		if account.Kind == Card {
+	spend := func(id *int64, cents int64) int64 {
+		if _, account := c.holder(id); account != nil && account.Kind == Card {
 			return cents // more is owed
 		}
 		return -cents
 	}
 
 	for _, t := range c.in.Transactions {
-		a := c.account(t.AccountID)
-		if a == nil {
-			continue
-		}
 		on, at := moment(t.At)
 		// A cost budgeted in the month after it is due is often logged under a day
 		// of that month: rent of the 31st under the 1st. It may have left earlier.
 		if d := c.pays[t.ID]; d != nil && d.cost.BudgetMonthOffset != 0 && d.item.Date < on {
 			early = d.item.Date.AddDays(-matchDays)
 		}
-		add(a, on, at, spend(a, t.AmountCents), true)
+		add(t.AccountID, on, at, spend(t.AccountID, t.AmountCents), true)
 		early = ""
 	}
 	for _, t := range c.in.Transfers {
 		on, at := moment(t.At)
-		if a := c.account(&t.FromAccountID); a != nil {
-			add(a, on, at, spend(a, t.AmountCents), true)
+		out, from := c.holder(&t.FromAccountID)
+		in, to := c.holder(&t.ToAccountID)
+		if from != nil && from == to {
+			// Within one account: the bank sees nothing.
+			for _, side := range []struct {
+				pocket *AccountState
+				cents  int64
+			}{{out, -t.AmountCents}, {in, t.AmountCents}} {
+				if side.pocket != nil {
+					c.moves[side.pocket.ID] = append(c.moves[side.pocket.ID], entry{on: on, at: at, cents: side.cents})
+				}
+			}
+			continue
 		}
-		if a := c.account(&t.ToAccountID); a != nil {
-			add(a, on, at, spend(a, -t.AmountCents), true)
-		}
+		add(&t.FromAccountID, on, at, spend(&t.FromAccountID, t.AmountCents), true)
+		add(&t.ToAccountID, on, at, spend(&t.ToAccountID, -t.AmountCents), true)
 	}
 	if chequing := c.chequing(); chequing != nil {
 		for _, source := range c.in.Sources {
@@ -86,7 +100,7 @@ func (c *calculation) settle() {
 				if p.ReceivedAt == nil || p.ReceivedCents == nil {
 					continue
 				}
-				if on, at := moment(*p.ReceivedAt); add(chequing, on, at, *p.ReceivedCents, false) {
+				if on, at := moment(*p.ReceivedAt); add(&chequing.ID, on, at, *p.ReceivedCents, false) {
 					c.warn(Notice{Code: CodeSameDay, IncomeSourceID: source.ID, AccountID: chequing.ID, Date: p.PayOn},
 						"%s pay arrived the day chequing was opened and is taken to be in the opening balance: give the time it landed if it is not", source.Name)
 				}
@@ -97,10 +111,40 @@ func (c *calculation) settle() {
 	for i := range c.p.Accounts {
 		c.balance(&c.p.Accounts[i])
 	}
+	for _, a := range c.p.Accounts {
+		if a.Kind == Pocket && a.Balance != nil {
+			if parent := c.account(a.ParentID); parent != nil {
+				parent.PocketCents += a.Balance.AmountCents
+			}
+		}
+	}
+}
+
+// holder is the account the bank knows an id by: for a pocket, the one it is in.
+// pocket is set when the id is an open pocket.
+func (c *calculation) holder(id *int64) (pocket, account *AccountState) {
+	if i := slices.IndexFunc(c.in.ClosedPockets, func(a Account) bool { return id != nil && a.ID == *id }); i >= 0 {
+		return nil, c.account(c.in.ClosedPockets[i].ParentID)
+	}
+	account = c.account(id)
+	if account != nil && account.Kind == Pocket {
+		return account, c.account(account.ParentID)
+	}
+	return nil, account
 }
 
 func (c *calculation) balance(a *AccountState) {
-	a.Balance, a.LastCheck, a.DifferenceCents, a.SinceCheck, a.CheckDueOn = nil, nil, 0, 0, ""
+	a.Balance, a.LastCheck, a.DifferenceCents, a.SinceCheck, a.CheckDueOn, a.PocketCents = nil, nil, 0, 0, "", 0
+	if a.Kind == Pocket {
+		var total int64
+		for _, e := range c.moves[a.ID] {
+			total += e.cents
+		}
+		if parent := c.account(a.ParentID); parent != nil && parent.Opening() != nil {
+			a.Balance = &Balance{AccountID: a.ID, AmountCents: total, AsOf: c.now}
+		}
+		return
+	}
 	var last *Reading
 	for i, r := range a.Readings {
 		if !r.AsOf.After(c.now) && (last == nil || !r.AsOf.Before(last.AsOf)) {
@@ -142,7 +186,7 @@ func (c *calculation) balance(a *AccountState) {
 		a.DifferenceCents = closest(last.AmountCents-atCheck, either)
 	}
 	for _, t := range c.in.Transactions {
-		if t.AccountID != nil && *t.AccountID == a.ID {
+		if _, account := c.holder(t.AccountID); account != nil && account.ID == a.ID {
 			on, at := moment(t.At)
 			if after, _ := follows(*last, on, at); after || t.RecordedAt.After(last.AsOf) {
 				a.SinceCheck++

@@ -49,6 +49,12 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 			CategoryID: row.CategoryID, HouseholdID: row.HouseholdID, PaidFromAccountID: row.PaidFromAccountID,
 			BudgetMonthOffset: int(row.BudgetMonthOffset), Notes: row.Notes,
 			CreatedOn: cash.DateOf(row.CreatedAt.Time),
+			Saving: cash.Saving{
+				From: postgres.Day(row.SaveFrom), PausedFrom: postgres.Day(row.SavePausedFrom), PausedUntil: postgres.Day(row.SavePausedUntil),
+			},
+		}
+		if base := m.Optional(row.SaveBase); base != nil {
+			cost.Saving.BaseCents = *base
 		}
 		if row.EveryCount != nil && row.EveryUnit != nil {
 			cost.Every = &cash.Every{Count: int(*row.EveryCount), Unit: cash.Unit(*row.EveryUnit)}

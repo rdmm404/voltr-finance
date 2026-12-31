@@ -466,7 +466,68 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	kind(service.EditPayroll(ctx, userID, office, appcash.PayrollPatch{RemoveSalaries: []appcash.Date{"2026-12-18", "2027-01-01"}}), apperrors.KindValidation)
 	kind(service.EditPayroll(ctx, stranger, office, appcash.PayrollPatch{Note: ptr("x")}), apperrors.KindNotFound)
 
+	// A pocket is a part of a savings account. The bank sees them as one.
+	hisa, err := service.AddAccount(ctx, userID, appcash.AccountInput{Name: "HISA", Kind: appcash.Savings, OpeningCents: cents(500000), OpenedAt: opened})
+	ok(err)
+	pocket, err := service.AddAccount(ctx, userID, appcash.AccountInput{Name: "Trip pocket", PocketOf: &appcash.Ref{Name: "hisa"}})
+	ok(err)
+	_, err = service.AddAccount(ctx, stranger, appcash.AccountInput{Name: "Mine", PocketOf: &appcash.Ref{ID: hisa.ID}})
+	kind(err, apperrors.KindNotFound)
+	_, err = service.AddTransfer(ctx, userID, appcash.TransferInput{From: named("hisa"), To: named("trip pocket"), AmountCents: 60000, When: appcash.When{On: "2026-12-22"}})
+	ok(err)
+	holds := func(account, pockets int64) {
+		t.Helper()
+		states, err := service.Accounts(ctx, userID)
+		ok(err)
+		i := slices.IndexFunc(states, func(a appcash.AccountState) bool { return a.ID == hisa.ID })
+		if states[i].Balance.AmountCents != account || states[i].PocketCents != pockets {
+			t.Fatalf("hisa=%+v", states[i])
+		}
+	}
+	holds(500000, 60000)
+
+	// Saving for a cost can wait a month, and the change is kept only when asked.
+	trip, err := service.AddPlannedCost(ctx, userID, appcash.PlannedCostInput{Name: "Trip", AmountCents: 1000000, FirstDueOn: "2027-10-15", PaidFrom: &appcash.Ref{ID: pocket.ID}})
+	ok(err)
+	postpone := func(change appcash.Postpone) appcash.Saving {
+		t.Helper()
+		_, err := service.PostponeSaving(ctx, userID, []int64{householdID}, appcash.Ref{ID: trip.ID}, change)
+		ok(err)
+		costs, err := service.ListPlannedCosts(ctx, userID)
+		ok(err)
+		return costs[slices.IndexFunc(costs, func(c appcash.PlannedCost) bool { return c.ID == trip.ID })].Saving
+	}
+	if got := postpone(appcash.Postpone{}); got != (appcash.Saving{}) {
+		t.Fatalf("a look saved %+v", got)
+	}
+	thisMonth, nextMonth := appcash.DateOf(now).MonthStart(), appcash.DateOf(now).AddMonths(1)
+	if got := postpone(appcash.Postpone{Save: true}); got != (appcash.Saving{PausedFrom: thisMonth, PausedUntil: nextMonth}) {
+		t.Fatalf("postponed: %+v", got)
+	}
+	if got := postpone(appcash.Postpone{Save: true, Spread: true}); got != (appcash.Saving{From: nextMonth}) {
+		t.Fatalf("spread: %+v", got)
+	}
+	rejects("a wait without an end", `UPDATE planned_cost SET save_paused_from='2027-01-01' WHERE id=$1`, trip.ID)
+	if got := postpone(appcash.Postpone{Save: true, Undo: true}); got != (appcash.Saving{}) {
+		t.Fatalf("undone: %+v", got)
+	}
+	_, err = service.PostponeSaving(ctx, stranger, nil, appcash.Ref{ID: trip.ID}, appcash.Postpone{})
+	kind(err, apperrors.KindNotFound)
+
+	// Emptied and closed, a pocket leaves its account as it was.
+	kind(service.CloseAccount(ctx, userID, appcash.Ref{ID: hisa.ID}, ""), apperrors.KindConflict)
+	_, err = service.AddTransfer(ctx, userID, appcash.TransferInput{From: named("trip pocket"), To: named("hisa"), AmountCents: 60000, When: appcash.When{On: "2026-12-22"}})
+	ok(err)
+	kind(service.CloseAccount(ctx, userID, appcash.Ref{ID: pocket.ID}, ""), apperrors.KindConflict) // the trip names it
+	_, err = service.EndPlannedCost(ctx, userID, appcash.Ref{ID: trip.ID}, "2026-12-01")
+	ok(err)
+	ok(service.CloseAccount(ctx, userID, appcash.Ref{ID: pocket.ID}, ""))
+	holds(500000, 0)
+
 	// The schema holds the invariants on its own.
+	rejects("a pocket in nothing", `INSERT INTO account(user_id,name,kind) VALUES($1,'loose','pocket')`, userID)
+	rejects("savings inside an account", `UPDATE account SET parent_account_id=$2 WHERE id=$1`, buffer.ID, chequing.ID)
+	rejects("a pocket in someone else's account", `INSERT INTO account(user_id,name,kind,parent_account_id) VALUES($1,'theirs','pocket',$2)`, stranger, buffer.ID)
 	rejects("a gross before the pay came", `INSERT INTO paycheque(income_source_id,pay_on,origin,gross_amount) SELECT id,'2027-03-01','manual',1 FROM income_source WHERE user_id=$1 AND name='Office'`, userID)
 	rejects("savings from the middle of a month", `UPDATE payroll SET retirement_from='2026-06-02'`)
 	rejects("a balance update", `UPDATE account_reading SET amount=0`)

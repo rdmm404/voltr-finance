@@ -109,6 +109,9 @@ func (r *Repository) load(ctx context.Context, userID int64, householdIDs []int6
 	}
 	for _, account := range accounts {
 		if account.ClosedOn != "" && account.ClosedOn <= today {
+			if account.Kind == appcash.Pocket {
+				snapshot.ClosedPockets = append(snapshot.ClosedPockets, account)
+			}
 			continue
 		}
 		state := appcash.AccountState{Account: account}
@@ -236,7 +239,7 @@ func (r *Repository) budgets(ctx context.Context, userID int64, householdIDs []i
 // ---- accounts, balances, checkpoints ----
 
 func accountFrom(row sqlc.Account) appcash.Account {
-	account := appcash.Account{ID: row.ID, Name: row.Name, Kind: appcash.AccountKind(row.Kind), ClosedOn: postgres.Day(row.ClosedOn)}
+	account := appcash.Account{ID: row.ID, Name: row.Name, Kind: appcash.AccountKind(row.Kind), ClosedOn: postgres.Day(row.ClosedOn), ParentID: row.ParentAccountID}
 	if row.PaymentDay != nil {
 		account.PaymentDay = int(*row.PaymentDay)
 	}
@@ -260,11 +263,18 @@ func (r *Repository) ListAccounts(ctx context.Context, userID int64) ([]appcash.
 	for _, row := range rows {
 		out = append(out, accountFrom(row))
 	}
+	for i, pocket := range out {
+		for _, a := range out {
+			if pocket.ParentID != nil && a.ID == *pocket.ParentID {
+				out[i].Parent = a.Name
+			}
+		}
+	}
 	return out, nil
 }
 
 func (r *Repository) InsertAccount(ctx context.Context, userID int64, a appcash.Account) (appcash.Account, error) {
-	row, err := r.queries().InsertCashAccount(ctx, sqlc.InsertCashAccountParams{UserID: userID, Name: a.Name, Kind: string(a.Kind), PaymentDay: paymentDay(a)})
+	row, err := r.queries().InsertCashAccount(ctx, sqlc.InsertCashAccountParams{UserID: userID, Name: a.Name, Kind: string(a.Kind), PaymentDay: paymentDay(a), ParentAccountID: a.ParentID})
 	if err != nil {
 		return appcash.Account{}, mapError(err)
 	}
@@ -577,10 +587,16 @@ func (r *Repository) InsertPlannedCost(ctx context.Context, userID int64, c appc
 
 func (r *Repository) UpdatePlannedCost(ctx context.Context, userID int64, c appcash.PlannedCost) error {
 	count, unit := every(c)
+	var base *int64
+	if c.Saving.From != "" {
+		base = &c.Saving.BaseCents
+	}
 	err := found(r.queries().UpdatePlannedCost(ctx, sqlc.UpdatePlannedCostParams{
 		ID: c.ID, UserID: userID, Name: c.Name, Kind: string(c.Kind), Amount: postgres.Numeric(&c.AmountCents), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
 		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
 		PaidFromAccountID: c.PaidFromAccountID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
+		SaveFrom: postgres.Date(c.Saving.From), SaveBase: postgres.Numeric(base),
+		SavePausedFrom: postgres.Date(c.Saving.PausedFrom), SavePausedUntil: postgres.Date(c.Saving.PausedUntil),
 		Notes: c.Notes,
 	}))
 	if err != nil {

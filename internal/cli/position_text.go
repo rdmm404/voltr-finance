@@ -19,6 +19,15 @@ type PositionText struct {
 	HouseholdIDs []int64
 }
 
+// command is one to run, for the same user.
+func (o PositionText) command(format string, args ...any) string {
+	line := "voltr-finance " + fmt.Sprintf(format, args...)
+	if o.UserFlag {
+		line += " --user-id " + strconv.FormatInt(o.UserID, 10)
+	}
+	return line
+}
+
 // RenderCashPosition writes short plain lines, without tables or aligned
 // columns, for a chat window. A position that needs an update shows no figures.
 func RenderCashPosition(w io.Writer, position api.CashPosition, options PositionText) error {
@@ -99,6 +108,8 @@ func writeFigures(out *strings.Builder, position api.CashPosition, options Posit
 	if len(warnings) > 0 {
 		out.WriteString("\nWarnings:\n" + strings.Join(warnings, "\n") + "\n")
 	}
+	writeBreakdown(out, position)
+	writeTransfers(out, position, options)
 	out.WriteString("\nHow:\n")
 	for _, account := range position.Accounts {
 		if account.Kind == "chequing" {
@@ -123,13 +134,41 @@ func writeFigures(out *strings.Builder, position api.CashPosition, options Posit
 	row(out, "-", "Left in budget lines", t.UnspentBudget, "")
 	term(out, "=", "Unbudgeted cash", *position.UnbudgetedCash, "")
 	row(out, "-", "Planned costs to "+shortDay(position.Horizon), t.PlannedCosts, "")
-	row(out, "-", "Saved for bills", t.SavedForBills, "")
+	row(out, "-", "Saved for bills and costs", t.SavedForBills, "")
 	row(out, "-", "Cushion", t.Cushion, "")
 	if l := position.Limit; l != nil {
 		term(out, "=", "Left this month", l.ThisMonth, "")
 		term(out, "", "Lowest chequing from "+shortDay(l.From)+", less the same saved money and cushion", l.LowestPoint, "on "+shortDay(l.LowestOn))
 		out.WriteString("Free to spend is the smaller of those two.\n")
 	}
+}
+
+// writeBreakdown lists where the money in chequing is going.
+func writeBreakdown(out *strings.Builder, position api.CashPosition) {
+	if len(position.ChequingBreakdown) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "\nWhere the %s in chequing is going:\n", position.Totals.Chequing)
+	for _, use := range position.ChequingBreakdown {
+		fmt.Fprintf(out, "%s: %s\n", use.Label, use.Amount)
+	}
+}
+
+func writeTransfers(out *strings.Builder, position api.CashPosition, options PositionText) {
+	for i, t := range position.SuggestedTransfers {
+		if i == 0 {
+			out.WriteString("\nWorth moving:\n")
+		}
+		why := "for " + strings.Join(t.Costs, ", ")
+		if t.Back {
+			why = "chequing or a card paid " + strings.Join(t.Costs, ", ")
+		}
+		fmt.Fprintf(out, "%s from %s to %s (%s)\n  Once it is moved, run: %s\n", t.Amount, t.From, t.To, why, transferCommand(t, options))
+	}
+}
+
+func transferCommand(t api.SuggestedTransfer, options PositionText) string {
+	return options.command("transfers add %s --from %s --to %s", t.Amount, quote(t.From), quote(t.To))
 }
 
 // writeLimit says what keeps free to spend from being higher.
@@ -188,13 +227,7 @@ type step struct {
 // advice says what to do about each notice, in order. A notice with nothing to
 // run or say gets no steps.
 func advice(position api.CashPosition, notices []api.CashNotice, options PositionText) [][]step {
-	user := ""
-	if options.UserFlag {
-		user = " --user-id " + strconv.FormatInt(options.UserID, 10)
-	}
-	command := func(format string, args ...any) string {
-		return "voltr-finance " + fmt.Sprintf(format, args...) + user
-	}
+	command := options.command
 
 	// One command checks every account that is due, so they share a moment.
 	chequing := "CHEQUING"
@@ -240,6 +273,8 @@ func advice(position api.CashPosition, notices []api.CashNotice, options Positio
 				{"something was not logged", "Log what is missing. The difference goes away by itself.", ""},
 				{"nobody knows what it was", "To count it without an explanation, run: ", command("accounts accept %s --reason WHY", quote(or(reason.Account, "NAME")))},
 			}
+		case "pockets_hold_too_much":
+			steps = []step{{"", "Run: ", command("transfers add AMOUNT --from POCKET --to %s", quote(or(reason.Account, "NAME")))}}
 		case "transactions_without_account", "taken_as_in_opening":
 			steps = []step{{"", "For each one under unassigned in the JSON form, run: ", "voltr-finance transactions update --id ID --account NAME"}}
 		case "card_payment_not_logged":
@@ -309,6 +344,9 @@ func addFixes(position *api.CashPosition, options PositionText) {
 			}
 		}
 	}
+	for i, t := range position.SuggestedTransfers {
+		position.SuggestedTransfers[i].Run = transferCommand(t, options)
+	}
 }
 
 // warningLines is each warning, followed by what to run about it.
@@ -344,4 +382,45 @@ func writeNeedsUpdate(out *strings.Builder, position api.CashPosition, options P
 	if len(position.Warnings) > 0 {
 		out.WriteString("\nAlso:\n" + strings.Join(warningLines(position, options), "\n") + "\n")
 	}
+}
+
+// RenderPostponed writes what postponing does, and how to do it.
+func RenderPostponed(w io.Writer, p api.PostponedSaving) error {
+	var out strings.Builder
+	verb := "Would change"
+	if p.Saved {
+		verb = "Changed"
+	}
+	month := p.NextMonth
+	if day, err := time.Parse("2006-01", month); err == nil {
+		month = day.Format("January")
+	}
+	fmt.Fprintf(&out, "%s saving for %s, due %s:\n", verb, p.Cost, shortDay(p.DueOn))
+	line := func(label, before, after string) {
+		if before == after {
+			fmt.Fprintf(&out, "%s: %s\n", label, after)
+		} else {
+			fmt.Fprintf(&out, "%s: %s, was %s\n", label, after, before)
+		}
+	}
+	line("Saved for it this month", p.Before.Target, p.After.Target)
+	line("Saved for it by the end of "+month, p.Before.NextTarget, p.After.NextTarget)
+	line("Each month after that", p.Before.ShareAfter, p.After.ShareAfter)
+	if p.Before.FreeToSpend != nil && p.After.FreeToSpend != nil {
+		line("Free to spend now", *p.Before.FreeToSpend, *p.After.FreeToSpend)
+	}
+	switch left := p.After.NextMonthLeft; {
+	case left == nil:
+		fmt.Fprintf(&out, "No pay is known for %s, so whether it fits is unknown.\n", month)
+	default:
+		line("Left over in "+month+", after its budgets, costs and saving", *p.Before.NextMonthLeft, *left)
+		if strings.HasPrefix(*left, "-") {
+			fmt.Fprintf(&out, "! %s does not have the money for this: it comes up %s short.\n", month, strings.TrimPrefix(*left, "-"))
+		}
+	}
+	if !p.Saved {
+		out.WriteString("Nothing is changed yet. Add --yes to do it.\n")
+	}
+	_, err := io.WriteString(w, out.String())
+	return err
 }

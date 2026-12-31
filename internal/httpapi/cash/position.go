@@ -91,6 +91,9 @@ func (h *Handler) names(ctx context.Context, userID int64, item appcash.Position
 	for _, cost := range item.Costs {
 		needAccounts = needAccounts || cost.PaidFromAccountID != nil
 	}
+	for _, bill := range item.SavedForBills {
+		needAccounts = needAccounts || bill.AccountID != nil
+	}
 	if needAccounts {
 		// Listed rather than taken from the position: a cost may be paid by a closed account.
 		items, err := h.service.ListAccounts(ctx, userID)
@@ -155,9 +158,19 @@ func noticeMoney(cents int64) string {
 	return money(cents)
 }
 
-func savedBill(item appcash.SavedBill) api.SavedBill {
-	return api.SavedBill{Name: item.Name, DueOn: string(item.DueOn), Amount: money(item.AmountCents), Saved: money(item.SavedCents), Counted: item.Counted}
+func (n names) savedBill(item appcash.SavedBill) api.SavedBill {
+	result := api.SavedBill{
+		Name: item.Name, DueOn: string(item.DueOn), Amount: money(item.AmountCents), Target: money(item.TargetCents), Account: n.account(item.AccountID),
+		Saved: money(item.SavedCents), Counted: item.Counted, PausedUntil: month(item.PausedUntil),
+	}
+	if item.AccountID != nil {
+		result.InAccount = money(item.AwayCents)
+	}
+	return result
 }
+
+// month is a day's YYYY-MM.
+func month(d appcash.Date) string { return string(d)[:min(7, len(d))] }
 
 func transactions(items []appcash.Transaction) []api.CashTxn {
 	result := make([]api.CashTxn, 0, len(items))
@@ -184,6 +197,8 @@ func position(item appcash.Position, n names) api.CashPosition {
 		Unassigned:                  transactions(item.Unassigned),
 		Unmapped:                    transactions(item.Unmapped),
 		SavedForBills:               make([]api.SavedBill, 0, len(item.SavedForBills)),
+		ChequingBreakdown:           make([]api.ChequingUse, 0, len(item.Breakdown)),
+		SuggestedTransfers:          make([]api.SuggestedTransfer, 0, len(item.Transfers)),
 		Settings:                    settings(item.Settings),
 	}
 	// A position that needs an update carries no results, whatever it computed.
@@ -219,7 +234,13 @@ func position(item appcash.Position, n names) api.CashPosition {
 		result.Accounts = append(result.Accounts, accountStatus(v, item.Today))
 	}
 	for _, v := range item.SavedForBills {
-		result.SavedForBills = append(result.SavedForBills, savedBill(v))
+		result.SavedForBills = append(result.SavedForBills, n.savedBill(v))
+	}
+	for _, v := range item.Breakdown {
+		result.ChequingBreakdown = append(result.ChequingBreakdown, api.ChequingUse{Kind: string(v.Kind), Label: v.Label, Amount: money(v.AmountCents)})
+	}
+	for _, v := range item.Transfers {
+		result.SuggestedTransfers = append(result.SuggestedTransfers, api.SuggestedTransfer{From: v.From, To: v.To, Amount: money(v.AmountCents), Costs: v.Costs, Back: v.Back})
 	}
 	orderNotices(result.Reasons, result.Accounts)
 	orderNotices(result.Warnings, result.Accounts)

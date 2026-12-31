@@ -163,9 +163,12 @@ func (c *calculation) isLate(d *due) bool {
 	return deadline <= c.today && c.in.CompleteThrough >= deadline
 }
 
-// next is the first unpaid date of a repeating payment from a day on.
+// next is the first unpaid date of a cost from a day on.
 func (c *calculation) next(cost PlannedCost, from Date) (Date, Occurrence, bool) {
-	to := max(from, cost.FirstDueOn).AddMonths(2*cost.Every.months() + 2)
+	to := Date("9999-12-31")
+	if cost.Repeats() {
+		to = max(from, cost.FirstDueOn).AddMonths(2*cost.Every.months() + 2)
+	}
 	for _, o := range occurrences(cost, to) {
 		date := o.DueOn
 		if o.MovedTo != "" {
@@ -183,55 +186,6 @@ func (c *calculation) next(cost PlannedCost, from Date) (Date, Occurrence, bool)
 	}
 	return "", Occurrence{}, false
 }
-
-// savings works out what should be put by already for payments too rare for the
-// month they fall in. Each month from the one the last was due in holds an equal
-// share, so the whole is there the month before the next.
-func (c *calculation) savings() {
-	for _, cost := range c.in.Costs {
-		if !cost.Repeats() || (cost.EndsOn != "" && cost.EndsOn < c.today) {
-			continue
-		}
-		if payer := c.account(cost.PaidFromAccountID); !c.in.Settings.Saves(cost) || (payer != nil && !payer.spends()) {
-			continue
-		}
-		on, o, ok := c.next(cost, c.today)
-		if !ok {
-			continue
-		}
-		start := on.AddMonths(-cost.Every.months())
-		if cost.CreatedOn.MonthStart() > start {
-			start = cost.CreatedOn.MonthStart()
-		}
-		months := monthsBetween(start, on)
-		held := min(monthsBetween(start, c.today)+1, months)
-		if months <= 0 || held <= 0 {
-			continue // due this month: counted in full
-		}
-		bill := SavedBill{PlannedCostID: cost.ID, Name: cost.Name, DueOn: on, AmountCents: amountOf(cost, o), Counted: on <= c.horizon}
-		bill.SavedCents = bill.AmountCents * int64(held) / int64(months)
-		if !bill.Counted {
-			c.p.Totals.SavedForBillsCents += bill.SavedCents
-		}
-		c.p.SavedForBills = append(c.p.SavedForBills, bill)
-	}
-}
-
-// Saves reports whether money is put by for a payment ahead of time.
-func (s Settings) Saves(cost PlannedCost) bool {
-	if cost.SaveUp != nil {
-		return *cost.SaveUp
-	}
-	return cost.Repeats() && cost.Every.rarerThan(s.SaveFromMonths)
-}
-
-func monthsBetween(from, to Date) int {
-	a, b := from.Time(), to.Time()
-	return (b.Year()-a.Year())*12 + int(b.Month()) - int(a.Month())
-}
-
-// spends reports an account that free to spend looks at.
-func (a AccountState) spends() bool { return a.Kind == Chequing || a.Kind == Card }
 
 // ---- suggestions ----
 

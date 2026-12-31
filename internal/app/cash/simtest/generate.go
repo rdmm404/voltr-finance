@@ -193,6 +193,7 @@ func Generate(seed uint64) Scenario {
 			g.add(Event{Kind: BankCheck, At: at})
 		}
 	}
+	cfg.Pocket = g.chance(.5)
 	return *s
 }
 
@@ -313,6 +314,7 @@ func Shrink(s Scenario, fails func(Scenario) bool) Scenario {
 		}
 	}
 	try(func(c *Config) { c.Midnight = false })
+	try(func(c *Config) { c.Pocket = false })
 	try(func(c *Config) { c.HorizonDays = 0 })
 	try(func(c *Config) { c.Cushion = 0 })
 	try(func(c *Config) { c.PayCents = 200000 })

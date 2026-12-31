@@ -19,6 +19,9 @@ const (
 	Card       AccountKind = "card"
 	Savings    AccountKind = "savings"
 	Investment AccountKind = "investment"
+	// Pocket is a part of a savings account kept for something. The bank knows
+	// only the whole account.
+	Pocket AccountKind = "pocket"
 )
 
 type Frequency string
@@ -55,7 +58,13 @@ type Account struct {
 	// PaymentDay is the day of the month a card is paid; 31 is the last day of any.
 	PaymentDay int  `json:"paymentDay,omitempty"`
 	ClosedOn   Date `json:"closedOn,omitempty"`
+	// ParentID and Parent are the savings account a pocket is in.
+	ParentID *int64 `json:"parentAccountId,omitempty"`
+	Parent   string `json:"pocketOf,omitempty"`
 }
+
+// spends reports an account that free to spend looks at.
+func (a Account) spends() bool { return a.Kind == Chequing || a.Kind == Card }
 
 // LastDay is the payment day of a card that names none: the end of the month.
 const LastDay = 31
@@ -102,6 +111,16 @@ type AccountState struct {
 	DifferenceCents int64 `json:"differenceCents"`
 	SinceCheck      int   `json:"transactionsSinceCheck"`
 	CheckDueOn      Date  `json:"checkDueOn,omitempty"`
+	// PocketCents is the part of the balance that is in its pockets.
+	PocketCents int64 `json:"pocketCents,omitempty"`
+}
+
+// unassigned is what an account holds outside its pockets.
+func (a AccountState) unassigned() int64 {
+	if a.Balance == nil {
+		return 0
+	}
+	return a.Balance.AmountCents - a.PocketCents
 }
 
 // Opening is the reading a tracked account starts from.
@@ -204,9 +223,13 @@ type PlannedCost struct {
 	HouseholdID *int64   `json:"householdId,omitempty"` // nil is the personal budget
 	// Statement holds what it is called on statements, besides its own name.
 	Statement []string `json:"statementNames,omitempty"`
-	// SaveUp holds money back ahead of time; nil follows the settings.
+	// SaveUp puts money by ahead of time; nil does for a one-off and for what is
+	// rarer than the settings say.
 	SaveUp *bool `json:"saveUp,omitempty"`
+	// Saving is what was postponed of that.
+	Saving Saving `json:"saving,omitzero"`
 	// PaidFromAccountID is what usually pays it; nil is the open chequing account.
+	// Money for it is saved there.
 	PaidFromAccountID *int64 `json:"paidFromAccountId,omitempty"`
 	// BudgetMonthOffset is 1 when the cost belongs to the month after it is due.
 	BudgetMonthOffset int          `json:"budgetMonthOffset"`
@@ -237,6 +260,19 @@ type Occurrence struct {
 	Status      OccurrenceStatus `json:"status"`
 	// Payments are the transactions a person said paid it. Each pays one cost.
 	Payments []int64 `json:"transactionIds,omitempty"`
+}
+
+// Saving is how putting money by for a cost was changed. Dates are the first of
+// a month. What was said for an earlier due date no longer counts.
+type Saving struct {
+	// From restarts the plan: BaseCents is put by until then, and the rest goes
+	// evenly over the months from it on.
+	From      Date  `json:"from,omitempty"`
+	BaseCents int64 `json:"baseCents,omitempty"`
+	// From PausedFrom until PausedUntil nothing more is put by. After that the
+	// plan is caught up with at once.
+	PausedFrom  Date `json:"pausedFrom,omitempty"`
+	PausedUntil Date `json:"pausedUntil,omitempty"`
 }
 
 type Settings struct {
@@ -286,6 +322,7 @@ type Transaction struct {
 type Snapshot struct {
 	UserID          int64
 	Accounts        []AccountState // open accounts
+	ClosedPockets   []Account      // of open accounts: what went through them is still in the bank's figures
 	Transfers       []Transfer
 	CompleteThrough Date // empty if never said
 	Sources         []IncomeSource
@@ -332,6 +369,7 @@ const (
 	CodePayWaiting        Code = "pay_waiting"
 	CodePriceChanged      Code = "price_changed"
 	CodeChargedAfterEnd   Code = "charged_after_end"
+	CodePocketsOver       Code = "pockets_hold_too_much"
 )
 
 // Notice is a reason or a warning, with whatever it is about.
@@ -374,6 +412,10 @@ type Position struct {
 	FreeCents       *int64      `json:"freeToSpendCents"`
 	Limit           *Limit      `json:"limit"`
 	Projection      *Projection `json:"projection"`
+	// Breakdown says where the money in chequing is going. It adds up to it.
+	Breakdown []ChequingUse `json:"chequingBreakdown"`
+	// Transfers are worth making: money for a cost is in the wrong account.
+	Transfers []SuggestedTransfer `json:"suggestedTransfers"`
 	// BudgetLeftCents is what remains on budget lines less unmapped spending.
 	BudgetLeftCents int64 `json:"budgetLeftCents"`
 }
@@ -397,15 +439,58 @@ type Limit struct {
 	From Date `json:"from"`
 }
 
-// SavedBill is money held back for a payment too rare for one month to carry.
+// SavedBill is money put by for a bill or a cost ahead of time.
 type SavedBill struct {
 	PlannedCostID int64  `json:"plannedCostId"`
 	Name          string `json:"name"`
 	DueOn         Date   `json:"dueOn"`
-	AmountCents   int64  `json:"amountCents"`
-	SavedCents    int64  `json:"savedCents"`
-	// Counted is false once the bill itself is subtracted in full.
+	AmountCents   int64  `json:"amountCents"` // what is left to pay of it
+	// TargetCents is what should be put by today. AwayCents of it is in
+	// AccountID, which pays the cost; nil is chequing. The rest, SavedCents, is
+	// held in chequing.
+	TargetCents int64  `json:"targetCents"`
+	AwayCents   int64  `json:"awayCents"`
+	SavedCents  int64  `json:"savedCents"`
+	AccountID   *int64 `json:"accountId,omitempty"`
+	// Counted is set once the cost itself is subtracted in full.
 	Counted bool `json:"counted"`
+	// PausedUntil is the month saving goes on, if it was postponed.
+	PausedUntil Date `json:"pausedUntil,omitempty"`
+}
+
+type UseKind string
+
+const (
+	UseCard       UseKind = "card"
+	UseUnassigned UseKind = "no_account"
+	UseCosts      UseKind = "costs"
+	UseBudgets    UseKind = "budgets"
+	UseSaved      UseKind = "saved"
+	UseCushion    UseKind = "cushion"
+	UseLowest     UseKind = "lowest_point"
+	UsePay        UseKind = "pay_to_come"
+	UseFree       UseKind = "free"
+)
+
+// ChequingUse is one part of the money in chequing and what it is for. Pay still
+// to come is negative: it pays for a part of the rest.
+type ChequingUse struct {
+	Kind        UseKind `json:"kind"`
+	Label       string  `json:"label"`
+	AmountCents int64   `json:"amountCents"`
+}
+
+// SuggestedTransfer puts money where its cost is paid from, or back into
+// chequing when that paid instead.
+type SuggestedTransfer struct {
+	FromAccountID int64    `json:"fromAccountId"`
+	From          string   `json:"from"`
+	ToAccountID   int64    `json:"toAccountId"`
+	To            string   `json:"to"`
+	AmountCents   int64    `json:"amountCents"`
+	Costs         []string `json:"costs"`
+	// Back is set when it repays chequing.
+	Back bool `json:"back,omitempty"`
 }
 
 // Totals are the terms of the two results:
