@@ -612,6 +612,8 @@ payment.
 
 `recurring suggest` looks for charges with the same name, steady gaps and about
 the same amount, and gives the command that adds each in `add`. It adds nothing.
+A charge every four weeks is told apart from a monthly one: added as `4weeks`,
+its budget line grows by two payments in a month that has two.
 
 ### costs
 

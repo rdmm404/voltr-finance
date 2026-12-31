@@ -344,6 +344,7 @@ func repeating(group []Transaction, logged Date) (Suggestion, bool) {
 		run := []Transaction{last}
 		low, high, first := last.AmountCents, last.AmountCents, on
 		charges, missed := 1, 0
+		weekly := false
 	back:
 		for i := len(group) - 2; i >= 0; i-- {
 			t := group[i]
@@ -362,6 +363,10 @@ func repeating(group []Transaction, logged Date) (Suggestion, bool) {
 				break back
 			}
 			run, first = append(run, t), DateOf(t.At)
+			// The latest three say how it goes now; it may have changed since.
+			if charges == 3 && gap > 0 {
+				weekly = fourWeekly(first, on, 2+missed)
+			}
 			low, high = min(low, t.AmountCents), max(high, t.AmountCents)
 		}
 		// Meals out can fall at steady gaps too. What sets a bill apart is its
@@ -374,18 +379,31 @@ func repeating(group []Transaction, logged Date) (Suggestion, bool) {
 		if charges < needed || 2*missed >= charges {
 			continue
 		}
+		every := step.every
+		if every == (Every{1, Months}) && weekly {
+			every = Every{4, Weeks}
+		}
 		slices.Reverse(run)
 		s := Suggestion{
 			Name: sharedName(run), AmountCents: last.AmountCents, Varies: low != high,
-			Every: step.every, LastOn: on, Charges: charges, CategoryID: last.CategoryID, HouseholdID: last.HouseholdID, AccountID: last.AccountID,
+			Every: every, LastOn: on, Charges: charges, CategoryID: last.CategoryID, HouseholdID: last.HouseholdID, AccountID: last.AccountID,
 		}
-		s.NextDueOn = dueDates(PlannedCost{FirstDueOn: on, Every: &step.every}, on.AddDays(400))[1]
+		s.NextDueOn = dueDates(PlannedCost{FirstDueOn: on, Every: &every}, on.AddDays(400))[1]
 		for _, t := range run {
 			s.IDs = append(s.IDs, t.ID)
 		}
 		return s, true
 	}
 	return Suggestion{}, false
+}
+
+// fourWeekly tells a charge every four weeks from a monthly one by where that
+// many gaps have led. It has to fit clearly better, since a monthly charge can
+// move a day or two around a weekend.
+func fourWeekly(first, last Date, gaps int) bool {
+	weeks := DaysBetween(first.AddDays(28*gaps), last)
+	months := DaysBetween(dayOfMonth(first.AddMonths(gaps), first.Time().Day()), last)
+	return 2*max(weeks, -weeks) < max(months, -months)
 }
 
 // sharedName is the longest run of words in every one of these descriptions, as

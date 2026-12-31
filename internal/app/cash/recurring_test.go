@@ -220,6 +220,43 @@ func TestSuggestions(t *testing.T) {
 	}
 }
 
+func TestSuggestionsTellFourWeeksFromAMonth(t *testing.T) {
+	for name, tc := range map[string]struct {
+		days []Date
+		want Every
+		next Date
+	}{
+		"every four weeks":         {[]Date{"2026-10-07", "2026-11-04", "2026-12-02"}, Every{4, Weeks}, "2026-12-30"},
+		"shipped a day late":       {[]Date{"2026-10-07", "2026-11-04", "2026-12-03"}, Every{4, Weeks}, "2026-12-31"},
+		"one never entered":        {[]Date{"2026-08-12", "2026-09-09", "2026-11-04", "2026-12-02"}, Every{4, Weeks}, "2026-12-30"},
+		"monthly since a while":    {[]Date{"2026-07-08", "2026-08-05", "2026-09-02", "2026-09-30", "2026-11-01", "2026-12-01"}, Every{1, Months}, "2027-01-01"},
+		"monthly over a February":  {[]Date{"2026-01-04", "2026-02-04", "2026-03-04"}, Every{1, Months}, "2026-04-04"},
+		"monthly, moved a weekend": {[]Date{"2026-01-06", "2026-02-04", "2026-03-04"}, Every{1, Months}, "2026-04-04"},
+		"monthly on the last day":  {[]Date{"2025-12-31", "2026-01-31", "2026-02-28"}, Every{1, Months}, "2026-03-28"},
+	} {
+		w := base()
+		w.Transactions = nil
+		for _, day := range tc.days {
+			w.spend(day, 80, food, nil)
+			w.on(cardAID).Description = "Coffee beans"
+		}
+		got := Suggest(w.Snapshot, at(tc.days[len(tc.days)-1].AddDays(3), 12))
+		if len(got) != 1 || got[0].Every != tc.want || got[0].NextDueOn != tc.next {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// Four weeks apart, most months hold one payment and some hold two.
+func TestAMonthCanHoldTwoPayments(t *testing.T) {
+	cost := PlannedCost{AmountCents: dollars(80), FirstDueOn: "2026-12-02", Every: &Every{4, Weeks}}
+	for month, want := range map[Date]int64{"2026-12-01": 160, "2027-01-01": 80, "2027-02-01": 80} {
+		if got, _ := DueIn(cost, month); got != dollars(want) {
+			t.Errorf("%s: %s", month, money(got))
+		}
+	}
+}
+
 func TestSuggestionsSurviveMessyRecords(t *testing.T) {
 	type charge struct {
 		name   string
