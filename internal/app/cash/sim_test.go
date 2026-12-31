@@ -89,7 +89,7 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 		out.Accounts = append(out.Accounts, a)
 	}
 
-	source := cash.IncomeSource{ID: 1, Name: "Pay", Frequency: cash.Biweekly, AnchorOn: day(cfg.PayAnchor), AmountCents: cfg.PayCents}
+	source := cash.IncomeSource{ID: 1, Name: "Pay", Frequency: cash.Biweekly, AnchorOn: day(cfg.PayAnchor), FixedNetCents: ptr(cfg.PayCents)}
 	switch cfg.PayEvery {
 	case 7:
 		source.Frequency = cash.Weekly

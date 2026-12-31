@@ -701,6 +701,31 @@ SELECT * FROM transaction_checkpoint WHERE user_id = sqlc.arg(user_id)::BIGINT O
 -- name: ListIncomeSources :many
 SELECT * FROM income_source WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY id;
 
+-- name: ListPayrolls :many
+SELECT p.income_source_id, p.retirement_percent::FLOAT8 AS retirement_percent, p.retirement_from, p.tax_at_source,
+    p.withholding_scale::FLOAT8 AS withholding_scale, p.note
+FROM payroll p
+JOIN income_source s ON s.id = p.income_source_id
+WHERE s.user_id = sqlc.arg(user_id)::BIGINT;
+
+-- name: ListSalaryRates :many
+SELECT r.* FROM salary_rate r
+JOIN income_source s ON s.id = r.income_source_id
+WHERE s.user_id = sqlc.arg(user_id)::BIGINT
+ORDER BY r.effective_on;
+
+-- name: ListMatchTiers :many
+SELECT m.income_source_id, m.up_to_percent::FLOAT8 AS up_to_percent, m.rate::FLOAT8 AS rate FROM match_tier m
+JOIN income_source s ON s.id = m.income_source_id
+WHERE s.user_id = sqlc.arg(user_id)::BIGINT
+ORDER BY m.up_to_percent;
+
+-- name: ListPayDeductions :many
+SELECT d.* FROM pay_deduction d
+JOIN income_source s ON s.id = d.income_source_id
+WHERE s.user_id = sqlc.arg(user_id)::BIGINT
+ORDER BY lower(d.name);
+
 -- name: ListUserPaycheques :many
 SELECT p.* FROM paycheque p
 JOIN income_source s ON s.id = p.income_source_id
@@ -837,26 +862,64 @@ INSERT INTO transaction_checkpoint (user_id, complete_through)
 VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(complete_through)::DATE);
 
 -- name: InsertIncomeSource :one
-INSERT INTO income_source (user_id, name, frequency, anchor_on, second_day, amount, ends_on)
+INSERT INTO income_source (user_id, name, frequency, anchor_on, second_day, fixed_net, ends_on)
 VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(name)::VARCHAR, sqlc.arg(frequency)::VARCHAR,
-    sqlc.arg(anchor_on)::DATE, sqlc.narg(second_day)::SMALLINT, sqlc.arg(amount)::NUMERIC, sqlc.narg(ends_on)::DATE)
+    sqlc.arg(anchor_on)::DATE, sqlc.narg(second_day)::SMALLINT, sqlc.narg(fixed_net)::NUMERIC, sqlc.narg(ends_on)::DATE)
 RETURNING *;
 
 -- name: UpdateIncomeSource :execrows
 UPDATE income_source
 SET name = sqlc.arg(name)::VARCHAR, frequency = sqlc.arg(frequency)::VARCHAR, anchor_on = sqlc.arg(anchor_on)::DATE,
-    second_day = sqlc.narg(second_day)::SMALLINT, amount = sqlc.arg(amount)::NUMERIC, ends_on = sqlc.narg(ends_on)::DATE,
+    second_day = sqlc.narg(second_day)::SMALLINT, fixed_net = sqlc.narg(fixed_net)::NUMERIC, ends_on = sqlc.narg(ends_on)::DATE,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = sqlc.arg(id)::BIGINT AND user_id = sqlc.arg(user_id)::BIGINT;
 
+-- The source belongs to the user and is locked in this transaction. Rows that
+-- stay as they are keep the day they were changed.
+-- name: SavePayroll :exec
+INSERT INTO payroll (income_source_id, retirement_percent, retirement_from, tax_at_source, withholding_scale, note)
+VALUES (sqlc.arg(income_source_id)::BIGINT, sqlc.arg(retirement_percent)::FLOAT8, sqlc.narg(retirement_from)::DATE,
+    sqlc.arg(tax_at_source)::BOOLEAN, sqlc.arg(withholding_scale)::FLOAT8, sqlc.arg(note)::TEXT)
+ON CONFLICT (income_source_id) DO UPDATE
+SET retirement_percent = EXCLUDED.retirement_percent, retirement_from = EXCLUDED.retirement_from,
+    tax_at_source = EXCLUDED.tax_at_source, withholding_scale = EXCLUDED.withholding_scale, note = EXCLUDED.note,
+    updated_at = CURRENT_TIMESTAMP;
+
+-- name: DeleteSalaryRates :exec
+DELETE FROM salary_rate WHERE income_source_id = sqlc.arg(income_source_id)::BIGINT AND NOT (effective_on = ANY(sqlc.arg(keep)::DATE[]));
+
+-- name: SaveSalaryRate :exec
+INSERT INTO salary_rate (income_source_id, effective_on, annual, note) VALUES ($1, $2, $3, $4)
+ON CONFLICT (income_source_id, effective_on) DO UPDATE
+SET annual = EXCLUDED.annual, note = EXCLUDED.note, updated_at = CURRENT_TIMESTAMP
+WHERE (salary_rate.annual, salary_rate.note) IS DISTINCT FROM (EXCLUDED.annual, EXCLUDED.note);
+
+-- name: DeleteMatchTiers :exec
+DELETE FROM match_tier WHERE income_source_id = sqlc.arg(income_source_id)::BIGINT AND NOT (up_to_percent = ANY(sqlc.arg(keep)::FLOAT8[]));
+
+-- name: SaveMatchTier :exec
+INSERT INTO match_tier (income_source_id, up_to_percent, rate)
+VALUES (sqlc.arg(income_source_id)::BIGINT, sqlc.arg(up_to_percent)::FLOAT8, sqlc.arg(rate)::FLOAT8)
+ON CONFLICT (income_source_id, up_to_percent) DO UPDATE SET rate = EXCLUDED.rate, updated_at = CURRENT_TIMESTAMP
+WHERE match_tier.rate <> EXCLUDED.rate;
+
+-- name: DeletePayDeductions :exec
+DELETE FROM pay_deduction WHERE income_source_id = sqlc.arg(income_source_id)::BIGINT AND NOT (name = ANY(sqlc.arg(keep)::VARCHAR[]));
+
+-- name: SavePayDeduction :exec
+INSERT INTO pay_deduction (income_source_id, name, per_pay, note) VALUES ($1, $2, $3, $4)
+ON CONFLICT (income_source_id, name) DO UPDATE
+SET per_pay = EXCLUDED.per_pay, note = EXCLUDED.note, updated_at = CURRENT_TIMESTAMP
+WHERE (pay_deduction.per_pay, pay_deduction.note) IS DISTINCT FROM (EXCLUDED.per_pay, EXCLUDED.note);
+
 -- name: SavePaycheque :execrows
-INSERT INTO paycheque (income_source_id, pay_on, origin, expected_amount, received_at, received_amount, waiting_as_of)
+INSERT INTO paycheque (income_source_id, pay_on, origin, expected_amount, gross_amount, received_at, received_amount, waiting_as_of)
 SELECT s.id, sqlc.arg(pay_on)::DATE, sqlc.arg(origin)::VARCHAR, sqlc.narg(expected_amount)::NUMERIC,
-    sqlc.narg(received_at)::TIMESTAMPTZ, sqlc.narg(received_amount)::NUMERIC, sqlc.narg(waiting_as_of)::TIMESTAMPTZ
+    sqlc.narg(gross_amount)::NUMERIC, sqlc.narg(received_at)::TIMESTAMPTZ, sqlc.narg(received_amount)::NUMERIC, sqlc.narg(waiting_as_of)::TIMESTAMPTZ
 FROM income_source s
 WHERE s.id = sqlc.arg(income_source_id)::BIGINT AND s.user_id = sqlc.arg(user_id)::BIGINT
 ON CONFLICT (income_source_id, pay_on) DO UPDATE
-SET origin = EXCLUDED.origin, expected_amount = EXCLUDED.expected_amount, received_at = EXCLUDED.received_at,
+SET origin = EXCLUDED.origin, expected_amount = EXCLUDED.expected_amount, gross_amount = EXCLUDED.gross_amount, received_at = EXCLUDED.received_at,
     received_amount = EXCLUDED.received_amount, waiting_as_of = EXCLUDED.waiting_as_of, updated_at = CURRENT_TIMESTAMP;
 
 -- name: DeletePaycheque :exec

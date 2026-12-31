@@ -54,7 +54,8 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 	service := appcash.NewService(postgrescash.NewRepository(pool), time.Now)
 	today := appcash.DateOf(time.Now())
 	monthly := appcash.Every{Count: 1, Unit: appcash.Months}
-	source, err := service.AddIncomeSource(ctx, userID, appcash.IncomeSourceInput{Name: "Pay", Frequency: appcash.Weekly, AnchorOn: today.AddDays(-140), AmountCents: 100_000})
+	net := int64(100_000)
+	source, err := service.AddIncomeSource(ctx, userID, appcash.IncomeSourceInput{Name: "Pay", Frequency: appcash.Weekly, AnchorOn: today.AddDays(-140), FixedNetCents: &net})
 	ok(err)
 	cost, err := service.AddPlannedCost(ctx, userID, appcash.PlannedCostInput{Name: "Cost", AmountCents: 5_000, FirstDueOn: today.AddDays(-20), Every: &monthly})
 	ok(err)
@@ -81,9 +82,13 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 	for i := range 20 {
 		payOn := today.AddDays(-140 + 7*i)
 		both(
-			func() error { return service.ReceivePay(ctx, userID, ref, payOn, 100_000, appcash.When{On: today}) },
-			func() error { return service.ReceivePay(ctx, userID, ref, payOn, 100_000, appcash.When{On: today}) })
-		rows, err := service.ListPaycheques(ctx, userID, ref, payOn, payOn)
+			func() error {
+				return service.ReceivePay(ctx, userID, ref, payOn, 100_000, nil, appcash.When{On: today})
+			},
+			func() error {
+				return service.ReceivePay(ctx, userID, ref, payOn, 100_000, nil, appcash.When{On: today})
+			})
+		rows, err := service.ListPays(ctx, userID, ref, payOn, payOn)
 		ok(err)
 		if len(rows) != 1 || rows[0].ReceivedOn() == "" {
 			t.Fatalf("round %d: %+v", i, rows)

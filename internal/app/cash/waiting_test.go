@@ -33,7 +33,7 @@ func TestWaitingPay(t *testing.T) {
 func TestWaitingOnTheLastDayIsNotCounted(t *testing.T) {
 	w := base()
 	w.CompleteThrough = "2026-12-31"
-	w.Sources = []IncomeSource{{ID: 1, Name: "job", Frequency: Monthly, AnchorOn: "2026-12-31", AmountCents: dollars(2500)}}
+	w.Sources = []IncomeSource{{ID: 1, Name: "job", Frequency: Monthly, AnchorOn: "2026-12-31", FixedNetCents: ptr(dollars(2500))}}
 	w.waitingOn("2026-12-31", at("2026-12-31", 13))
 	p := w.position("2026-12-31")
 	if p.Status != StatusOK || p.Totals.PayThisMonthCents != 0 || p.Totals.PayAfterMonthEndCents != dollars(2500) || p.Pays[0].CountedCents != 0 {

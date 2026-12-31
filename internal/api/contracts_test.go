@@ -15,7 +15,7 @@ func TestVersionedRouteContracts(t *testing.T) {
 		MonthlyBudgetsPath, BudgetReportPath, BudgetLinesPath, BudgetLinePath, BudgetMovesPath, BudgetChangesPath,
 		CashSettingsPath, CashCheckpointsPath, CashAccountsPath, CashAccountClosePath, CashAccountCheckPath, CashAccountAcceptPath, CashAccountHistoryPath,
 		CashTransfersPath, CashTransferDeletePath, CashRecurringPath, CashSuggestionsPath,
-		CashPaySourcesPath, CashPaySourceEndPath, CashPositionPath, CashPaysPath, CashPaySchedulePath,
+		CashPaySourcesPath, CashPaySourceEndPath, CashPayrollPath, CashPositionPath, CashPaysPath, CashPaySchedulePath,
 		CashPayReceivePath, CashPayUndoPath, CashPayWaitingPath, CashCostsPath,
 		CashCostEndPath, CashCostUpcomingPath, CashCostSkipPath, CashCostChangePath,
 		CashCostLinkPath, CashCostUndoPath,

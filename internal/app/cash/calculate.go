@@ -331,17 +331,14 @@ func (c *calculation) pay() {
 	for _, source := range c.in.Sources {
 		for _, pay := range pays(source, c.today.AddMonths(-2), c.until) {
 			if !pay.beforeAnchor {
-				c.onePay(source, pay.Paycheque)
+				c.onePay(source, pay)
 			}
 		}
 	}
 }
 
-func (c *calculation) onePay(source IncomeSource, pay Paycheque) {
-	item := PayItem{IncomeSourceID: source.ID, Source: source.Name, PayOn: pay.PayOn, Date: pay.PayOn, AmountCents: source.AmountCents, State: PayUnknown}
-	if pay.ExpectedCents != nil {
-		item.AmountCents = *pay.ExpectedCents
-	}
+func (c *calculation) onePay(source IncomeSource, pay Payday) {
+	item := PayItem{IncomeSourceID: source.ID, Source: source.Name, PayOn: pay.PayOn, Date: pay.PayOn, AmountCents: pay.NetCents, State: PayUnknown}
 	about := Notice{IncomeSourceID: source.ID, Date: pay.PayOn}
 	opened := Date("")
 	if a := c.chequing(); a != nil && a.Balance != nil {

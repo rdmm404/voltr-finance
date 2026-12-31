@@ -43,6 +43,7 @@ const (
 	CashSuggestionsPath    = CashRecurringPath + "/suggestions"
 	CashPaySourcesPath     = CashPath + "/pay-sources"
 	CashPaySourceEndPath   = CashPaySourcesPath + "/end"
+	CashPayrollPath        = CashPaySourcesPath + "/payroll"
 	CashPositionPath       = CashPath + "/position"
 	CashPaysPath           = CashPath + "/pays"
 	CashPaySchedulePath    = CashPaysPath + "/schedule"

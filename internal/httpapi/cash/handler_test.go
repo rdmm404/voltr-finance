@@ -183,7 +183,7 @@ func TestPaysHaveThePositionsStateAndSkipThoseBeforeTheAnchor(t *testing.T) {
 	router := router()
 	run(t, router,
 		post("/v1/cash/accounts", `{"userId":1,"name":"main","kind":"chequing","balance":"1"}`, 201),
-		post("/v1/cash/pay-sources", `{"userId":1,"name":"Job","frequency":"biweekly","anchorOn":"2026-03-06","amount":"2000"}`, 201),
+		post("/v1/cash/pay-sources", `{"userId":1,"name":"Job","frequency":"biweekly","anchorOn":"2026-03-06","fixedNet":"2000"}`, 201),
 	)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/cash/pays?userId=1&from=2026-02-01&to=2026-03-31", nil))
@@ -217,7 +217,7 @@ func TestPaySourcesAndPaydays(t *testing.T) {
 		post("/v1/cash/accounts", `{"userId":1,"name":"main","kind":"chequing","balance":"100","asOf":"2026-03-05T14:00:00Z"}`, 201),
 		post("/v1/cash/accounts", `{"userId":1,"name":"pot","kind":"savings","balance":"0","asOf":"2026-03-05T14:00:00Z"}`, 201),
 		post("/v1/cash/pays/receive", `{"userId":1,"payOn":"2026-03-06","amount":"1"}`, 400, "no pay source yet"),
-		post("/v1/cash/pay-sources", `{"userId":1,"name":"Job","frequency":"biweekly","anchorOn":"2026-03-06","amount":"2000"}`, 201, `"amount":"2000.00"`),
+		post("/v1/cash/pay-sources", `{"userId":1,"name":"Job","frequency":"biweekly","anchorOn":"2026-03-06","fixedNet":"2000"}`, 201, `"fixedNet":"2000.00"`),
 		post("/v1/cash/pays/receive", `{"userId":1,"payOn":"2026-03-06","amount":"1999.99","on":"2026-03-06"}`, 200,
 			`"receivedOn":"2026-03-06"`, `"receivedAmount":"1999.99"`),
 		post("/v1/cash/pays/receive", `{"userId":1,"payOn":"2026-03-07","amount":"1"}`, 400, "nearby payday is 2026-03-06"),
@@ -226,11 +226,41 @@ func TestPaySourcesAndPaydays(t *testing.T) {
 		post("/v1/cash/pays/schedule", `{"userId":1,"pays":[{"date":"2026-04-02","amount":"2100"},{"date":"2026-04-17"}]}`, 200,
 			`{"source":"Job","count":2,"first":"2026-04-02","last":"2026-04-17"}`),
 		get("/v1/cash/pays?userId=1&from=2026-04-01&to=2026-04-30", 200, `"payOn":"2026-04-02","state":"coming","expectedAmount":"2100.00","fromSchedule":true`, `"payOn":"2026-04-17"`),
-		post("/v1/cash/pay-sources", `{"userId":1,"name":"Side","frequency":"monthly","anchorOn":"2026-03-15","amount":"10"}`, 201),
+		post("/v1/cash/pay-sources", `{"userId":1,"name":"Side","frequency":"monthly","anchorOn":"2026-03-15","fixedNet":"10"}`, 201),
 		post("/v1/cash/pays/undo", `{"userId":1,"payOn":"2026-03-06"}`, 400, "name one of: Job, Side"),
 		post("/v1/cash/pays/undo", `{"userId":1,"source":"nope","payOn":"2026-03-06"}`, 404, "use one of: Job, Side"),
-		patched("/v1/cash/pay-sources", `{"userId":1,"source":"side","amount":"20"}`, 200, `"amount":"20.00"`),
+		patched("/v1/cash/pay-sources", `{"userId":1,"source":"side","fixedNet":"20"}`, 200, `"fixedNet":"20.00"`),
 		post("/v1/cash/pay-sources/end", `{"userId":1,"source":"side","lastPayOn":"2026-03-01"}`, 200, `"endsOn":"2026-03-01"`),
+	)
+}
+
+// A salary of 60,000 every two weeks is 2307.69 gross.
+func TestPayroll(t *testing.T) {
+	const path = "/v1/cash/pay-sources/payroll"
+	run(t, router(),
+		post("/v1/cash/accounts", `{"userId":1,"name":"main","kind":"chequing","balance":"100","asOf":"2026-03-05T14:00:00Z"}`, 201),
+		post("/v1/cash/pay-sources", `{"userId":1,"name":"Job","frequency":"biweekly","anchorOn":"2026-01-09"}`, 400, "yearly salary, or the take-home"),
+		post("/v1/cash/pay-sources", `{"userId":1,"name":"Job","frequency":"biweekly","anchorOn":"2026-01-09","salary":"60000"}`, 201, `"salary":"60000.00"`),
+		get(path+"?userId=1", 200, `"salaries":[{"effectiveOn":"2026-01-09","annual":"60000.00"}]`,
+			`"nextPay":{"payOn":"2026-03-20","gross":"2307.69","incomeTax":"320.02","cpp":"129.30","ei":"37.62","retirement":"0.00","deductions":"0.00","net":"1820.75"`),
+		patched(path, `{"userId":1,"retirementPercent":5,"retirementFrom":"2026-04","taxAtSource":true,"match":[{"upToPercent":3,"rate":1},{"upToPercent":5,"rate":0.5}],"deductions":[{"name":"Insurance","perPay":"10"}],"salaries":[{"effectiveOn":"2026-04-01","annual":"65000","note":"raise"}]}`, 200,
+			`"retirementFrom":"2026-04"`, `"rate":0.5`, `"net":"1810.75"`, `{"effectiveOn":"2026-04-01","annual":"65000.00","note":"raise"}`),
+		get("/v1/cash/pays?userId=1&from=2026-03-20&to=2026-04-03", 200, `"payOn":"2026-03-20","state":"coming","expectedAmount":"1810.75","grossAmount":"2307.69"`, `"payOn":"2026-04-03"`, `"grossAmount":"2500.00"`),
+		// Nothing is saved of a change that is partly wrong.
+		patched(path, `{"userId":1,"note":"kept out","match":[{"upToPercent":5,"rate":1},{"upToPercent":3,"rate":1}]}`, 400, "match tiers go up"),
+		patched(path, `{"userId":1,"removeSalaries":["2026-05-01"]}`, 404, "salary from 2026-05-01"),
+		patched(path, `{"userId":1,"removeSalaries":["2026-01-09","2026-04-01"]}`, 400, "yearly salary, or the take-home"),
+		patched(path, `{"userId":1,"removeDeductions":["insurance"],"withholdingScale":1.1}`, 200, `"withholdingScale":1.1`, `"incomeTax":"352.02"`, `"deductions":[]`),
+		patched(path, `{"userId":1}`, 400, "at least one"),
+		// The gross of a received pay stays with it.
+		post("/v1/cash/pays/receive", `{"userId":1,"payOn":"2026-03-06","amount":"1800","on":"2026-03-06"}`, 200, `"grossAmount":"2307.69"`),
+		post("/v1/cash/pays/receive", `{"userId":1,"payOn":"2026-02-20","amount":"1800","gross":"2400","on":"2026-02-20"}`, 200, `"grossAmount":"2400.00"`),
+		post("/v1/cash/pays/receive", `{"userId":1,"payOn":"2026-02-20","amount":"1800","gross":"1700","on":"2026-02-20"}`, 400, "not less than what landed"),
+		patched(path, `{"userId":1,"salaries":[{"effectiveOn":"2026-01-01","annual":"90000"}]}`, 200),
+		get("/v1/cash/pays?userId=1&from=2026-03-06&to=2026-03-06", 200, `"grossAmount":"2307.69"`),
+		patched("/v1/cash/pay-sources", `{"userId":1,"source":"job","fixedNet":"1500"}`, 200, `"fixedNet":"1500.00"`),
+		patched(path, `{"userId":1,"removeSalaries":["2026-01-01","2026-01-09","2026-04-01"]}`, 200, `"salaries":[]`),
+		patched("/v1/cash/pay-sources", `{"userId":1,"source":"job","fixedNet":""}`, 400, "yearly salary, or the take-home"),
 	)
 }
 
@@ -344,7 +374,7 @@ func TestMoney(t *testing.T) {
 func TestAPayCanBeSaidNotToHaveLanded(t *testing.T) {
 	run(t, router(),
 		post("/v1/cash/accounts", `{"userId":1,"name":"main","kind":"chequing","balance":"100","asOf":"2026-03-05T14:00:00Z"}`, 201),
-		post("/v1/cash/pay-sources", `{"userId":1,"name":"Job","frequency":"biweekly","anchorOn":"2026-03-09","amount":"2000"}`, 201),
+		post("/v1/cash/pay-sources", `{"userId":1,"name":"Job","frequency":"biweekly","anchorOn":"2026-03-09","fixedNet":"2000"}`, 201),
 		get("/v1/cash/position?userId=1", 200, `"status":"needs_update"`, `"code":"confirm_pay"`),
 		post("/v1/cash/pays/waiting", `{"userId":1,"payOn":"2026-03-23"}`, 400, "not due until 2026-03-23"),
 		post("/v1/cash/pays/waiting", `{"userId":1,"payOn":"2026-03-09"}`, 200, `"state":"coming"`, `"waitingAsOf":"2026-03-10T15:00:00Z"`),

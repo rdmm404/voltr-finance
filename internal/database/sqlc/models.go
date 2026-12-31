@@ -147,7 +147,7 @@ type IncomeSource struct {
 	Frequency string             `json:"frequency"`
 	AnchorOn  pgtype.Date        `json:"anchorOn"`
 	SecondDay *int16             `json:"secondDay"`
-	Amount    pgtype.Numeric     `json:"amount"`
+	FixedNet  pgtype.Numeric     `json:"fixedNet"`
 	EndsOn    pgtype.Date        `json:"endsOn"`
 	CreatedAt pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
@@ -172,17 +172,46 @@ type LlmSession struct {
 	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
 }
 
+type MatchTier struct {
+	IncomeSourceID int64              `json:"incomeSourceId"`
+	UpToPercent    pgtype.Numeric     `json:"upToPercent"`
+	Rate           pgtype.Numeric     `json:"rate"`
+	CreatedAt      pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt      pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type PayDeduction struct {
+	IncomeSourceID int64              `json:"incomeSourceId"`
+	Name           string             `json:"name"`
+	PerPay         pgtype.Numeric     `json:"perPay"`
+	Note           string             `json:"note"`
+	CreatedAt      pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt      pgtype.Timestamptz `json:"updatedAt"`
+}
+
 type Paycheque struct {
 	ID             int64              `json:"id"`
 	IncomeSourceID int64              `json:"incomeSourceId"`
 	PayOn          pgtype.Date        `json:"payOn"`
 	Origin         string             `json:"origin"`
 	ExpectedAmount pgtype.Numeric     `json:"expectedAmount"`
+	GrossAmount    pgtype.Numeric     `json:"grossAmount"`
 	ReceivedAt     pgtype.Timestamptz `json:"receivedAt"`
 	ReceivedAmount pgtype.Numeric     `json:"receivedAmount"`
 	WaitingAsOf    pgtype.Timestamptz `json:"waitingAsOf"`
 	CreatedAt      pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt      pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type Payroll struct {
+	IncomeSourceID    int64              `json:"incomeSourceId"`
+	RetirementPercent pgtype.Numeric     `json:"retirementPercent"`
+	RetirementFrom    pgtype.Date        `json:"retirementFrom"`
+	TaxAtSource       bool               `json:"taxAtSource"`
+	WithholdingScale  pgtype.Numeric     `json:"withholdingScale"`
+	Note              string             `json:"note"`
+	CreatedAt         pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt         pgtype.Timestamptz `json:"updatedAt"`
 }
 
 type PlannedCost struct {
@@ -236,6 +265,15 @@ type PlannedCostPrice struct {
 	Amount        pgtype.Numeric     `json:"amount"`
 	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type SalaryRate struct {
+	IncomeSourceID int64              `json:"incomeSourceId"`
+	EffectiveOn    pgtype.Date        `json:"effectiveOn"`
+	Annual         pgtype.Numeric     `json:"annual"`
+	Note           string             `json:"note"`
+	CreatedAt      pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt      pgtype.Timestamptz `json:"updatedAt"`
 }
 
 // Records individual financial movements including amount, author, and categorization.

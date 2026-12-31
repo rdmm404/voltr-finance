@@ -48,6 +48,8 @@ type Repository interface {
 	ListIncomeSources(ctx context.Context, userID int64) ([]IncomeSource, error)
 	InsertIncomeSource(ctx context.Context, userID int64, source IncomeSource) (IncomeSource, error)
 	UpdateIncomeSource(ctx context.Context, userID int64, source IncomeSource) error
+	// SavePayroll replaces the payroll of one of the user's sources.
+	SavePayroll(ctx context.Context, sourceID int64, payroll Payroll) error
 	// SavePaycheque inserts or replaces the row for (source, PayOn).
 	SavePaycheque(ctx context.Context, userID, sourceID int64, pay Paycheque) error
 	DeletePaycheque(ctx context.Context, userID, sourceID int64, payOn Date) error

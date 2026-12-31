@@ -8,19 +8,13 @@ import (
 // A pattern date this close to a stored pay is that same pay, moved.
 var patternTolerance = map[Frequency]int{Weekly: 3, Biweekly: 6, Semimonthly: 6, Monthly: 13}
 
-type datedPay struct {
-	Paycheque
-	// beforeAnchor dates came before the pay this source started with.
-	beforeAnchor bool
-}
-
-// pays merges stored pays with those the pattern derives, sorted by payday. It
+// paydays merges stored pays with those the pattern derives, sorted by payday. It
 // covers whole months around the range, so that a pay moved in or out of it is
 // still matched with its pattern date.
-func pays(source IncomeSource, from, to Date) []datedPay {
-	var out []datedPay
+func paydays(source IncomeSource, from, to Date) []Payday {
+	var out []Payday
 	taken := map[Date]bool{}
-	dates := patternDates(source, from.MonthStart().AddMonths(-1), to.MonthEnd().AddMonths(1).MonthEnd())
+	dates := patternDates(source, from, to.MonthEnd().AddMonths(1).MonthEnd())
 
 	// Within a loaded calendar, the calendar alone says when pay comes.
 	var first, last Date
@@ -50,15 +44,15 @@ func pays(source IncomeSource, from, to Date) []datedPay {
 		if row.ReceivedAt == nil && source.EndsOn != "" && row.PayOn > source.EndsOn {
 			continue
 		}
-		out = append(out, datedPay{Paycheque: row})
+		out = append(out, Payday{Paycheque: row, extra: best == "" && row.Origin == OriginManual})
 	}
 	for _, date := range dates {
 		if taken[date] || (first != "" && date >= first && date <= last) || (source.EndsOn != "" && date > source.EndsOn) {
 			continue
 		}
-		out = append(out, datedPay{Paycheque: Paycheque{PayOn: date, Origin: OriginManual}, beforeAnchor: date < source.AnchorOn})
+		out = append(out, Payday{Paycheque: Paycheque{PayOn: date, Origin: OriginManual}, beforeAnchor: date < source.AnchorOn})
 	}
-	slices.SortFunc(out, func(a, b datedPay) int { return compareDates(a.PayOn, b.PayOn) })
+	slices.SortFunc(out, func(a, b Payday) int { return compareDates(a.PayOn, b.PayOn) })
 	return out
 }
 

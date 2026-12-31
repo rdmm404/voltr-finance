@@ -13,6 +13,7 @@ import (
 
 	appcash "rdmm404/voltr-finance/internal/app/cash"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
+	"rdmm404/voltr-finance/internal/app/payroll"
 	"rdmm404/voltr-finance/internal/database/sqlc"
 	"rdmm404/voltr-finance/internal/postgres"
 	"rdmm404/voltr-finance/internal/postgres/recurring"
@@ -374,12 +375,16 @@ func (r *Repository) ListIncomeSources(ctx context.Context, userID int64) ([]app
 	if err != nil {
 		return nil, mapError(err)
 	}
+	payrolls, err := r.payrolls(ctx, userID)
+	if err != nil {
+		return nil, mapError(err)
+	}
 	out := make([]appcash.IncomeSource, 0, len(rows))
 	var m postgres.Money
 	for _, row := range rows {
 		source := appcash.IncomeSource{
 			ID: row.ID, Name: row.Name, Frequency: appcash.Frequency(row.Frequency), AnchorOn: postgres.Day(row.AnchorOn),
-			AmountCents: m.Cents(row.Amount), EndsOn: postgres.Day(row.EndsOn),
+			FixedNetCents: m.Optional(row.FixedNet), EndsOn: postgres.Day(row.EndsOn), Payroll: payrolls[row.ID],
 		}
 		if row.SecondDay != nil {
 			source.SecondDay = int(*row.SecondDay)
@@ -389,13 +394,111 @@ func (r *Repository) ListIncomeSources(ctx context.Context, userID int64) ([]app
 				continue
 			}
 			source.Paycheques = append(source.Paycheques, appcash.Paycheque{
-				ID: p.ID, PayOn: postgres.Day(p.PayOn), Origin: appcash.PayOrigin(p.Origin), ExpectedCents: m.Optional(p.ExpectedAmount),
+				ID: p.ID, PayOn: postgres.Day(p.PayOn), Origin: appcash.PayOrigin(p.Origin), ExpectedCents: m.Optional(p.ExpectedAmount), GrossCents: m.Optional(p.GrossAmount),
 				ReceivedAt: postgres.Moment(p.ReceivedAt), ReceivedCents: m.Optional(p.ReceivedAmount), WaitingAsOf: postgres.Moment(p.WaitingAsOf),
 			})
 		}
 		out = append(out, source)
 	}
 	return out, mapError(m.Err)
+}
+
+// payrolls are the user's, by income source.
+func (r *Repository) payrolls(ctx context.Context, userID int64) (map[int64]appcash.Payroll, error) {
+	q := r.queries()
+	rows, err := q.ListPayrolls(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	salaries, err := q.ListSalaryRates(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	tiers, err := q.ListMatchTiers(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	deductions, err := q.ListPayDeductions(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	var m postgres.Money
+	out := map[int64]appcash.Payroll{}
+	for _, row := range rows {
+		p := appcash.Payroll{
+			RetirementPercent: row.RetirementPercent, RetirementFrom: postgres.Day(row.RetirementFrom),
+			TaxAtSource: row.TaxAtSource, WithholdingScale: row.WithholdingScale, Note: row.Note,
+		}
+		for _, s := range salaries {
+			if s.IncomeSourceID == row.IncomeSourceID {
+				p.Salaries = append(p.Salaries, appcash.SalaryRate{EffectiveOn: postgres.Day(s.EffectiveOn), AnnualCents: m.Cents(s.Annual), Note: s.Note})
+			}
+		}
+		for _, t := range tiers {
+			if t.IncomeSourceID == row.IncomeSourceID {
+				p.Match = append(p.Match, payroll.MatchTier{UpToPercent: t.UpToPercent, Rate: t.Rate})
+			}
+		}
+		for _, d := range deductions {
+			if d.IncomeSourceID == row.IncomeSourceID {
+				p.Deductions = append(p.Deductions, appcash.PayDeduction{Name: d.Name, PerPayCents: m.Cents(d.PerPay), Note: d.Note})
+			}
+		}
+		out[row.IncomeSourceID] = p
+	}
+	return out, m.Err
+}
+
+func (r *Repository) SavePayroll(ctx context.Context, sourceID int64, p appcash.Payroll) error {
+	q := r.queries()
+	starts, names, percents := []pgtype.Date{}, []string{}, []float64{}
+	for _, s := range p.Salaries {
+		starts = append(starts, postgres.Date(s.EffectiveOn))
+	}
+	for _, d := range p.Deductions {
+		names = append(names, d.Name)
+	}
+	for _, t := range p.Match {
+		percents = append(percents, t.UpToPercent)
+	}
+	steps := []func() error{
+		func() error {
+			return q.SavePayroll(ctx, sqlc.SavePayrollParams{
+				IncomeSourceID: sourceID, RetirementPercent: p.RetirementPercent, RetirementFrom: postgres.Date(p.RetirementFrom),
+				TaxAtSource: p.TaxAtSource, WithholdingScale: p.WithholdingScale, Note: p.Note,
+			})
+		},
+		func() error {
+			return q.DeleteSalaryRates(ctx, sqlc.DeleteSalaryRatesParams{IncomeSourceID: sourceID, Keep: starts})
+		},
+		func() error {
+			return q.DeletePayDeductions(ctx, sqlc.DeletePayDeductionsParams{IncomeSourceID: sourceID, Keep: names})
+		},
+		func() error {
+			return q.DeleteMatchTiers(ctx, sqlc.DeleteMatchTiersParams{IncomeSourceID: sourceID, Keep: percents})
+		},
+	}
+	for i, s := range p.Salaries {
+		steps = append(steps, func() error {
+			return q.SaveSalaryRate(ctx, sqlc.SaveSalaryRateParams{IncomeSourceID: sourceID, EffectiveOn: starts[i], Annual: postgres.Numeric(&s.AnnualCents), Note: s.Note})
+		})
+	}
+	for _, d := range p.Deductions {
+		steps = append(steps, func() error {
+			return q.SavePayDeduction(ctx, sqlc.SavePayDeductionParams{IncomeSourceID: sourceID, Name: d.Name, PerPay: postgres.Numeric(&d.PerPayCents), Note: d.Note})
+		})
+	}
+	for _, t := range p.Match {
+		steps = append(steps, func() error {
+			return q.SaveMatchTier(ctx, sqlc.SaveMatchTierParams{IncomeSourceID: sourceID, UpToPercent: t.UpToPercent, Rate: t.Rate})
+		})
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return mapError(err)
+		}
+	}
+	return nil
 }
 
 func secondDay(source appcash.IncomeSource) *int16 {
@@ -409,7 +512,7 @@ func secondDay(source appcash.IncomeSource) *int16 {
 func (r *Repository) InsertIncomeSource(ctx context.Context, userID int64, s appcash.IncomeSource) (appcash.IncomeSource, error) {
 	row, err := r.queries().InsertIncomeSource(ctx, sqlc.InsertIncomeSourceParams{
 		UserID: userID, Name: s.Name, Frequency: string(s.Frequency), AnchorOn: postgres.Date(s.AnchorOn),
-		SecondDay: secondDay(s), Amount: postgres.Numeric(&s.AmountCents), EndsOn: postgres.Date(s.EndsOn),
+		SecondDay: secondDay(s), FixedNet: postgres.Numeric(s.FixedNetCents), EndsOn: postgres.Date(s.EndsOn),
 	})
 	if err != nil {
 		return appcash.IncomeSource{}, mapError(err)
@@ -421,14 +524,14 @@ func (r *Repository) InsertIncomeSource(ctx context.Context, userID int64, s app
 func (r *Repository) UpdateIncomeSource(ctx context.Context, userID int64, s appcash.IncomeSource) error {
 	return found(r.queries().UpdateIncomeSource(ctx, sqlc.UpdateIncomeSourceParams{
 		ID: s.ID, UserID: userID, Name: s.Name, Frequency: string(s.Frequency), AnchorOn: postgres.Date(s.AnchorOn),
-		SecondDay: secondDay(s), Amount: postgres.Numeric(&s.AmountCents), EndsOn: postgres.Date(s.EndsOn),
+		SecondDay: secondDay(s), FixedNet: postgres.Numeric(s.FixedNetCents), EndsOn: postgres.Date(s.EndsOn),
 	}))
 }
 
 func (r *Repository) SavePaycheque(ctx context.Context, userID, sourceID int64, p appcash.Paycheque) error {
 	return found(r.queries().SavePaycheque(ctx, sqlc.SavePaychequeParams{
 		UserID: userID, IncomeSourceID: sourceID, PayOn: postgres.Date(p.PayOn), Origin: string(p.Origin),
-		ExpectedAmount: postgres.Numeric(p.ExpectedCents), ReceivedAt: postgres.Instant(p.ReceivedAt),
+		ExpectedAmount: postgres.Numeric(p.ExpectedCents), GrossAmount: postgres.Numeric(p.GrossCents), ReceivedAt: postgres.Instant(p.ReceivedAt),
 		ReceivedAmount: postgres.Numeric(p.ReceivedCents), WaitingAsOf: postgres.Instant(p.WaitingAsOf),
 	}))
 }

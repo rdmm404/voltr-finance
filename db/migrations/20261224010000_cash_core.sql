@@ -90,7 +90,7 @@ CREATE TABLE income_source (
     frequency VARCHAR NOT NULL CHECK (frequency IN ('weekly', 'biweekly', 'semimonthly', 'monthly')),
     anchor_on DATE NOT NULL,
     second_day SMALLINT CHECK (second_day BETWEEN 1 AND 31),
-    amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+    fixed_net NUMERIC(12, 2) CHECK (fixed_net > 0), -- the usual take-home, for a job without a salary_rate
     ends_on DATE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -98,13 +98,60 @@ CREATE TABLE income_source (
 );
 CREATE UNIQUE INDEX idx_income_source_open_name ON income_source(user_id, lower(name)) WHERE ends_on IS NULL;
 
+-- What a job holds back besides income tax, CPP and EI, whose rules are in the
+-- code. A job without a row has no retirement savings and an ordinary tax rate.
+CREATE TABLE payroll (
+    income_source_id BIGINT PRIMARY KEY REFERENCES income_source(id) ON DELETE CASCADE,
+    retirement_percent NUMERIC(5, 2) NOT NULL DEFAULT 0 CHECK (retirement_percent BETWEEN 0 AND 100), -- of gross
+    retirement_from DATE CHECK (EXTRACT(DAY FROM retirement_from) = 1), -- NULL is always
+    tax_at_source BOOLEAN NOT NULL DEFAULT FALSE, -- those savings lower the income tax of each pay
+    withholding_scale NUMERIC(8, 6) NOT NULL DEFAULT 1 CHECK (withholding_scale > 0), -- matches income tax to real payslips
+    note TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Yearly gross salary from a day on. The earliest also covers the time before it.
+CREATE TABLE salary_rate (
+    income_source_id BIGINT NOT NULL REFERENCES payroll(income_source_id) ON DELETE CASCADE,
+    effective_on DATE NOT NULL,
+    annual NUMERIC(12, 2) NOT NULL CHECK (annual > 0),
+    note TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (income_source_id, effective_on)
+);
+
+-- What the employer adds for each dollar of retirement savings, up to a percent
+-- of gross and from where the tier below it ends. It never changes take-home.
+CREATE TABLE match_tier (
+    income_source_id BIGINT NOT NULL REFERENCES payroll(income_source_id) ON DELETE CASCADE,
+    up_to_percent NUMERIC(5, 2) NOT NULL CHECK (up_to_percent > 0 AND up_to_percent <= 100),
+    rate NUMERIC(6, 4) NOT NULL CHECK (rate >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (income_source_id, up_to_percent)
+);
+
+-- A fixed amount taken after tax from every pay, such as insurance.
+CREATE TABLE pay_deduction (
+    income_source_id BIGINT NOT NULL REFERENCES payroll(income_source_id) ON DELETE CASCADE,
+    name VARCHAR NOT NULL CHECK (name <> ''),
+    per_pay NUMERIC(12, 2) NOT NULL CHECK (per_pay >= 0),
+    note TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (income_source_id, name)
+);
+
 -- Only pays that were scheduled or touched have a row.
 CREATE TABLE paycheque (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     income_source_id BIGINT NOT NULL REFERENCES income_source(id) ON DELETE CASCADE,
     pay_on DATE NOT NULL,
     origin VARCHAR NOT NULL CHECK (origin IN ('schedule', 'manual')),
-    expected_amount NUMERIC(12, 2) CHECK (expected_amount >= 0), -- NULL follows the source
+    expected_amount NUMERIC(12, 2) CHECK (expected_amount >= 0), -- take-home given for this pay; NULL follows the source
+    gross_amount NUMERIC(12, 2) CHECK (gross_amount >= 0), -- kept once received, so later raises do not change it
     received_at TIMESTAMPTZ, -- noon in Toronto when only the day is known
     received_amount NUMERIC(12, 2) CHECK (received_amount >= 0),
     waiting_as_of TIMESTAMPTZ, -- when someone last said this pay had not landed
@@ -112,7 +159,8 @@ CREATE TABLE paycheque (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (income_source_id, pay_on),
     CHECK ((received_at IS NULL) = (received_amount IS NULL)),
-    CHECK (waiting_as_of IS NULL OR received_at IS NULL)
+    CHECK (waiting_as_of IS NULL OR received_at IS NULL),
+    CHECK (gross_amount IS NULL OR received_at IS NOT NULL)
 );
 
 -- A one-off cost, or a bill or subscription that repeats.
@@ -214,6 +262,10 @@ DROP TABLE IF EXISTS planned_cost_price;
 DROP TABLE IF EXISTS planned_cost_name;
 DROP TABLE IF EXISTS planned_cost;
 DROP TABLE IF EXISTS paycheque;
+DROP TABLE IF EXISTS pay_deduction;
+DROP TABLE IF EXISTS match_tier;
+DROP TABLE IF EXISTS salary_rate;
+DROP TABLE IF EXISTS payroll;
 DROP TABLE IF EXISTS income_source;
 DROP TABLE IF EXISTS transaction_checkpoint;
 ALTER TABLE transaction DROP COLUMN IF EXISTS account_id;

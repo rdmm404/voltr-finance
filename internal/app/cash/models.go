@@ -127,14 +127,16 @@ type Transfer struct {
 }
 
 type IncomeSource struct {
-	ID          int64       `json:"id"`
-	Name        string      `json:"name"`
-	Frequency   Frequency   `json:"frequency"`
-	AnchorOn    Date        `json:"anchorOn"`            // one real payday
-	SecondDay   int         `json:"secondDay,omitempty"` // semimonthly only; the other is the anchor's day
-	AmountCents int64       `json:"amountCents"`         // expected net pay
-	EndsOn      Date        `json:"endsOn,omitempty"`
-	Paycheques  []Paycheque `json:"paycheques,omitempty"` // stored rows only
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Frequency Frequency `json:"frequency"`
+	AnchorOn  Date      `json:"anchorOn"`            // one real payday
+	SecondDay int       `json:"secondDay,omitempty"` // semimonthly only; the other is the anchor's day
+	// FixedNetCents is the usual take-home, for a job without a salary in Payroll.
+	FixedNetCents *int64      `json:"fixedNetCents,omitempty"`
+	Payroll       Payroll     `json:"-"`
+	EndsOn        Date        `json:"endsOn,omitempty"`
+	Paycheques    []Paycheque `json:"paycheques,omitempty"` // stored rows only
 }
 
 // Paycheque is a pay that was scheduled or touched.
@@ -142,7 +144,8 @@ type Paycheque struct {
 	ID            int64      `json:"id"`
 	PayOn         Date       `json:"payOn"`
 	Origin        PayOrigin  `json:"origin"`
-	ExpectedCents *int64     `json:"expectedCents,omitempty"` // nil follows the source
+	ExpectedCents *int64     `json:"expectedCents,omitempty"` // take-home given for this pay; nil follows the source
+	GrossCents    *int64     `json:"grossCents,omitempty"`    // kept once received
 	ReceivedAt    *time.Time `json:"receivedAt,omitempty"`    // noon when only the day is known
 	ReceivedCents *int64     `json:"receivedCents,omitempty"`
 	// WaitingAsOf is when someone last said this pay had not landed.

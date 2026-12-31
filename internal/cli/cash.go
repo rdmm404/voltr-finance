@@ -29,6 +29,8 @@ type cashClient interface {
 	UpdatePaySource(context.Context, api.UpdatePaySourceRequest) (api.PaySource, error)
 	EndPaySource(context.Context, api.EndPaySourceRequest) (api.PaySource, error)
 
+	GetPayroll(context.Context, int64, string) (api.Payroll, error)
+	UpdatePayroll(context.Context, api.UpdatePayrollRequest) (api.Payroll, error)
 	ListPays(context.Context, api.ListPaysQuery) ([]api.Pay, error)
 	LoadPaySchedule(context.Context, api.LoadPayScheduleRequest) (api.LoadedPaySchedule, error)
 	ReceivePay(context.Context, api.ReceivePayRequest) (api.Pay, error)

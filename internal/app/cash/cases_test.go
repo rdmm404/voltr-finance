@@ -53,7 +53,7 @@ func base() *world {
 	w.spend("2026-12-10", 380, fun, &h)
 	w.spend("2026-12-15", 40, transit, nil)
 	w.spend("2026-12-18", 90, shopping, nil)
-	w.Sources = []IncomeSource{{ID: 1, Name: "job", Frequency: Biweekly, AnchorOn: "2026-12-11", AmountCents: dollars(2500),
+	w.Sources = []IncomeSource{{ID: 1, Name: "job", Frequency: Biweekly, AnchorOn: "2026-12-11", FixedNetCents: ptr(dollars(2500)),
 		Paycheques: []Paycheque{{PayOn: "2026-12-11", Origin: OriginManual, ReceivedAt: ptr(Noon("2026-12-11")), ReceivedCents: ptr(dollars(2500))}}}}
 	return w
 }
@@ -123,13 +123,17 @@ func (w *world) spend(date Date, amount, category int64, owner *int64) int64 {
 
 func (w *world) position(today Date) Position { return Calculate(w.Snapshot, at(today, 15)) }
 
-func wantOK(t *testing.T, p Position, unbudgeted, free int64) {
+func wantOK(t *testing.T, p Position, unbudgeted, free int64, more ...int64) {
 	t.Helper()
+	unbudgeted, free = dollars(unbudgeted), dollars(free)
+	for _, cents := range more { // on top of both
+		unbudgeted, free = unbudgeted+cents, free+cents
+	}
 	if p.Status != StatusOK {
 		t.Fatalf("status=%s reasons=%+v", p.Status, p.Reasons)
 	}
-	if *p.UnbudgetedCents != dollars(unbudgeted) || *p.FreeCents != dollars(free) {
-		t.Fatalf("unbudgeted=%d free=%d, want %d %d\ntotals=%+v limit=%+v", *p.UnbudgetedCents/100, *p.FreeCents/100, unbudgeted, free, p.Totals, p.Limit)
+	if *p.UnbudgetedCents != unbudgeted || *p.FreeCents != free {
+		t.Fatalf("unbudgeted=%d free=%d, want %d %d\ntotals=%+v limit=%+v", *p.UnbudgetedCents/100, *p.FreeCents/100, unbudgeted/100, free/100, p.Totals, p.Limit)
 	}
 }
 
@@ -336,7 +340,7 @@ func threePays() *world {
 	w.opened("2026-12-01", 5000, 500, 300)
 	w.CompleteThrough = "2026-12-01"
 	w.Transactions = nil
-	w.Sources = []IncomeSource{{ID: 1, Name: "job", Frequency: Biweekly, AnchorOn: "2026-12-02", AmountCents: dollars(2500)}}
+	w.Sources = []IncomeSource{{ID: 1, Name: "job", Frequency: Biweekly, AnchorOn: "2026-12-02", FixedNetCents: ptr(dollars(2500))}}
 	return w
 }
 
@@ -560,7 +564,7 @@ func TestCase09UnbudgetedCost(t *testing.T) {
 
 func TestCase10PaySchedule(t *testing.T) {
 	// Six loaded dates, one a day early for a holiday; the pattern fills in after.
-	source := IncomeSource{Frequency: Biweekly, AnchorOn: "2026-12-11", AmountCents: dollars(2500)}
+	source := IncomeSource{Frequency: Biweekly, AnchorOn: "2026-12-11", FixedNetCents: ptr(dollars(2500))}
 	for _, date := range []Date{"2026-12-11", "2026-12-24", "2027-01-08", "2027-01-22", "2027-02-05", "2027-02-19"} {
 		source.Paycheques = append(source.Paycheques, Paycheque{PayOn: date, Origin: OriginSchedule, ExpectedCents: ptr(dollars(2600))})
 	}
@@ -596,6 +600,27 @@ func TestCase10PaySchedule(t *testing.T) {
 		wantOK(t, p, 5000+2450-800-410, 4740)
 		wantNoWarning(t, p, CodeSameDay)
 	})
+}
+
+// A salary gives each pay its own take-home: the raise and the new year's CPP
+// and EI change it, an amount given for one pay wins, and received ones keep
+// what landed.
+func TestPayFromASalary(t *testing.T) {
+	w := base()
+	w.Sources[0].FixedNetCents = nil
+	w.Sources[0].Payroll = Payroll{WithholdingScale: 1, Salaries: []SalaryRate{{EffectiveOn: "2026-01-01", AnnualCents: dollars(95000)}, {EffectiveOn: "2027-01-15", AnnualCents: dollars(104000)}}}
+	given := dollars(1234)
+	w.Sources[0].Paycheques = append(w.Sources[0].Paycheques, Paycheque{PayOn: "2027-01-22", Origin: OriginSchedule, ExpectedCents: &given})
+	p := w.position("2026-12-22")
+	wantOK(t, p, 5000-800-410, 5000-800-410-1500, p.Pays[1].AmountCents)
+	var got []int64
+	for _, pay := range p.Pays {
+		got = append(got, pay.AmountCents)
+	}
+	// December's is above the usual 2631 because CPP and EI are paid up.
+	if len(got) != 4 || got[0] != dollars(2500) || got[1] != 294169 || got[2] < 260000 || got[2] > 270000 || got[3] != given {
+		t.Fatalf("pays=%v", got)
+	}
 }
 
 func TestCase11MonthEdge(t *testing.T) {
@@ -843,7 +868,7 @@ func TestNextMonthsPayNeverCounts(t *testing.T) {
 	w := base()
 	w.opened("2026-12-26", 5000, 500, 300)
 	w.CompleteThrough = "2026-12-26"
-	w.Sources = []IncomeSource{{ID: 1, Name: "job", Frequency: Biweekly, AnchorOn: "2027-01-03", AmountCents: dollars(2500)}}
+	w.Sources = []IncomeSource{{ID: 1, Name: "job", Frequency: Biweekly, AnchorOn: "2027-01-03", FixedNetCents: ptr(dollars(2500))}}
 	p := w.position("2026-12-26")
 	wantOK(t, p, 4200-410, 4200-410-1500)
 	if p.Totals.PayAfterMonthEndCents != dollars(2500) || p.Totals.PayThisMonthCents != 0 || p.Pays[0].CountedCents != 0 {

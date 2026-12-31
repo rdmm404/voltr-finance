@@ -118,6 +118,18 @@ func (c *Client) GetCashPosition(ctx context.Context, userID int64, householdIDs
 	return send[api.CashPosition](ctx, c, http.MethodGet, api.CashPositionPath, query, nil)
 }
 
+func (c *Client) GetPayroll(ctx context.Context, userID int64, source string) (api.Payroll, error) {
+	query := cashQuery(userID)
+	if source != "" {
+		query.Set("source", source)
+	}
+	return send[api.Payroll](ctx, c, http.MethodGet, api.CashPayrollPath, query, nil)
+}
+
+func (c *Client) UpdatePayroll(ctx context.Context, input api.UpdatePayrollRequest) (api.Payroll, error) {
+	return send[api.Payroll](ctx, c, http.MethodPatch, api.CashPayrollPath, nil, input)
+}
+
 func (c *Client) ListPays(ctx context.Context, input api.ListPaysQuery) ([]api.Pay, error) {
 	query := cashQuery(input.UserID)
 	for name, value := range map[string]string{"source": input.Source, "from": input.From, "to": input.To} {

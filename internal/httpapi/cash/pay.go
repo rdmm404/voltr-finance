@@ -12,11 +12,15 @@ import (
 	"rdmm404/voltr-finance/internal/app/patch"
 )
 
-func paySource(item appcash.IncomeSource) api.PaySource {
-	return api.PaySource{
+func (h *Handler) paySource(item appcash.IncomeSource) api.PaySource {
+	out := api.PaySource{
 		ID: item.ID, Name: item.Name, Frequency: string(item.Frequency), AnchorOn: string(item.AnchorOn),
-		SecondDay: item.SecondDay, Amount: money(item.AmountCents), EndsOn: string(item.EndsOn),
+		SecondDay: item.SecondDay, FixedNet: optionalMoney(item.FixedNetCents), EndsOn: string(item.EndsOn),
 	}
+	if annual := item.Payroll.SalaryOn(h.today()); annual > 0 {
+		out.Salary = optionalMoney(&annual)
+	}
+	return out
 }
 
 // resolveSource finds a source by name, or the only current one when no name is
@@ -64,7 +68,7 @@ func (h *Handler) listPaySources(w http.ResponseWriter, request *http.Request) {
 	items, err := h.service.ListIncomeSources(request.Context(), userID)
 	result := make([]api.PaySource, 0, len(items))
 	for _, item := range items {
-		result = append(result, paySource(item))
+		result = append(result, h.paySource(item))
 	}
 	h.reply(w, request, http.StatusOK, result, err)
 }
@@ -75,7 +79,11 @@ func (h *Handler) addPaySource(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	var item appcash.IncomeSource
-	amount, err := parseMoney("amount", body.Amount)
+	salary, err := optionalCents("salary", body.Salary)
+	net, netErr := optionalCents("fixedNet", body.FixedNet)
+	if err == nil {
+		err = netErr
+	}
 	anchor, dateErr := requiredDate("anchorOn", body.AnchorOn)
 	if err == nil {
 		err = dateErr
@@ -83,10 +91,10 @@ func (h *Handler) addPaySource(w http.ResponseWriter, request *http.Request) {
 	if err == nil {
 		item, err = h.service.AddIncomeSource(request.Context(), body.UserID, appcash.IncomeSourceInput{
 			Name: body.Name, Frequency: appcash.Frequency(body.Frequency), AnchorOn: anchor,
-			SecondDay: body.SecondDay, AmountCents: amount,
+			SecondDay: body.SecondDay, SalaryCents: salary, FixedNetCents: net,
 		})
 	}
-	h.reply(w, request, http.StatusCreated, paySource(item), err)
+	h.reply(w, request, http.StatusCreated, h.paySource(item), err)
 }
 
 func (h *Handler) updatePaySource(w http.ResponseWriter, request *http.Request) {
@@ -95,12 +103,12 @@ func (h *Handler) updatePaySource(w http.ResponseWriter, request *http.Request) 
 		return
 	}
 	item, err := h.editSource(request.Context(), body)
-	h.reply(w, request, http.StatusOK, paySource(item), err)
+	h.reply(w, request, http.StatusOK, h.paySource(item), err)
 }
 
 func (h *Handler) editSource(ctx context.Context, body api.UpdatePaySourceRequest) (appcash.IncomeSource, error) {
 	var edit appcash.IncomeSourcePatch
-	if body.Name == nil && body.Frequency == nil && body.AnchorOn == nil && body.SecondDay == nil && body.Amount == nil {
+	if body.Name == nil && body.Frequency == nil && body.AnchorOn == nil && body.SecondDay == nil && body.FixedNet == nil {
 		return appcash.IncomeSource{}, apperrors.Validation("give at least one thing to change")
 	}
 	if body.Name != nil {
@@ -124,12 +132,14 @@ func (h *Handler) editSource(ctx context.Context, body api.UpdatePaySourceReques
 	if body.SecondDay != nil {
 		edit.SecondDay = patch.Set(*body.SecondDay)
 	}
-	if body.Amount != nil {
-		amount, err := parseMoney("amount", *body.Amount)
+	if body.FixedNet != nil && *body.FixedNet == "" {
+		edit.FixedNetCents = patch.Clear[int64]()
+	} else if body.FixedNet != nil {
+		net, err := parseMoney("fixedNet", *body.FixedNet)
 		if err != nil {
 			return appcash.IncomeSource{}, err
 		}
-		edit.AmountCents = patch.Set(amount)
+		edit.FixedNetCents = patch.Set(net)
 	}
 	source, err := h.resolveSource(ctx, body.UserID, body.Source)
 	if err != nil {
@@ -168,5 +178,5 @@ func (h *Handler) endPaySource(w http.ResponseWriter, request *http.Request) {
 		err = h.service.EndIncomeSource(ctx, body.UserID, appcash.Ref{ID: item.ID}, last)
 		item.EndsOn = last
 	}
-	h.reply(w, request, http.StatusOK, paySource(item), err)
+	h.reply(w, request, http.StatusOK, h.paySource(item), err)
 }

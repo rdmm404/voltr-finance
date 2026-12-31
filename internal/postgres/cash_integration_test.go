@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	appcash "rdmm404/voltr-finance/internal/app/cash"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
 	"rdmm404/voltr-finance/internal/app/patch"
+	"rdmm404/voltr-finance/internal/app/payroll"
 	"rdmm404/voltr-finance/internal/database/sqlc"
 	postgrescash "rdmm404/voltr-finance/internal/postgres/cash"
 )
@@ -221,14 +223,14 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	kind(service.SaveSettings(ctx, userID, appcash.Settings{HorizonDays: 14, MaxAgeDays: 3, SaveFromMonths: 3}), apperrors.KindValidation)
 
 	// Pay: a schedule loaded twice, then revised.
-	_, err = service.AddIncomeSource(ctx, userID, appcash.IncomeSourceInput{Name: "Job", Frequency: appcash.Biweekly, AnchorOn: "2026-12-11", AmountCents: 250000})
+	_, err = service.AddIncomeSource(ctx, userID, appcash.IncomeSourceInput{Name: "Job", Frequency: appcash.Biweekly, AnchorOn: "2026-12-11", FixedNetCents: cents(250000)})
 	ok(err)
 	job := appcash.Ref{Name: "job"}
 	holiday := int64(260000)
 	schedule := []appcash.ScheduledPay{{PayOn: "2026-12-11"}, {PayOn: "2026-12-24", AmountCents: &holiday}, {PayOn: "2027-01-08"}}
-	pays := func() []appcash.Paycheque {
+	pays := func() []appcash.Payday {
 		t.Helper()
-		out, err := service.ListPaycheques(ctx, userID, job, "2026-12-01", "2027-01-31")
+		out, err := service.ListPays(ctx, userID, job, "2026-12-01", "2027-01-31")
 		ok(err)
 		return out
 	}
@@ -244,14 +246,14 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	ok(service.LoadSchedule(ctx, userID, job, schedule))
 
 	// A received pay is never changed by a reload.
-	ok(service.ReceivePay(ctx, userID, job, "2026-12-11", 249999, appcash.When{On: "2026-12-11"}))
+	ok(service.ReceivePay(ctx, userID, job, "2026-12-11", 249999, nil, appcash.When{On: "2026-12-11"}))
 	ok(service.LoadSchedule(ctx, userID, job, schedule))
 	if got := pays()[0]; got.ReceivedCents == nil || *got.ReceivedCents != 249999 || got.ReceivedOn() != "2026-12-11" {
 		t.Fatalf("received=%+v", got)
 	}
-	kind(service.ReceivePay(ctx, userID, job, "2026-12-13", 1, appcash.When{}), apperrors.KindValidation)
+	kind(service.ReceivePay(ctx, userID, job, "2026-12-13", 1, nil, appcash.When{}), apperrors.KindValidation)
 
-	ok(service.EditIncomeSource(ctx, userID, job, appcash.IncomeSourcePatch{AmountCents: patch.Set(int64(250000))}))
+	ok(service.EditIncomeSource(ctx, userID, job, appcash.IncomeSourcePatch{FixedNetCents: patch.Set(int64(250000))}))
 
 	// Planned costs. The rent of the 31st is January's, and January's line already
 	// has it.
@@ -392,7 +394,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	if got := pays(); len(got) != 2 {
 		t.Fatalf("pays after the job ends=%+v", got)
 	}
-	ok(service.ReceivePay(ctx, userID, job, "2026-12-24", 260000, appcash.When{On: "2026-12-22"}))
+	ok(service.ReceivePay(ctx, userID, job, "2026-12-24", 260000, nil, appcash.When{On: "2026-12-22"}))
 	kind(service.CloseAccount(ctx, userID, named("card"), ""), apperrors.KindConflict)
 	ok(service.CloseAccount(ctx, userID, appcash.Ref{Name: "buffer"}, ""))
 	accounts, err := service.ListAccounts(ctx, userID)
@@ -402,12 +404,12 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	}
 
 	// A pay said not to have landed is kept until it is received.
-	_, err = service.AddIncomeSource(ctx, userID, appcash.IncomeSourceInput{Name: "Side", Frequency: appcash.Monthly, AnchorOn: "2026-12-22", AmountCents: 1000})
+	_, err = service.AddIncomeSource(ctx, userID, appcash.IncomeSourceInput{Name: "Side", Frequency: appcash.Monthly, AnchorOn: "2026-12-22", FixedNetCents: cents(1000)})
 	ok(err)
 	side := appcash.Ref{Name: "side"}
-	payday := func() appcash.Paycheque {
+	payday := func() appcash.Payday {
 		t.Helper()
-		out, err := service.ListPaycheques(ctx, userID, side, "2026-12-22", "2026-12-22")
+		out, err := service.ListPays(ctx, userID, side, "2026-12-22", "2026-12-22")
 		ok(err)
 		return out[0]
 	}
@@ -416,14 +418,57 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 		t.Fatalf("waiting=%+v", got)
 	}
 	rejects("a received pay still waited for", `UPDATE paycheque SET received_at='2026-12-22T17:00:00Z', received_amount=1 WHERE waiting_as_of IS NOT NULL`)
-	ok(service.ReceivePay(ctx, userID, side, "2026-12-22", 1000, appcash.When{}))
+	ok(service.ReceivePay(ctx, userID, side, "2026-12-22", 1000, nil, appcash.When{}))
 	if got := payday(); got.WaitingAsOf != nil {
 		t.Fatalf("received=%+v", got)
 	}
 	kind(service.WaitForPay(ctx, userID, side, "2026-12-22"), apperrors.KindValidation)
 	kind(service.WaitForPay(ctx, stranger, side, "2026-12-22"), apperrors.KindNotFound)
 
+	// A salary, with its raise and what is held back, comes back as it was saved.
+	salary := int64(6_000_000)
+	_, err = service.AddIncomeSource(ctx, userID, appcash.IncomeSourceInput{Name: "Office", Frequency: appcash.Biweekly, AnchorOn: "2026-12-18", SalaryCents: &salary})
+	ok(err)
+	office := appcash.Ref{Name: "office"}
+	rrsp, atSource := 5.5, true
+	from := appcash.Date("2026-06-01")
+	ok(service.EditPayroll(ctx, userID, office, appcash.PayrollPatch{
+		RetirementPercent: &rrsp, RetirementFrom: &from, TaxAtSource: &atSource,
+		Salaries:   []appcash.SalaryRate{{EffectiveOn: "2027-01-01", AnnualCents: 6_500_000, Note: "raise"}},
+		Deductions: []appcash.PayDeduction{{Name: "Insurance", PerPayCents: 1000}},
+		Match:      &[]payroll.MatchTier{{UpToPercent: 3, Rate: 1}, {UpToPercent: 5.5, Rate: .5}},
+	}))
+	var stamped, again time.Time
+	stamp := func(into *time.Time) {
+		t.Helper()
+		ok(tx.QueryRow(ctx, `SELECT min(r.updated_at) FROM salary_rate r JOIN income_source s ON s.id=r.income_source_id WHERE s.user_id=$1`, userID).Scan(into))
+	}
+	stamp(&stamped)
+	ok(service.EditPayroll(ctx, userID, office, appcash.PayrollPatch{Note: ptr("same"), RemoveDeductions: []string{"insurance"}, Match: &[]payroll.MatchTier{{UpToPercent: 5.5, Rate: 1}}}))
+	if stamp(&again); !again.Equal(stamped) {
+		t.Fatal("an unchanged salary was written again")
+	}
+	sources, err := service.ListIncomeSources(ctx, userID)
+	ok(err)
+	want := appcash.Payroll{
+		Salaries:          []appcash.SalaryRate{{EffectiveOn: "2026-12-18", AnnualCents: salary}, {EffectiveOn: "2027-01-01", AnnualCents: 6_500_000, Note: "raise"}},
+		RetirementPercent: 5.5, RetirementFrom: from, TaxAtSource: true, WithholdingScale: 1, Note: "same", Match: []payroll.MatchTier{{UpToPercent: 5.5, Rate: 1}},
+	}
+	if got := sources[len(sources)-1]; !reflect.DeepEqual(got.Payroll, want) || got.FixedNetCents != nil {
+		t.Fatalf("payroll=%+v", got)
+	}
+	ok(service.ReceivePay(ctx, userID, office, "2026-12-18", 170000, nil, appcash.When{On: "2026-12-18"}))
+	worked, err := service.ListPays(ctx, userID, office, "2026-12-18", "2027-01-15")
+	ok(err)
+	if len(worked) != 3 || worked[0].GrossCents == nil || *worked[0].GrossCents != 230769 || worked[1].Worked.Gross != 250000 || worked[1].NetCents != worked[1].Worked.Net {
+		t.Fatalf("pays=%+v", worked)
+	}
+	kind(service.EditPayroll(ctx, userID, office, appcash.PayrollPatch{RemoveSalaries: []appcash.Date{"2026-12-18", "2027-01-01"}}), apperrors.KindValidation)
+	kind(service.EditPayroll(ctx, stranger, office, appcash.PayrollPatch{Note: ptr("x")}), apperrors.KindNotFound)
+
 	// The schema holds the invariants on its own.
+	rejects("a gross before the pay came", `INSERT INTO paycheque(income_source_id,pay_on,origin,gross_amount) SELECT id,'2027-03-01','manual',1 FROM income_source WHERE user_id=$1 AND name='Office'`, userID)
+	rejects("savings from the middle of a month", `UPDATE payroll SET retirement_from='2026-06-02'`)
 	rejects("a balance update", `UPDATE account_reading SET amount=0`)
 	rejects("a second opening", `INSERT INTO account_reading(account_id,kind,amount,as_of) VALUES($1,'opening',1,now())`, chequing.ID)
 	rejects("a transfer to itself", `INSERT INTO account_transfer(user_id,from_account_id,to_account_id,amount,transferred_at) VALUES($1,$2,$2,1,'2026-12-20')`, userID, card.ID)
@@ -438,3 +483,5 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	rejects("a budget month without a category", `UPDATE planned_cost SET budget_month_offset=1 WHERE category_id IS NULL AND user_id=$1`, userID)
 	rejects("paying from someone else's account", `INSERT INTO planned_cost(user_id,name,amount,first_due_on,paid_from_account_id) VALUES($1,'x',1,'2027-01-01',$2)`, stranger, card.ID)
 }
+
+func ptr[T any](v T) *T { return &v }

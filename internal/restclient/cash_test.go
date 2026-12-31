@@ -37,6 +37,8 @@ func TestCashMethods(t *testing.T) {
 		{http.MethodPost, "/v1/cash/pay-sources", `{}`, func(c *Client) error { return drop(c.CreatePaySource(ctx, api.CreatePaySourceRequest{})) }},
 		{http.MethodPatch, "/v1/cash/pay-sources", `{}`, func(c *Client) error { return drop(c.UpdatePaySource(ctx, api.UpdatePaySourceRequest{})) }},
 		{http.MethodPost, "/v1/cash/pay-sources/end", `{}`, func(c *Client) error { return drop(c.EndPaySource(ctx, api.EndPaySourceRequest{})) }},
+		{http.MethodGet, "/v1/cash/pay-sources/payroll?source=Job&userId=1", `{}`, func(c *Client) error { return drop(c.GetPayroll(ctx, 1, "Job")) }},
+		{http.MethodPatch, "/v1/cash/pay-sources/payroll", `{}`, func(c *Client) error { return drop(c.UpdatePayroll(ctx, api.UpdatePayrollRequest{})) }},
 		{http.MethodGet, "/v1/cash/pays?from=2026-01-01&userId=1", `[]`, func(c *Client) error {
 			return drop(c.ListPays(ctx, api.ListPaysQuery{UserID: 1, From: "2026-01-01"}))
 		}},

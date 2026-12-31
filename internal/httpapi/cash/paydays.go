@@ -17,7 +17,7 @@ type payKey struct {
 }
 
 // payStates returns the state the position gives each pay.
-func (h *Handler) payStates(ctx context.Context, userID int64) (func(int64, appcash.Paycheque) appcash.PayState, error) {
+func (h *Handler) payStates(ctx context.Context, userID int64) (func(int64, appcash.Payday) appcash.PayState, error) {
 	position, err := h.service.Position(ctx, userID, nil, h.now())
 	if err != nil {
 		return nil, err
@@ -26,7 +26,7 @@ func (h *Handler) payStates(ctx context.Context, userID int64) (func(int64, appc
 	for _, item := range position.Pays {
 		states[payKey{item.IncomeSourceID, item.PayOn}] = item.State
 	}
-	return func(source int64, item appcash.Paycheque) appcash.PayState {
+	return func(source int64, item appcash.Payday) appcash.PayState {
 		if state, ok := states[payKey{source, item.PayOn}]; ok {
 			return state
 		}
@@ -43,17 +43,17 @@ func (h *Handler) payStates(ctx context.Context, userID int64) (func(int64, appc
 }
 
 // ignored reports a pay the pattern gives before its first real payday.
-func ignored(source appcash.IncomeSource, item appcash.Paycheque) bool {
+func ignored(source appcash.IncomeSource, item appcash.Payday) bool {
 	return item.ID == 0 && item.PayOn < source.AnchorOn
 }
 
-func pay(source appcash.IncomeSource, item appcash.Paycheque, state appcash.PayState) api.Pay {
-	expected := source.AmountCents
-	if item.ExpectedCents != nil {
-		expected = *item.ExpectedCents
+func pay(source appcash.IncomeSource, item appcash.Payday, state appcash.PayState) api.Pay {
+	gross := item.GrossCents
+	if gross == nil && item.Worked != nil && item.ReceivedAt == nil {
+		gross = &item.Worked.Gross
 	}
 	result := api.Pay{
-		Source: source.Name, PayOn: string(item.PayOn), State: string(state), ExpectedAmount: money(expected),
+		Source: source.Name, PayOn: string(item.PayOn), State: string(state), ExpectedAmount: money(item.NetCents), GrossAmount: optionalMoney(gross),
 		FromSchedule: item.Origin == appcash.OriginSchedule,
 		ReceivedOn:   string(item.ReceivedOn()), ReceivedAmount: optionalMoney(item.ReceivedCents), WaitingAsOf: item.WaitingAsOf,
 	}
@@ -114,7 +114,7 @@ func (h *Handler) pays(ctx context.Context, userID int64, name, fromValue, toVal
 	}
 	result := []api.Pay{}
 	for _, source := range sources {
-		items, err := h.service.ListPaycheques(ctx, userID, appcash.Ref{ID: source.ID}, from, to)
+		items, err := h.service.ListPays(ctx, userID, appcash.Ref{ID: source.ID}, from, to)
 		if err != nil {
 			return nil, err
 		}
@@ -184,13 +184,13 @@ func (h *Handler) markPay(ctx context.Context, userID int64, name, payOn string,
 	if err := write(ref, on); err != nil {
 		return api.Pay{}, err
 	}
-	items, err := h.service.ListPaycheques(ctx, userID, ref, on, on)
+	items, err := h.service.ListPays(ctx, userID, ref, on, on)
 	if err != nil {
 		return api.Pay{}, err
 	}
 	if len(items) == 0 {
 		// Undoing a pay added by hand leaves no payday at all.
-		items = []appcash.Paycheque{{PayOn: on}}
+		items = []appcash.Payday{{Paycheque: appcash.Paycheque{PayOn: on}}}
 	}
 	state, err := h.payStates(ctx, userID)
 	if err != nil {
@@ -207,13 +207,17 @@ func (h *Handler) receivePay(w http.ResponseWriter, request *http.Request) {
 	ctx := request.Context()
 	var result api.Pay
 	amount, err := parseMoney("amount", body.Amount)
+	gross, grossErr := optionalCents("gross", body.Gross)
+	if err == nil {
+		err = grossErr
+	}
 	at, whenErr := when(body.On, body.At)
 	if err == nil {
 		err = whenErr
 	}
 	if err == nil {
 		result, err = h.markPay(ctx, body.UserID, body.Source, body.PayOn, func(ref appcash.Ref, payOn appcash.Date) error {
-			return h.service.ReceivePay(ctx, body.UserID, ref, payOn, amount, at)
+			return h.service.ReceivePay(ctx, body.UserID, ref, payOn, amount, gross, at)
 		})
 	}
 	h.reply(w, request, http.StatusOK, result, err)

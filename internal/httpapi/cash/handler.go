@@ -37,9 +37,11 @@ type Service interface {
 
 	Position(context.Context, int64, []int64, time.Time) (appcash.Position, error)
 
-	ListPaycheques(context.Context, int64, appcash.Ref, appcash.Date, appcash.Date) ([]appcash.Paycheque, error)
+	EditPayroll(context.Context, int64, appcash.Ref, appcash.PayrollPatch) error
+	NextPay(appcash.IncomeSource) *appcash.Payday
+	ListPays(context.Context, int64, appcash.Ref, appcash.Date, appcash.Date) ([]appcash.Payday, error)
 	LoadSchedule(context.Context, int64, appcash.Ref, []appcash.ScheduledPay) error
-	ReceivePay(context.Context, int64, appcash.Ref, appcash.Date, int64, appcash.When) error
+	ReceivePay(context.Context, int64, appcash.Ref, appcash.Date, int64, *int64, appcash.When) error
 	UndoReceivePay(context.Context, int64, appcash.Ref, appcash.Date) error
 	WaitForPay(context.Context, int64, appcash.Ref, appcash.Date) error
 
@@ -101,6 +103,8 @@ func (h *Handler) Register(router *httpapi.Router) {
 	router.HandleFunc(http.MethodPost, api.CashPaySourcesPath, h.addPaySource)
 	router.HandleFunc(http.MethodPatch, api.CashPaySourcesPath, h.updatePaySource)
 	router.HandleFunc(http.MethodPost, api.CashPaySourceEndPath, h.endPaySource)
+	router.HandleFunc(http.MethodGet, api.CashPayrollPath, h.getPayroll)
+	router.HandleFunc(http.MethodPatch, api.CashPayrollPath, h.updatePayroll)
 	router.HandleFunc(http.MethodGet, api.CashPositionPath, h.position)
 	router.HandleFunc(http.MethodGet, api.CashPaysPath, h.listPays)
 	router.HandleFunc(http.MethodPost, api.CashPaySchedulePath, h.loadSchedule)

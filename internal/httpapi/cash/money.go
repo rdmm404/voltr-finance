@@ -24,6 +24,15 @@ func parseMoney(field, value string) (int64, error) {
 	return cents, nil
 }
 
+// optionalCents reads an amount that may be left out.
+func optionalCents(field string, value *string) (*int64, error) {
+	if value == nil {
+		return nil, nil
+	}
+	cents, err := parseMoney(field, *value)
+	return &cents, err
+}
+
 func money(cents int64) string {
 	sign := ""
 	if cents < 0 {

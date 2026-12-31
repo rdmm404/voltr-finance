@@ -160,8 +160,11 @@ type PaySource struct {
 	Frequency string `json:"frequency"`
 	AnchorOn  string `json:"anchorOn"`
 	SecondDay int    `json:"secondDay,omitempty"`
-	Amount    string `json:"amount"`
-	EndsOn    string `json:"endsOn,omitempty"`
+	// Salary is today's yearly gross. FixedNet is the usual take-home of a job
+	// without a salary.
+	Salary   *string `json:"salary,omitempty"`
+	FixedNet *string `json:"fixedNet,omitempty"`
+	EndsOn   string  `json:"endsOn,omitempty"`
 }
 
 type CreatePaySourceRequest struct {
@@ -170,7 +173,9 @@ type CreatePaySourceRequest struct {
 	Frequency string `json:"frequency"`
 	AnchorOn  string `json:"anchorOn"`
 	SecondDay int    `json:"secondDay,omitempty"`
-	Amount    string `json:"amount"`
+	// One of them is needed: the yearly gross, or the take-home of each pay.
+	Salary   *string `json:"salary,omitempty"`
+	FixedNet *string `json:"fixedNet,omitempty"`
 }
 
 type UpdatePaySourceRequest struct {
@@ -180,7 +185,71 @@ type UpdatePaySourceRequest struct {
 	Frequency *string `json:"frequency,omitempty"`
 	AnchorOn  *string `json:"anchorOn,omitempty"`
 	SecondDay *int    `json:"secondDay,omitempty"`
-	Amount    *string `json:"amount,omitempty"`
+	FixedNet  *string `json:"fixedNet,omitempty"` // empty removes it
+}
+
+// Payroll is what a job pays and holds back.
+type Payroll struct {
+	Source            string         `json:"source"`
+	Salaries          []SalaryRate   `json:"salaries"`
+	RetirementPercent float64        `json:"retirementPercent"`        // of gross
+	RetirementFrom    string         `json:"retirementFrom,omitempty"` // YYYY-MM; absent is always
+	TaxAtSource       bool           `json:"taxAtSource"`
+	WithholdingScale  float64        `json:"withholdingScale"`
+	Match             []MatchTier    `json:"match"`
+	Deductions        []PayDeduction `json:"deductions"`
+	Note              string         `json:"note,omitempty"`
+	NextPay           *WorkedPay     `json:"nextPay,omitempty"`
+}
+
+// SalaryRate is a yearly gross salary from a day on. A raise is another one.
+type SalaryRate struct {
+	EffectiveOn string `json:"effectiveOn"`
+	Annual      string `json:"annual"`
+	Note        string `json:"note,omitempty"`
+}
+
+// MatchTier is what the employer adds per dollar of retirement savings, up to a
+// percent of gross. It does not change take-home.
+type MatchTier struct {
+	UpToPercent float64 `json:"upToPercent"`
+	Rate        float64 `json:"rate"` // 1 matches in full
+}
+
+// PayDeduction is a fixed amount taken after tax from every pay.
+type PayDeduction struct {
+	Name   string `json:"name"`
+	PerPay string `json:"perPay"`
+	Note   string `json:"note,omitempty"`
+}
+
+// WorkedPay is how a take-home was worked out: gross less the rest of it.
+type WorkedPay struct {
+	PayOn         string `json:"payOn"`
+	Gross         string `json:"gross"`
+	IncomeTax     string `json:"incomeTax"`
+	CPP           string `json:"cpp"`
+	EI            string `json:"ei"`
+	Retirement    string `json:"retirement"`
+	Deductions    string `json:"deductions"`
+	Net           string `json:"net"`
+	EmployerMatch string `json:"employerMatch"` // on top of gross
+}
+
+// UpdatePayrollRequest changes what it holds, all of it or nothing.
+type UpdatePayrollRequest struct {
+	UserID            int64          `json:"userId"`
+	Source            string         `json:"source,omitempty"`
+	RetirementPercent *float64       `json:"retirementPercent,omitempty"`
+	RetirementFrom    *string        `json:"retirementFrom,omitempty"` // YYYY-MM; empty is always
+	TaxAtSource       *bool          `json:"taxAtSource,omitempty"`
+	WithholdingScale  *float64       `json:"withholdingScale,omitempty"`
+	Note              *string        `json:"note,omitempty"`
+	Salaries          []SalaryRate   `json:"salaries,omitempty"` // replaces the one from the same day
+	RemoveSalaries    []string       `json:"removeSalaries,omitempty"`
+	Deductions        []PayDeduction `json:"deductions,omitempty"` // replaces the one of the same name
+	RemoveDeductions  []string       `json:"removeDeductions,omitempty"`
+	Match             *[]MatchTier   `json:"match,omitempty"` // replaces all tiers
 }
 
 type EndPaySourceRequest struct {
@@ -356,6 +425,7 @@ type Pay struct {
 	PayOn          string     `json:"payOn"`
 	State          string     `json:"state"` // as the position uses it
 	ExpectedAmount string     `json:"expectedAmount"`
+	GrossAmount    *string    `json:"grossAmount,omitempty"` // as received, else worked out from the salary
 	FromSchedule   bool       `json:"fromSchedule"`
 	ReceivedOn     string     `json:"receivedOn,omitempty"`
 	ReceivedAt     *time.Time `json:"receivedAt,omitempty"`
@@ -396,6 +466,7 @@ type ReceivePayRequest struct {
 	Source string     `json:"source,omitempty"`
 	PayOn  string     `json:"payOn"`
 	Amount string     `json:"amount"`
+	Gross  *string    `json:"gross,omitempty"` // absent is what the salary gives
 	On     string     `json:"on,omitempty"`
 	At     *time.Time `json:"at,omitempty"`
 }

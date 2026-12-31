@@ -122,6 +122,10 @@ func (m *memory) UpdateIncomeSource(_ context.Context, _ int64, s appcash.Income
 	*stored = s
 	return nil
 }
+func (m *memory) SavePayroll(_ context.Context, sourceID int64, p appcash.Payroll) error {
+	m.source(sourceID).Payroll = p
+	return nil
+}
 func (m *memory) SavePaycheque(ctx context.Context, userID, sourceID int64, p appcash.Paycheque) error {
 	_ = m.DeletePaycheque(ctx, userID, sourceID, p.PayOn)
 	if p.ID == 0 {

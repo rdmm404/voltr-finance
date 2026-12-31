@@ -685,27 +685,36 @@ func validSettings(settings Settings) error {
 // ---- income sources ----
 
 type IncomeSourceInput struct {
-	Name        string
-	Frequency   Frequency
-	AnchorOn    Date
-	SecondDay   int
-	AmountCents int64
+	Name      string
+	Frequency Frequency
+	AnchorOn  Date
+	SecondDay int
+	// One of them says what a pay comes to. A salary counts from the anchor on,
+	// and before it too.
+	SalaryCents   *int64
+	FixedNetCents *int64
 }
 
 type IncomeSourcePatch struct {
-	Name        patch.Field[string]
-	Frequency   patch.Field[Frequency]
-	AnchorOn    patch.Field[Date]
-	SecondDay   patch.Field[int]
-	AmountCents patch.Field[int64]
+	Name          patch.Field[string]
+	Frequency     patch.Field[Frequency]
+	AnchorOn      patch.Field[Date]
+	SecondDay     patch.Field[int]
+	FixedNetCents patch.Field[int64]
 }
 
 func validSource(source IncomeSource) error {
 	if _, ok := patternTolerance[source.Frequency]; !ok {
 		return apperrors.Validation("frequency is weekly, biweekly, semimonthly or monthly")
 	}
-	if !source.AnchorOn.Valid() || source.AmountCents <= 0 {
-		return apperrors.Validation("an anchor payday and a positive amount are required")
+	if !source.AnchorOn.Valid() {
+		return apperrors.Validation("an anchor payday is required")
+	}
+	if source.FixedNetCents != nil && *source.FixedNetCents <= 0 {
+		return apperrors.Validation("the take-home must be positive")
+	}
+	if source.FixedNetCents == nil && len(source.Payroll.Salaries) == 0 {
+		return apperrors.Validation("give the yearly salary, or the take-home of each pay")
 	}
 	if (source.Frequency == Semimonthly) != (source.SecondDay != 0) || source.SecondDay < 0 || source.SecondDay > 31 {
 		return apperrors.Validation("a second day of month (1-31) is for semimonthly pay only")
@@ -757,7 +766,13 @@ func (s *Service) AddIncomeSource(ctx context.Context, userID int64, input Incom
 	if err != nil {
 		return IncomeSource{}, err
 	}
-	source := IncomeSource{Name: name, Frequency: input.Frequency, AnchorOn: input.AnchorOn, SecondDay: input.SecondDay, AmountCents: input.AmountCents}
+	source := IncomeSource{Name: name, Frequency: input.Frequency, AnchorOn: input.AnchorOn, SecondDay: input.SecondDay, FixedNetCents: input.FixedNetCents}
+	if input.SalaryCents != nil {
+		start := PayrollPatch{Salaries: []SalaryRate{{EffectiveOn: input.AnchorOn, AnnualCents: *input.SalaryCents}}}
+		if source.Payroll, err = start.to(source.Payroll); err != nil {
+			return IncomeSource{}, err
+		}
+	}
 	if err := validSource(source); err != nil {
 		return IncomeSource{}, err
 	}
@@ -765,8 +780,10 @@ func (s *Service) AddIncomeSource(ctx context.Context, userID int64, input Incom
 		if err := nameTaken(ctx, repo, userID, name, 0); err != nil {
 			return err
 		}
-		source, err = repo.InsertIncomeSource(ctx, userID, source)
-		return err
+		if source, err = repo.InsertIncomeSource(ctx, userID, source); err != nil || input.SalaryCents == nil {
+			return err
+		}
+		return repo.SavePayroll(ctx, source.ID, source.Payroll)
 	})
 	return source, err
 }
@@ -793,7 +810,9 @@ func (s *Service) EditIncomeSource(ctx context.Context, userID int64, ref Ref, e
 		apply(edit.Frequency, &source.Frequency)
 		apply(edit.AnchorOn, &source.AnchorOn)
 		apply(edit.SecondDay, &source.SecondDay)
-		apply(edit.AmountCents, &source.AmountCents)
+		if edit.FixedNetCents.Present() {
+			source.FixedNetCents = edit.FixedNetCents.Value()
+		}
 		if source.Name, err = cleanName(source.Name); err != nil {
 			return err
 		}
@@ -888,8 +907,8 @@ func (s *Service) LoadSchedule(ctx context.Context, userID int64, ref Ref, pays 
 	})
 }
 
-// ListPaycheques returns stored and derived pays between two days.
-func (s *Service) ListPaycheques(ctx context.Context, userID int64, ref Ref, from, to Date) ([]Paycheque, error) {
+// ListPays returns stored and derived pays between two days.
+func (s *Service) ListPays(ctx context.Context, userID int64, ref Ref, from, to Date) ([]Payday, error) {
 	if !from.Valid() || !to.Valid() || to < from || DaysBetween(from, to) > 1100 {
 		return nil, apperrors.Validation("give a date range of at most three years")
 	}
@@ -897,39 +916,39 @@ func (s *Service) ListPaycheques(ctx context.Context, userID int64, ref Ref, fro
 	if err != nil {
 		return nil, apperrors.Normalize(err)
 	}
-	out := []Paycheque{}
+	out := []Payday{}
 	for _, pay := range pays(source, from, to) {
 		if pay.PayOn >= from && pay.PayOn <= to {
-			out = append(out, pay.Paycheque)
+			out = append(out, pay)
 		}
 	}
 	return out, nil
 }
 
-// touchPay returns the stored row for a pay, or the derived one ready to store.
+// touchPay returns a pay, stored or derived, ready to store.
 // A date that is neither becomes a manual pay, unless it is close enough to a
 // real payday that it is probably a mistake.
-func touchPay(source IncomeSource, payOn Date) (Paycheque, error) {
+func touchPay(source IncomeSource, payOn Date) (Payday, error) {
 	if !payOn.Valid() {
-		return Paycheque{}, apperrors.Validation("the payday is required")
+		return Payday{}, apperrors.Validation("the payday is required")
 	}
 	window := patternTolerance[source.Frequency]
 	near := Date("")
 	for _, pay := range pays(source, payOn.AddDays(-window), payOn.AddDays(window)) {
 		if pay.PayOn == payOn {
-			return pay.Paycheque, nil
+			return pay, nil
 		}
 		if gap := DaysBetween(pay.PayOn, payOn); max(gap, -gap) <= window && !pay.beforeAnchor {
 			near = pay.PayOn
 		}
 	}
 	if near != "" {
-		return Paycheque{}, apperrors.Validation("no pay on that date; the nearby payday is " + string(near))
+		return Payday{}, apperrors.Validation("no pay on that date; the nearby payday is " + string(near))
 	}
-	return Paycheque{PayOn: payOn, Origin: OriginManual}, nil
+	return Payday{Paycheque: Paycheque{PayOn: payOn, Origin: OriginManual}, extra: true}, nil
 }
 
-func (s *Service) editPay(ctx context.Context, userID int64, ref Ref, payOn Date, edit func(*Paycheque)) error {
+func (s *Service) editPay(ctx context.Context, userID int64, ref Ref, payOn Date, edit func(*Payday)) error {
 	return s.changing(ctx, userID, IncomeSourceRows, func(repo Repository) error {
 		source, err := findSource(ctx, repo, userID, ref)
 		if err != nil {
@@ -941,18 +960,19 @@ func (s *Service) editPay(ctx context.Context, userID int64, ref Ref, payOn Date
 		}
 		edit(&pay)
 		// A row that no longer says anything goes back to being derived.
-		if pay.Origin == OriginManual && untouched(pay) && pay.ExpectedCents == nil {
+		if pay.Origin == OriginManual && untouched(pay.Paycheque) && pay.ExpectedCents == nil {
 			if pay.ID == 0 {
 				return nil
 			}
 			return repo.DeletePaycheque(ctx, userID, source.ID, pay.PayOn)
 		}
-		return repo.SavePaycheque(ctx, userID, source.ID, pay)
+		return repo.SavePaycheque(ctx, userID, source.ID, pay.Paycheque)
 	})
 }
 
-// ReceivePay records that a pay landed. PayOn names the payday it was for.
-func (s *Service) ReceivePay(ctx context.Context, userID int64, ref Ref, payOn Date, amountCents int64, when When) error {
+// ReceivePay records that a pay landed. PayOn names the payday it was for. The
+// gross it had stays with it: the one given, else the salary's of that day.
+func (s *Service) ReceivePay(ctx context.Context, userID int64, ref Ref, payOn Date, amountCents int64, grossCents *int64, when When) error {
 	at, err := s.mark(when)
 	if err != nil {
 		return err
@@ -960,13 +980,23 @@ func (s *Service) ReceivePay(ctx context.Context, userID int64, ref Ref, payOn D
 	if amountCents < 0 {
 		return apperrors.Validation("the amount received must not be negative")
 	}
-	return s.editPay(ctx, userID, ref, payOn, func(p *Paycheque) {
+	if grossCents != nil && *grossCents < amountCents {
+		return apperrors.Validation("gross pay is not less than what landed")
+	}
+	return s.editPay(ctx, userID, ref, payOn, func(p *Payday) {
 		p.ReceivedAt, p.ReceivedCents, p.WaitingAsOf = &at, &amountCents, nil
+		if grossCents != nil {
+			p.GrossCents = grossCents
+		} else if p.GrossCents == nil && p.Worked != nil && !p.extra {
+			p.GrossCents = &p.Worked.Gross
+		}
 	})
 }
 
 func (s *Service) UndoReceivePay(ctx context.Context, userID int64, ref Ref, payOn Date) error {
-	return s.editPay(ctx, userID, ref, payOn, func(p *Paycheque) { p.ReceivedAt, p.ReceivedCents = nil, nil })
+	return s.editPay(ctx, userID, ref, payOn, func(p *Payday) {
+		p.ReceivedAt, p.ReceivedCents, p.GrossCents = nil, nil, nil
+	})
 }
 
 // WaitForPay records that, as of now, a due pay has not landed.
@@ -976,7 +1006,7 @@ func (s *Service) WaitForPay(ctx context.Context, userID int64, ref Ref, payOn D
 		return apperrors.Validation("that pay is not due until " + string(payOn))
 	}
 	received := false
-	err := s.editPay(ctx, userID, ref, payOn, func(p *Paycheque) {
+	err := s.editPay(ctx, userID, ref, payOn, func(p *Payday) {
 		if received = p.ReceivedAt != nil; !received {
 			p.WaitingAsOf = &now
 		}

@@ -15,6 +15,8 @@ import (
 
 type PayCmd struct {
 	Sources PaySourcesCmd `cmd:"" help:"Manage pay sources."`
+	Payroll PayrollCmd    `cmd:"" help:"What a job holds back: retirement savings, deductions and tax."`
+	Salary  SalaryCmd     `cmd:"" help:"Yearly salary, with raises."`
 	List    PayListCmd    `cmd:"" help:"List paydays."`
 	Load    PayLoadCmd    `cmd:"" help:"Load a payroll calendar."`
 	Receive PayReceiveCmd `cmd:"" help:"Record that a pay landed."`
@@ -64,11 +66,12 @@ func (c *PaySourceListCmd) Run(ctx *runContext) error {
 
 type PaySourceAddCmd struct {
 	userFlag
-	Name      string `arg:"" help:"Source name."`
-	Frequency string `required:"" enum:"weekly,biweekly,semimonthly,monthly" help:"weekly, biweekly, semimonthly or monthly."`
-	Anchor    string `required:"" placeholder:"YYYY-MM-DD" help:"One real payday."`
-	Amount    string `required:"" help:"Expected net pay."`
-	SecondDay int    `help:"Semimonthly only: the other day of the month."`
+	Name      string  `arg:"" help:"Source name."`
+	Frequency string  `required:"" enum:"weekly,biweekly,semimonthly,monthly" help:"weekly, biweekly, semimonthly or monthly."`
+	Anchor    string  `required:"" placeholder:"YYYY-MM-DD" help:"One real payday."`
+	Salary    *string `xor:"pay" required:"" help:"Yearly gross salary. Take-home is worked out from it."`
+	Net       *string `xor:"pay" required:"" help:"Take-home of each pay, when the salary is not known."`
+	SecondDay int     `help:"Semimonthly only: the other day of the month."`
 }
 
 func (c *PaySourceAddCmd) Run(ctx *runContext) error {
@@ -77,7 +80,7 @@ func (c *PaySourceAddCmd) Run(ctx *runContext) error {
 		return err
 	}
 	source, err := ctx.cash.CreatePaySource(ctx.Context, api.CreatePaySourceRequest{
-		UserID: userID, Name: c.Name, Frequency: c.Frequency, AnchorOn: c.Anchor, SecondDay: c.SecondDay, Amount: c.Amount,
+		UserID: userID, Name: c.Name, Frequency: c.Frequency, AnchorOn: c.Anchor, SecondDay: c.SecondDay, Salary: c.Salary, FixedNet: c.Net,
 	})
 	return render(ctx, source, err)
 }
@@ -88,7 +91,7 @@ type PaySourceEditCmd struct {
 	Name      *string `help:"New name."`
 	Frequency *string `help:"weekly, biweekly, semimonthly or monthly."`
 	Anchor    *string `placeholder:"YYYY-MM-DD" help:"One real payday."`
-	Amount    *string `help:"Expected net pay."`
+	Net       *string `help:"Take-home of each pay, used while there is no salary. Empty removes it."`
 	SecondDay *int    `help:"Semimonthly only: the other day of the month."`
 }
 
@@ -98,7 +101,7 @@ func (c *PaySourceEditCmd) Run(ctx *runContext) error {
 		return err
 	}
 	source, err := ctx.cash.UpdatePaySource(ctx.Context, api.UpdatePaySourceRequest{
-		UserID: userID, Source: c.Source, Name: c.Name, Frequency: c.Frequency, AnchorOn: c.Anchor, SecondDay: c.SecondDay, Amount: c.Amount,
+		UserID: userID, Source: c.Source, Name: c.Name, Frequency: c.Frequency, AnchorOn: c.Anchor, SecondDay: c.SecondDay, FixedNet: c.Net,
 	})
 	return render(ctx, source, err)
 }
@@ -224,9 +227,10 @@ func parseSchedule(reader io.Reader) ([]api.ScheduledPay, error) {
 type PayReceiveCmd struct {
 	userFlag
 	markFlags
-	PayOn  string `arg:"" name:"date" help:"The payday it was for (YYYY-MM-DD)."`
-	Amount string `required:"" help:"Net amount that landed."`
-	Source string `help:"Pay source name; needed only when there is more than one."`
+	PayOn  string  `arg:"" name:"date" help:"The payday it was for (YYYY-MM-DD)."`
+	Amount string  `required:"" help:"Net amount that landed."`
+	Gross  *string `help:"Gross on the payslip. Default: what the salary gives."`
+	Source string  `help:"Pay source name; needed only when there is more than one."`
 }
 
 func (c *PayReceiveCmd) Run(ctx *runContext) error {
@@ -239,7 +243,7 @@ func (c *PayReceiveCmd) Run(ctx *runContext) error {
 		return err
 	}
 	pay, err := ctx.cash.ReceivePay(ctx.Context, api.ReceivePayRequest{
-		UserID: userID, Source: c.Source, PayOn: c.PayOn, Amount: c.Amount, On: c.On, At: at,
+		UserID: userID, Source: c.Source, PayOn: c.PayOn, Amount: c.Amount, Gross: c.Gross, On: c.On, At: at,
 	})
 	return render(ctx, pay, err)
 }
