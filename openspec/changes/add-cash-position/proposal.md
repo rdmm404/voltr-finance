@@ -1,0 +1,108 @@
+## Why
+
+Voltr records transactions and budgets, but can't answer "can I afford this?". It doesn't know what's in the bank, what's owed on cards, what pay is coming or which costs are due, so the owner works it out by hand.
+
+This adds the cash position. The API and CLI come first, mainly for an AI agent that acts for the owner. The dashboard shows the same figures.
+
+Goals and forecasts are a separate proposal, `add-forecast`, on the `overhaul/forecast` branch. It reads what this one stores. Nothing here depends on it.
+
+## Status
+
+Built and tested on the `overhaul/cash` branch. Not merged or deployed.
+
+## What Changes
+
+### Accounts, tracked end to end
+
+- **Derived balances:** chequing, cards and savings each start from one opening balance, and everything logged after that moves it. History before the opening isn't reconstructed, and older transactions stay without an account. No running total is stored, so it can't drift.
+- **Every transaction names its account** from the day after a chequing account or card is opened. Nothing on an account can be dated before its opening. On the opening day itself, naming the account means "after the opening", and leaving it out means "already in it".
+- **Transfers:** card payments and moves between the owner's accounts are logged as transfers. A card payment never counts as spending.
+- **Investments keep typed values,** each with its date, because the market moves them. Only transfers go in or out.
+- **Bank check every 14 days:** the owner enters what the bank shows, and Voltr reports the difference per account. They log what's missing, and the difference clears by itself, or accept it as an adjustment, which can be undone. A check never replaces a balance and can't be dated before the last one. After 14 days without one on chequing or a card, the status is `needs_update`. For savings and investments it's only a note.
+- **Each account shows its last check** and how many transactions came after it.
+- **Records must be recent:** transactions have to be logged through a day in the last 3 days, and a payday that has passed has to be marked received or waiting.
+
+### Cash position
+
+- **Pay:** a repeating pattern per job, or the real payroll dates loaded ahead of time. Every pay is income. Setting part of it aside is a standing rule or a one-off choice, and nothing is set aside by default.
+- **Planned costs:** one-off costs, inside or outside a budget, paid from chequing, a card or savings. An amount that is only about right can be marked `rough`. One paid from savings is listed and never lowers free to spend.
+- **Two results:**
+
+  ```text
+  unbudgeted cash = chequing + pay still coming this month - owed on cards
+                    - what's left in each budget line (an overspent line counts as zero)
+                    - set aside
+  month sum       = unbudgeted cash - planned costs coming up - saved for bills - cushion
+  lowest point    = lowest projected chequing - saved for bills - cushion
+  free to spend   = the smaller of month sum and lowest point
+  ```
+
+  Planned costs count through the end of the month, or 14 days ahead if that's later. Next month's pay is shown and counts only in the projection. The answer says which figure set the limit, and the date.
+- **The projection covers 42 days.** Each card has a payment day (the last day of the month by default), and what it owes leaves chequing then. Budgeted spending is assumed to go on the card that's paid next. Planned costs leave from the account that pays them.
+- **The lowest point starts at the next card payment,** the earliest one with several cards, because a card purchase made today doesn't touch chequing before then. If chequing is projected below the cushion before that, the answer warns with the date and amount.
+- **No answer from old data:** the status is `needs_update`, with no result and no subtotals, and each reason comes with the command that fixes it.
+- **Errs low:** when records are incomplete, the figure is too low or carries a warning. What it can't detect is listed under Limits.
+
+### Budget moves
+
+- Move money between two lines in one step, with a reason. The total can't change, and a line can't drop below what's spent.
+- Every change to a budget line is kept in a history that can't be edited: before, after, why and who.
+
+### Recurring payments
+
+Anything that repeats, such as rent, a phone bill, a subscription or a yearly fee, is a record of its own instead of an amount inside a budget line.
+
+- **What's stored:** name, bill or subscription, amount (exact or roughly), first due date, how often (every N weeks, months or years), category, personal or household, the account that pays it, the names it goes by on statements, and an end date once cancelled. A price change keeps the old price for the months before it.
+- **See them:** a list with the price, the next date, and what they cost per month and per year. `suggest` finds likely ones in past transactions, and nothing is added without a yes.
+- **Know what's behind:** each payment is one of these:
+  - `paid`: a logged transaction matches by statement name, amount (within 20%) and date (within 5 days).
+  - `due_soon`: due in the next 7 days.
+  - `late`: more than 3 days past due, with no match, and transactions are logged through then.
+  - `unknown`: past due, but transactions aren't logged that far. The answer asks for them instead of guessing.
+  - A charge after the end date gets a warning, so a cancelled subscription that still charges shows up.
+- **Saves up for rare bills:** a payment due every 3 months or longer is held back from free to spend a bit at a time. If it's added partway through, the amount is spread over the months left. The money stays in chequing. Each payment can turn this on or off, and the 3-month limit is a setting. Once the bill itself is counted in full, its savings are no longer held back as well.
+- **Budgets follow:** a budget line is its recurring payments due that month plus an amount set by hand.
+  - A new payment raises its line, and so the total, from the month it starts. `--already-in-budget` takes it out of the hand-set part, so the total stays the same.
+  - A rare bill raises its line only in the month it's due.
+  - When a charge doesn't match the stored price, Voltr points it out. The price and the budget change only after a yes.
+  - Past months never change. Each change goes in the budget history.
+  - A payment whose category has no budget line is listed as such and counted as a planned cost.
+- **Shared budgets:** another member's bills on a household line count in the months they fall due. The list shows only the user's own payments.
+
+### Dashboard
+
+- The cash position is the first thing on the page: free to spend, unbudgeted cash and the sum behind them, with bills and subscriptions beside it.
+- The dashboard stays view-only.
+
+## Data Model
+
+Two migrations: 14 new tables, and one new column on each of two existing tables.
+
+- **Accounts:** `account`, `account_reading` (openings, checks and typed values), `account_adjustment` (accepted differences), `account_transfer`, and `transaction.account_id`, which only fits an account of the transaction's author.
+- **Cash:** `transaction_checkpoint`, `income_source`, `paycheque`, `set_aside_rule`, `cash_settings`.
+- **Costs, bills and subscriptions:** `planned_cost`, `planned_cost_name` (statement names), `planned_cost_price` (later prices), `planned_cost_occurrence`.
+- **Budgets:** `budget_change`, and `budget_line.recurring_amount`. `allocation_amount` stays the total, and existing lines start as all hand-set.
+
+Readings and checkpoints are only ever added, so history stays true. Balances, differences, payment matches, repeating dates and what's saved for a bill are worked out when needed, not stored.
+
+The first migration also changes existing data: transactions stored at exactly midnight UTC are dates without a time, and move to noon in Toronto. Budget months are then cut in Toronto time. Reports come out the same.
+
+## Decisions
+
+- Approvals, protected budget lines and a separate key for the agent are out of scope. "Ask first" stays in the agent's own instructions.
+- A new recurring payment raises the budget total instead of shrinking the rest of its line.
+- Budgets stay monthly and start fresh each month, based on the usual pay. Envelope budgeting, where only money already in the bank can be budgeted, was considered and left out.
+- There's no "can I afford X" command: it's `freeToSpend` minus the amount.
+- Voltr never guesses silently. If it assumes a purchase paid a bill, it says so and gives the command that confirms it.
+
+## Limits
+
+- Spending that hasn't been logged can't be seen, and neither can a wrong amount. The next bank check shows both as a difference.
+- Two mistakes that cancel out on one account leave no difference to see.
+- A household member's spending never moves the owner's balances. It uses up shared budget lines.
+- If a card's payment day passes and no payment is logged, all it owes is taken to leave chequing today, with a warning.
+- When a logged charge may be a bill that isn't recognised, the lowest point can be too high by what's left in that bill's budget line. The answer warns, and linking the charge settles it.
+- `--already-in-budget` needs the payment to be in this month's budget, because next month's budget copies the part set by hand.
+- Readings are typed in. SimpleFIN (`add-simplefin-sync`) could fill `account_reading` with source `import`.
+- Pay is a net amount per job, typed in.
+- Amounts on transactions are still stored as `real` and rounded to the cent when read.

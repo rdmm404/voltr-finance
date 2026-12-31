@@ -12,7 +12,13 @@ func TestVersionedRouteContracts(t *testing.T) {
 		UsersPath, UserPath, UserResolvePath,
 		HouseholdsPath, HouseholdPath, HouseholdUsersPath, HouseholdResolvePath,
 		CategoriesPath, CategoryPath,
-		MonthlyBudgetsPath, BudgetReportPath, BudgetLinesPath, BudgetLinePath,
+		MonthlyBudgetsPath, BudgetReportPath, BudgetLinesPath, BudgetLinePath, BudgetMovesPath, BudgetChangesPath,
+		CashSettingsPath, CashCheckpointsPath, CashAccountsPath, CashAccountClosePath, CashAccountCheckPath, CashAccountAcceptPath, CashAccountHistoryPath,
+		CashTransfersPath, CashTransferDeletePath, CashRecurringPath, CashSuggestionsPath,
+		CashPaySourcesPath, CashPaySourceEndPath, CashPayRulesPath, CashPayRuleEndPath, CashPositionPath, CashPaysPath, CashPaySchedulePath,
+		CashPayReceivePath, CashPayUndoPath, CashPayWaitingPath, CashPaySetAsidePath, CashPayMovedPath, CashCostsPath,
+		CashCostEndPath, CashCostUpcomingPath, CashCostPayPath, CashCostSkipPath, CashCostChangePath,
+		CashCostLinkPath, CashCostUndoPath,
 	}
 	for _, route := range routes {
 		if !strings.HasPrefix(route, APIPrefix+"/") {
@@ -56,5 +62,17 @@ func TestCollectionContractsEncodeEmptyArrays(t *testing.T) {
 	}
 	if got, want := string(encoded), `{"succeeded":[],"failed":[]}`; got != want {
 		t.Fatalf("empty bulk result = %s, want %s", got, want)
+	}
+}
+
+func TestCashPositionContractKeepsMissingResultsNull(t *testing.T) {
+	encoded, err := json.Marshal(CashPosition{Status: CashStatusNeedsUpdate})
+	if err != nil {
+		t.Fatalf("marshal position: %v", err)
+	}
+	for _, want := range []string{`"unbudgetedCash":null`, `"freeToSpend":null`, `"limit":null`} {
+		if !strings.Contains(string(encoded), want) {
+			t.Fatalf("position = %s, want %s", encoded, want)
+		}
 	}
 }

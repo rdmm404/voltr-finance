@@ -8,6 +8,7 @@ import (
 	"github.com/cespare/xxhash"
 	"github.com/jxskiss/base62"
 
+	appcash "rdmm404/voltr-finance/internal/app/cash"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
 	"rdmm404/voltr-finance/internal/app/patch"
 )
@@ -16,10 +17,11 @@ type Service struct {
 	repo       Repository
 	identities IdentityResolver
 	categories CategoryResolver
+	accounts   Accounts
 }
 
-func NewService(repo Repository, identities IdentityResolver, categories CategoryResolver) *Service {
-	return &Service{repo: repo, identities: identities, categories: categories}
+func NewService(repo Repository, identities IdentityResolver, categories CategoryResolver, accounts Accounts) *Service {
+	return &Service{repo: repo, identities: identities, categories: categories, accounts: accounts}
 }
 
 func (s *Service) Create(ctx context.Context, input CreateInput) (Transaction, error) {
@@ -143,11 +145,28 @@ func (s *Service) prepareCreate(ctx context.Context, input CreateInput) (NewTran
 	if err != nil {
 		return NewTransaction{}, err
 	}
-	return NewTransaction{Hash: hash, Amount: input.Amount, TransactionDate: input.TransactionDate, Description: input.Description, Notes: input.Notes, CategoryID: categoryID, HouseholdID: input.HouseholdID, AuthorID: authorID}, nil
+	at := storedDate(input.TransactionDate)
+	var accountID *int64
+	if input.Account != nil {
+		id, err := s.accounts.ResolveAccountID(ctx, authorID, *input.Account)
+		if err != nil {
+			return NewTransaction{}, apperrors.Normalize(err)
+		}
+		accountID = &id
+	}
+	if err := s.accounts.CheckTransaction(ctx, authorID, accountID, at, nil); err != nil {
+		return NewTransaction{}, apperrors.Normalize(err)
+	}
+	return NewTransaction{Hash: hash, Amount: input.Amount, TransactionDate: at, Description: input.Description, Notes: input.Notes, CategoryID: categoryID, HouseholdID: input.HouseholdID, AccountID: accountID, AuthorID: authorID}, nil
 }
 
 func (s *Service) prepareUpdate(ctx context.Context, input UpdateInput) (Mutation, error) {
-	mutation := Mutation{Amount: input.Amount, TransactionDate: input.TransactionDate, Description: input.Description, Notes: input.Notes, HouseholdID: input.HouseholdID}
+	date := input.TransactionDate
+	if date != nil {
+		stored := storedDate(*date)
+		date = &stored
+	}
+	mutation := Mutation{Amount: input.Amount, TransactionDate: date, Description: input.Description, Notes: input.Notes, HouseholdID: input.HouseholdID}
 	if input.Amount != nil && *input.Amount == 0 {
 		return Mutation{}, apperrors.Validation("amount is required")
 	}
@@ -177,7 +196,47 @@ func (s *Service) prepareUpdate(ctx context.Context, input UpdateInput) (Mutatio
 		}
 		mutation.AuthorID = &authorID
 	}
-	return mutation, nil
+	return mutation, s.checkAccount(ctx, input, &mutation)
+}
+
+// checkAccount checks an update that moves a transaction between accounts, days
+// or people. Any other edit leaves the account alone.
+func (s *Service) checkAccount(ctx context.Context, input UpdateInput, mutation *Mutation) error {
+	if !input.Account.Present() && mutation.AuthorID == nil && mutation.TransactionDate == nil {
+		return nil
+	}
+	existing, err := s.repo.Get(ctx, input.ID, true)
+	if err != nil {
+		return apperrors.WrapInternal("get transaction", err)
+	}
+	authorID := existing.AuthorID
+	if mutation.AuthorID != nil {
+		authorID = *mutation.AuthorID
+	}
+	if input.Account.Present() {
+		mutation.AccountID = patch.Clear[int64]()
+		if selector := input.Account.Value(); selector != nil {
+			id, err := s.accounts.ResolveAccountID(ctx, authorID, *selector)
+			if err != nil {
+				return apperrors.Normalize(err)
+			}
+			mutation.AccountID = patch.Set(id)
+		}
+	}
+	merged := mutation.Apply(existing)
+	return apperrors.Normalize(s.accounts.CheckTransaction(ctx, authorID, merged.AccountID, merged.TransactionDate, existing.AccountID))
+}
+
+// storedDate moves a date without a time, sent as midnight UTC, to noon Toronto:
+// read as an instant it would be the evening before. The duplicate hash is made
+// from the date as sent, so it matches rows stored before this rule.
+func storedDate(sent time.Time) time.Time {
+	_, offset := sent.Zone()
+	hour, minute, second := sent.Clock()
+	if offset != 0 || hour != 0 || minute != 0 || second != 0 || sent.Nanosecond() != 0 {
+		return sent
+	}
+	return appcash.Noon(appcash.Date(sent.Format(time.DateOnly)))
 }
 
 func Hash(description *string, transactionDate time.Time, authorID int64, householdID, categoryID *int64, amount float32) (string, error) {

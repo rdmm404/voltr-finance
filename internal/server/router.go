@@ -5,9 +5,11 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"rdmm404/voltr-finance/internal/httpapi"
 	budgethttp "rdmm404/voltr-finance/internal/httpapi/budgets"
+	cashhttp "rdmm404/voltr-finance/internal/httpapi/cash"
 	categoryhttp "rdmm404/voltr-finance/internal/httpapi/categories"
 	householdhttp "rdmm404/voltr-finance/internal/httpapi/households"
 	transactionhttp "rdmm404/voltr-finance/internal/httpapi/transactions"
@@ -27,6 +29,7 @@ func New(
 		budgethttp.Service
 		webui.BudgetReader
 	},
+	cashService cashhttp.Service,
 ) (*http.Server, error) {
 	support := httpapi.NewHandlerSupport(slog.Default())
 	apiServer, err := httpapi.NewServer(config, func(router *httpapi.Router) {
@@ -35,11 +38,15 @@ func New(
 		householdhttp.New(householdService, support).Register(router)
 		categoryhttp.New(categoryService, support).Register(router)
 		budgethttp.New(budgetService, support).Register(router)
+		if cashService != nil {
+			cashhttp.New(cashService, categoryService, householdService, time.Now, support).Register(router)
+		}
 	})
 	if err != nil {
 		return nil, err
 	}
-	ui, err := webui.New(uiConfig, webui.Services{Budgets: budgetService, Users: userService, Households: householdService}, slog.Default())
+	services := webui.Services{Budgets: budgetService, Users: userService, Households: householdService, Cash: cashService}
+	ui, err := webui.New(uiConfig, services, slog.Default())
 	if err != nil {
 		return nil, err
 	}

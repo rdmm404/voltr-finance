@@ -23,6 +23,9 @@ type Transaction struct {
 	HouseholdName   *string
 	CategoryID      *int64
 	Category        *CategoryRef
+	// AccountID is what it was paid from or into; nil on older ones.
+	AccountID       *int64
+	AccountName     *string
 	Description     *string
 	Notes           *string
 	CreatedAt       *time.Time
@@ -48,6 +51,7 @@ type CreateInput struct {
 	CategoryID      *int64
 	CategoryCode    *string
 	HouseholdID     *int64
+	Account         *AccountSelector
 	Author          IdentitySelector
 }
 
@@ -59,7 +63,14 @@ type NewTransaction struct {
 	Notes           *string
 	CategoryID      *int64
 	HouseholdID     *int64
+	AccountID       *int64
 	AuthorID        int64
+}
+
+// AccountSelector names one of the author's accounts.
+type AccountSelector struct {
+	ID   *int64
+	Name *string
 }
 
 type CategorySelector struct {
@@ -75,6 +86,7 @@ type UpdateInput struct {
 	Notes           patch.Field[string]
 	Category        patch.Field[CategorySelector]
 	HouseholdID     patch.Field[int64]
+	Account         patch.Field[AccountSelector]
 	Author          *IdentitySelector
 }
 
@@ -85,12 +97,14 @@ type Mutation struct {
 	Notes           patch.Field[string]
 	CategoryID      patch.Field[int64]
 	HouseholdID     patch.Field[int64]
+	AccountID       patch.Field[int64]
 	AuthorID        *int64
 }
 
 type ListFilter struct {
 	AuthorID       *int64
 	HouseholdID    *int64
+	Account        *string // name
 	FromDate       *time.Time
 	ToDate         *time.Time
 	Search         *string
@@ -150,6 +164,9 @@ func (update Mutation) Apply(item Transaction) Transaction {
 	}
 	if update.HouseholdID.Present() {
 		item.HouseholdID = update.HouseholdID.Value()
+	}
+	if update.AccountID.Present() {
+		item.AccountID = update.AccountID.Value()
 	}
 	if update.AuthorID != nil {
 		item.AuthorID = *update.AuthorID

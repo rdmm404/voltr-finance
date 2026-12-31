@@ -12,7 +12,8 @@ import (
 )
 
 type Config struct {
-	API APIConfig `json:"api"`
+	API      APIConfig `json:"api"`
+	Defaults Defaults  `json:"defaults"`
 }
 
 type APIConfig struct {

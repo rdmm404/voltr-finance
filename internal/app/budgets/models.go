@@ -26,7 +26,8 @@ type Line struct {
 	ID               int64
 	BudgetID         int64
 	Name             string
-	AllocationAmount string
+	AllocationAmount string // the total
+	RecurringAmount  string // the part of it that is bills and subscriptions due that month
 	SortOrder        int32
 	Categories       []Category
 }
@@ -50,6 +51,7 @@ type CreateLineInput struct {
 	CategoryIDs      []int64
 	CategoryCodes    []string
 	SortOrder        *int32
+	By               Attribution // recorded in the budget history
 }
 
 type UpdateLineInput struct {
@@ -59,6 +61,7 @@ type UpdateLineInput struct {
 	CategoryIDs      *[]int64
 	CategoryCodes    *[]string
 	SortOrder        *int32
+	By               Attribution // recorded in the budget history
 }
 
 type ReportLineData struct {

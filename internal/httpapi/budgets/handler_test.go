@@ -26,7 +26,15 @@ func (budgetServiceStub) CreateLine(_ context.Context, input appbudgets.CreateLi
 func (budgetServiceStub) UpdateLine(_ context.Context, input appbudgets.UpdateLineInput) (appbudgets.Line, error) {
 	return appbudgets.Line{ID: input.LineID, Categories: []appbudgets.Category{}}, nil
 }
-func (budgetServiceStub) DeleteLine(context.Context, int64) error { return nil }
+func (budgetServiceStub) DeleteLine(context.Context, int64, appbudgets.Attribution) error {
+	return nil
+}
+func (budgetServiceStub) Move(context.Context, appbudgets.MoveInput) (appbudgets.Change, error) {
+	return appbudgets.Change{}, nil
+}
+func (budgetServiceStub) ListChanges(context.Context, int64) ([]appbudgets.Change, error) {
+	return nil, nil
+}
 func (budgetServiceStub) Report(context.Context, int64) (appbudgets.Report, error) {
 	return appbudgets.Report{Lines: []appbudgets.ReportLine{}, UnmappedTransactions: []appbudgets.UnmappedTransaction{}}, nil
 }

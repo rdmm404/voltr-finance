@@ -33,7 +33,7 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 }
 
 func (r *Repository) Create(ctx context.Context, input apptransactions.NewTransaction) (apptransactions.Transaction, error) {
-	row, err := r.queries.CreateTransaction(ctx, sqlc.CreateTransactionParams{Amount: input.Amount, CategoryID: input.CategoryID, Description: input.Description, TransactionDate: timestamptz(input.TransactionDate), TransactionID: input.Hash, AuthorID: input.AuthorID, HouseholdID: input.HouseholdID, Notes: input.Notes})
+	row, err := r.queries.CreateTransaction(ctx, sqlc.CreateTransactionParams{Amount: input.Amount, CategoryID: input.CategoryID, Description: input.Description, TransactionDate: timestamptz(input.TransactionDate), TransactionID: input.Hash, AuthorID: input.AuthorID, HouseholdID: input.HouseholdID, Notes: input.Notes, AccountID: input.AccountID})
 	if err != nil {
 		return apptransactions.Transaction{}, mapError(err)
 	}
@@ -45,13 +45,13 @@ func (r *Repository) Get(ctx context.Context, id int64, includeDeleted bool) (ap
 }
 
 func (r *Repository) List(ctx context.Context, filter apptransactions.ListFilter) ([]apptransactions.Transaction, error) {
-	rows, err := r.queries.ListTransactions(ctx, sqlc.ListTransactionsParams{OnlyDeleted: filter.OnlyDeleted, IncludeDeleted: filter.IncludeDeleted, AuthorID: filter.AuthorID, HouseholdID: filter.HouseholdID, FromDate: optionalTimestamptz(filter.FromDate), ToDate: optionalTimestamptz(filter.ToDate), Search: filter.Search, Sort: filter.Sort, SortOrder: filter.SortOrder, ResultOffset: filter.Offset, ResultLimit: filter.Limit})
+	rows, err := r.queries.ListTransactions(ctx, sqlc.ListTransactionsParams{OnlyDeleted: filter.OnlyDeleted, IncludeDeleted: filter.IncludeDeleted, AuthorID: filter.AuthorID, HouseholdID: filter.HouseholdID, Account: filter.Account, FromDate: optionalTimestamptz(filter.FromDate), ToDate: optionalTimestamptz(filter.ToDate), Search: filter.Search, Sort: filter.Sort, SortOrder: filter.SortOrder, ResultOffset: filter.Offset, ResultLimit: filter.Limit})
 	if err != nil {
 		return nil, mapError(err)
 	}
 	items := make([]apptransactions.Transaction, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, mapDetailed(row.Transaction, row.AuthorName, row.HouseholdID, row.HouseholdName, row.CategoryID, row.CategoryCode, row.CategoryName))
+		items = append(items, mapDetailed(row.Transaction, row.AuthorName, row.HouseholdID, row.HouseholdName, row.CategoryID, row.CategoryCode, row.CategoryName, row.AccountName))
 	}
 	return items, nil
 }
@@ -83,6 +83,7 @@ func (r *Repository) Update(ctx context.Context, id int64, input apptransactions
 		SetTransactionDate: input.TransactionDate != nil, TransactionDate: optionalTimestamptz(input.TransactionDate),
 		SetNotes: input.Notes.Present(), Notes: input.Notes.Value(),
 		SetHouseholdID: input.HouseholdID.Present(), HouseholdID: input.HouseholdID.Value(),
+		SetAccountID: input.AccountID.Present(), AccountID: input.AccountID.Value(),
 	})
 	if err != nil {
 		return apptransactions.Transaction{}, mapError(err)
@@ -132,15 +133,15 @@ func getDetails(ctx context.Context, q queries, id int64, includeDeleted bool) (
 		return apptransactions.Transaction{}, notFound(nil)
 	}
 	row := rows[0]
-	return mapDetailed(row.Transaction, row.AuthorName, row.HouseholdID, row.HouseholdName, row.CategoryID, row.CategoryCode, row.CategoryName), nil
+	return mapDetailed(row.Transaction, row.AuthorName, row.HouseholdID, row.HouseholdName, row.CategoryID, row.CategoryCode, row.CategoryName, row.AccountName), nil
 }
 
 func mapTransaction(row sqlc.Transaction) apptransactions.Transaction {
-	return apptransactions.Transaction{ID: row.ID, Hash: row.TransactionID, Amount: row.Amount, TransactionDate: row.TransactionDate.Time, AuthorID: row.AuthorID, HouseholdID: row.HouseholdID, CategoryID: row.CategoryID, Description: row.Description, Notes: row.Notes}
+	return apptransactions.Transaction{ID: row.ID, Hash: row.TransactionID, Amount: row.Amount, TransactionDate: row.TransactionDate.Time, AuthorID: row.AuthorID, HouseholdID: row.HouseholdID, CategoryID: row.CategoryID, AccountID: row.AccountID, Description: row.Description, Notes: row.Notes}
 }
 
-func mapDetailed(row sqlc.Transaction, authorName string, householdID *int64, householdName *string, categoryID *int64, categoryCode, categoryName *string) apptransactions.Transaction {
-	item := apptransactions.Transaction{ID: row.ID, Hash: row.TransactionID, Amount: row.Amount, TransactionDate: row.TransactionDate.Time, AuthorID: row.AuthorID, AuthorName: authorName, HouseholdID: householdID, HouseholdName: householdName, CategoryID: categoryID, Description: row.Description, Notes: row.Notes, CreatedAt: timestamp(row.CreatedAt), UpdatedAt: timestamp(row.UpdatedAt), DeletedAt: timestamp(row.DeletedAt), DeletedByUserID: row.DeletedByUserID, DeleteReason: row.DeleteReason}
+func mapDetailed(row sqlc.Transaction, authorName string, householdID *int64, householdName *string, categoryID *int64, categoryCode, categoryName, accountName *string) apptransactions.Transaction {
+	item := apptransactions.Transaction{ID: row.ID, Hash: row.TransactionID, Amount: row.Amount, TransactionDate: row.TransactionDate.Time, AuthorID: row.AuthorID, AuthorName: authorName, HouseholdID: householdID, HouseholdName: householdName, CategoryID: categoryID, AccountID: row.AccountID, AccountName: accountName, Description: row.Description, Notes: row.Notes, CreatedAt: timestamp(row.CreatedAt), UpdatedAt: timestamp(row.UpdatedAt), DeletedAt: timestamp(row.DeletedAt), DeletedByUserID: row.DeletedByUserID, DeleteReason: row.DeleteReason}
 	if categoryID != nil {
 		code, name := "", ""
 		if categoryCode != nil {

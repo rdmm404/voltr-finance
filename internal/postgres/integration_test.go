@@ -112,7 +112,7 @@ func TestPostgresAdaptersEndToEnd(t *testing.T) {
 	}
 
 	transactionRepo := postgrestransactions.NewRepository(pool)
-	transactionService := apptransactions.NewService(transactionRepo, identityResolver{id: user.ID}, categoryResolver{service: categoryService})
+	transactionService := apptransactions.NewService(transactionRepo, identityResolver{id: user.ID}, categoryResolver{service: categoryService}, noAccounts{})
 	transaction, err := transactionService.Create(ctx, apptransactions.CreateInput{Amount: 25.50, TransactionDate: time.Now().UTC(), HouseholdID: &householdID, CategoryID: &category.ID})
 	if err != nil {
 		t.Fatalf("create transaction: %v", err)

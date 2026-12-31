@@ -1,0 +1,670 @@
+package api
+
+import "time"
+
+// Money is a decimal string such as "1234.56", calendar days are YYYY-MM-DD and
+// instants are RFC3339. Records are selected by name.
+
+type CashSettings struct {
+	Cushion     string `json:"cushion"`
+	HorizonDays int    `json:"horizonDays"`
+	MaxAgeDays  int    `json:"maxAgeDays"` // of logged transactions
+	CheckDays   int    `json:"checkDays"`  // between bank checks
+	// SaveFromMonths is how rare a payment must be to be saved for.
+	SaveFromMonths int `json:"saveFromMonths"`
+}
+
+// UpdateCashSettingsRequest changes only the fields that are present.
+type UpdateCashSettingsRequest struct {
+	UserID         int64   `json:"userId"`
+	Cushion        *string `json:"cushion,omitempty"`
+	HorizonDays    *int    `json:"horizonDays,omitempty"`
+	MaxAgeDays     *int    `json:"maxAgeDays,omitempty"`
+	CheckDays      *int    `json:"checkDays,omitempty"`
+	SaveFromMonths *int    `json:"saveFromMonths,omitempty"`
+}
+
+type SetCheckpointRequest struct {
+	UserID          int64  `json:"userId"`
+	CompleteThrough string `json:"completeThrough"`
+}
+
+type Checkpoint struct {
+	CompleteThrough string `json:"completeThrough"`
+}
+
+type Account struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	PaymentDay int    `json:"paymentDay,omitempty"` // cards; 31 is the last day of any month
+	ClosedOn   string `json:"closedOn,omitempty"`
+}
+
+// AccountStatus is an account as it stands. Its balance is worked out from the
+// opening one and everything logged since; an investment's is its last value.
+type AccountStatus struct {
+	Account
+	Balance *string `json:"balance"` // null is unknown, not zero; on cards, positive is owed
+	// LastCheck is the last thing the bank showed: the opening balance until
+	// there is a check.
+	LastCheck      *AccountReading `json:"lastCheck,omitempty"`
+	DaysSinceCheck int             `json:"daysSinceCheck"`
+	CheckDueOn     string          `json:"checkDueOn,omitempty"`
+	// Difference is that reading less what is logged up to it.
+	Difference             string `json:"difference"`
+	TransactionsSinceCheck int    `json:"transactionsSinceCheck"`
+}
+
+type AccountReading struct {
+	Kind   string    `json:"kind"` // opening, check or value
+	Amount string    `json:"amount"`
+	AsOf   time.Time `json:"asOf"`
+	// Accepted is the part of a difference that was accepted unexplained.
+	Accepted *string `json:"accepted,omitempty"`
+	Reason   string  `json:"reason,omitempty"`
+	Source   string  `json:"source"`
+}
+
+// CreateAccountRequest may carry the opening balance; an account counts only
+// once it has one.
+type CreateAccountRequest struct {
+	UserID     int64      `json:"userId"`
+	Name       string     `json:"name"`
+	Kind       string     `json:"kind"`
+	PaymentDay int        `json:"paymentDay,omitempty"` // cards; the last day of the month if absent
+	Balance    *string    `json:"balance,omitempty"`
+	AsOf       *time.Time `json:"asOf,omitempty"` // now if absent
+}
+
+type UpdateAccountRequest struct {
+	UserID     int64   `json:"userId"`
+	Account    string  `json:"account"`
+	Name       *string `json:"name,omitempty"`
+	PaymentDay *int    `json:"paymentDay,omitempty"`
+}
+
+type CloseAccountRequest struct {
+	UserID   int64  `json:"userId"`
+	Account  string `json:"account"`
+	ClosedOn string `json:"closedOn,omitempty"` // today if absent
+}
+
+type BalanceEntry struct {
+	Account string `json:"account"`
+	Amount  string `json:"amount"` // on cards, positive is owed
+}
+
+// CheckAccountsRequest says what the bank shows at one moment, all or none.
+type CheckAccountsRequest struct {
+	UserID   int64          `json:"userId"`
+	Balances []BalanceEntry `json:"balances"`
+	AsOf     *time.Time     `json:"asOf,omitempty"` // now if absent
+}
+
+// CheckedAccount is an account after a check. Result is opening for its first
+// balance, check for a comparison and value for an investment.
+type CheckedAccount struct {
+	Result string `json:"result"`
+	AccountStatus
+}
+
+// AcceptDifferenceRequest counts what the last check found without explaining
+// it; Undo takes that back.
+type AcceptDifferenceRequest struct {
+	UserID  int64  `json:"userId"`
+	Account string `json:"account"`
+	Reason  string `json:"reason,omitempty"`
+	Undo    bool   `json:"undo,omitempty"`
+}
+
+// AccountHistory lists what the bank showed, newest first.
+type AccountHistory struct {
+	Account  string           `json:"account"`
+	Readings []AccountReading `json:"readings"`
+}
+
+// Transfer is money between two of the user's accounts. Paying a card is one.
+type Transfer struct {
+	ID     int64      `json:"id"`
+	From   string     `json:"from"`
+	To     string     `json:"to"`
+	Amount string     `json:"amount"`
+	On     string     `json:"on"`
+	At     *time.Time `json:"at,omitempty"`
+	Notes  string     `json:"notes,omitempty"`
+}
+
+type CreateTransferRequest struct {
+	UserID int64      `json:"userId"`
+	From   string     `json:"from"`
+	To     string     `json:"to"`
+	Amount string     `json:"amount"`
+	On     string     `json:"on,omitempty"`
+	At     *time.Time `json:"at,omitempty"`
+	Notes  string     `json:"notes,omitempty"`
+}
+
+type DeleteTransferRequest struct {
+	UserID int64 `json:"userId"`
+	ID     int64 `json:"id"`
+}
+
+type DeletedTransfer struct {
+	ID int64 `json:"id"`
+}
+
+type PaySource struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Frequency string `json:"frequency"`
+	AnchorOn  string `json:"anchorOn"`
+	SecondDay int    `json:"secondDay,omitempty"`
+	Amount    string `json:"amount"`
+	EndsOn    string `json:"endsOn,omitempty"`
+}
+
+type CreatePaySourceRequest struct {
+	UserID    int64  `json:"userId"`
+	Name      string `json:"name"`
+	Frequency string `json:"frequency"`
+	AnchorOn  string `json:"anchorOn"`
+	SecondDay int    `json:"secondDay,omitempty"`
+	Amount    string `json:"amount"`
+}
+
+type UpdatePaySourceRequest struct {
+	UserID    int64   `json:"userId"`
+	Source    string  `json:"source"`
+	Name      *string `json:"name,omitempty"`
+	Frequency *string `json:"frequency,omitempty"`
+	AnchorOn  *string `json:"anchorOn,omitempty"`
+	SecondDay *int    `json:"secondDay,omitempty"`
+	Amount    *string `json:"amount,omitempty"`
+}
+
+type EndPaySourceRequest struct {
+	UserID    int64  `json:"userId"`
+	Source    string `json:"source,omitempty"`
+	LastPayOn string `json:"lastPayOn"`
+}
+
+// PayRule sets money aside from pay. Amount is null when WholePay is true, and
+// PayOfMonth is null when the rule applies to every pay.
+type PayRule struct {
+	ID         int64   `json:"id"`
+	Source     string  `json:"source"`
+	PayOfMonth *int    `json:"payOfMonth"`
+	Amount     *string `json:"amount"`
+	WholePay   bool    `json:"wholePay"`
+	StartsOn   string  `json:"startsOn"`
+	EndsOn     string  `json:"endsOn,omitempty"`
+}
+
+// CreatePayRuleRequest needs exactly one of Amount and WholePay. Source may be
+// left out when the user has one pay source.
+type CreatePayRuleRequest struct {
+	UserID     int64   `json:"userId"`
+	Source     string  `json:"source,omitempty"`
+	PayOfMonth *int    `json:"payOfMonth,omitempty"`
+	Amount     *string `json:"amount,omitempty"`
+	WholePay   bool    `json:"wholePay,omitempty"`
+	StartsOn   string  `json:"startsOn,omitempty"`
+	EndsOn     string  `json:"endsOn,omitempty"`
+}
+
+type EndPayRuleRequest struct {
+	UserID int64  `json:"userId"`
+	RuleID int64  `json:"ruleId"`
+	EndsOn string `json:"endsOn"`
+}
+
+type EndedPayRule struct {
+	RuleID int64  `json:"ruleId"`
+	EndsOn string `json:"endsOn"`
+}
+
+const (
+	CashStatusOK          = "ok"
+	CashStatusNeedsUpdate = "needs_update"
+)
+
+// CashPosition is the cash answer. UnbudgetedCash, FreeToSpend, Limit and
+// Projection are null when Status is needs_update.
+type CashPosition struct {
+	Status                      string           `json:"status"`
+	Today                       string           `json:"today"`
+	Horizon                     string           `json:"horizon"`
+	Reasons                     []CashNotice     `json:"reasons"`
+	Warnings                    []CashNotice     `json:"warnings"`
+	UnbudgetedCash              *string          `json:"unbudgetedCash"`
+	FreeToSpend                 *string          `json:"freeToSpend"`
+	Limit                       *CashLimit       `json:"limit"`
+	BudgetLeft                  *string          `json:"budgetLeft"`
+	Totals                      *CashTotals      `json:"totals"`
+	Accounts                    []AccountStatus  `json:"accounts"`
+	TransactionsCompleteThrough string           `json:"transactionsCompleteThrough,omitempty"`
+	Pays                        []CashPay        `json:"pays"`
+	SetAsides                   []CashSetAside   `json:"setAsides"`
+	PlannedCosts                []CashCostItem   `json:"plannedCosts"`
+	BudgetLines                 []CashBudgetLine `json:"budgetLines"`
+	Unassigned                  []CashTxn        `json:"unassigned"` // the user's, naming no account
+	Unmapped                    []CashTxn        `json:"unmapped"`   // in no budget line
+	SavedForBills               []SavedBill      `json:"savedForBills"`
+	Settings                    CashSettings     `json:"settings"`
+	Projection                  *CashProjection  `json:"projection,omitempty"`
+}
+
+// CashNotice is a reason or a warning, naming what it is about.
+type CashNotice struct {
+	Code          string `json:"code"`
+	Message       string `json:"message"`
+	Account       string `json:"account,omitempty"`
+	PaySource     string `json:"paySource,omitempty"`
+	Cost          string `json:"cost,omitempty"`
+	TransactionID int64  `json:"transactionId,omitempty"`
+	HouseholdID   int64  `json:"householdId,omitempty"`
+	Budget        string `json:"budget,omitempty"` // whose is missing: a household or "personal"
+	Date          string `json:"date,omitempty"`
+	Days          int    `json:"days,omitempty"`
+	Amount        string `json:"amount,omitempty"`
+	// Fix is added by the CLI to reasons: the commands that resolve this one.
+	Fix []CashFix `json:"fix,omitempty"`
+}
+
+// CashFix is one command to run, and when it applies.
+type CashFix struct {
+	When string `json:"when,omitempty"`
+	Run  string `json:"run"`
+}
+
+// CashLimit says which of two figures set freeToSpend: what this month leaves, or
+// the lowest chequing gets once the next card payment (From) has gone out.
+type CashLimit struct {
+	By          string `json:"by"`   // this_month or lowest_point
+	Date        string `json:"date"` // the month's end, or the lowest day
+	ThisMonth   string `json:"thisMonth"`
+	LowestPoint string `json:"lowestPoint"`
+	LowestOn    string `json:"lowestOn"`
+	From        string `json:"from"`
+}
+
+// SavedBill is money held back for a payment too rare for one month to carry.
+// Counted is false once the payment itself is subtracted in full.
+type SavedBill struct {
+	Name    string `json:"name"`
+	DueOn   string `json:"dueOn"`
+	Amount  string `json:"amount"`
+	Saved   string `json:"saved"`
+	Counted bool   `json:"counted"`
+}
+
+// CashTotals are the terms of the results:
+//
+//	unbudgetedCash = chequing + payThisMonth - cards - unassigned - unspentBudget - setAside
+//	limit.thisMonth = unbudgetedCash - plannedCosts - savedForBills - cushion
+//
+// PayAfterMonthEnd and SetAsideAfterMonthEnd are information only and are in
+// neither, and Savings is never counted.
+type CashTotals struct {
+	Chequing              string `json:"chequing"`
+	PayThisMonth          string `json:"payThisMonth"`
+	PayAfterMonthEnd      string `json:"payAfterMonthEnd"`
+	Cards                 string `json:"cards"`
+	Unassigned            string `json:"unassigned"`
+	UnspentBudget         string `json:"unspentBudget"`
+	SetAside              string `json:"setAside"`
+	SetAsideAfterMonthEnd string `json:"setAsideAfterMonthEnd"`
+	PlannedCosts          string `json:"plannedCosts"`
+	SavedForBills         string `json:"savedForBills"`
+	Cushion               string `json:"cushion"`
+	Savings               string `json:"savings"`
+}
+
+type CashPay struct {
+	Source   string `json:"source"`
+	PayOn    string `json:"payOn"`
+	Date     string `json:"date"` // the day received, else payOn
+	Amount   string `json:"amount"`
+	Received bool   `json:"received"`
+	State    string `json:"state"`
+	Counted  string `json:"counted"`
+	Waiting  bool   `json:"waiting,omitempty"` // due, said not to have landed, and taken as coming
+}
+
+type CashSetAside struct {
+	Source  string `json:"source"`
+	PayOn   string `json:"payOn"`
+	Amount  string `json:"amount"`
+	MovedOn string `json:"movedOn,omitempty"`
+	Counted string `json:"counted"`
+}
+
+type CashCostItem struct {
+	Name            string `json:"name"`
+	Kind            string `json:"kind"`  // one_off, bill or subscription
+	DueOn           string `json:"dueOn"` // identifies the occurrence
+	Date            string `json:"date"`
+	Amount          string `json:"amount"`
+	Status          string `json:"status"`
+	PaidOn          string `json:"paidOn,omitempty"`
+	FromAccount     string `json:"fromAccount,omitempty"` // absent is chequing
+	TransactionID   *int64 `json:"transactionId,omitempty"`
+	Matched         bool   `json:"matched,omitempty"`     // paid by a transaction of its name
+	Rough           bool   `json:"rough,omitempty"`       // the amount is only about right
+	FromSavings     bool   `json:"fromSavings,omitempty"` // never touches free to spend or the projection
+	CoveredByBudget string `json:"coveredByBudget"`
+	Counted         string `json:"counted"`
+}
+
+type CashBudgetLine struct {
+	HouseholdID  *int64 `json:"householdId,omitempty"`
+	Budget       string `json:"budget"`
+	Line         string `json:"line"`
+	Allocation   string `json:"allocation"`
+	Recurring    string `json:"recurring"` // the part of it that is bills and subscriptions
+	Spent        string `json:"spent"`
+	PaidUnlogged string `json:"paidUnlogged"`
+	Unspent      string `json:"unspent"`
+}
+
+type CashTxn struct {
+	ID          int64     `json:"id"`
+	Date        time.Time `json:"date"`
+	Amount      string    `json:"amount"`
+	Description string    `json:"description,omitempty"`
+}
+
+type CashProjection struct {
+	Days         []CashDay         `json:"days,omitempty"` // only when asked for
+	Lowest       CashDay           `json:"lowest"`
+	CardPayments []CashCardPayment `json:"cardPayments"`
+}
+
+// CashCardPayment is a card payment the projection expects.
+type CashCardPayment struct {
+	Account string `json:"account"`
+	Date    string `json:"date"`
+	Amount  string `json:"amount"`
+}
+
+type CashDay struct {
+	Date    string `json:"date"`
+	Balance string `json:"balance"`
+}
+
+// ---- pays ----
+
+// Pay is one payday, derived or stored. A null SetAsideChoice follows the rules
+// and "0.00" means nothing is set aside this time.
+type Pay struct {
+	Source         string     `json:"source"`
+	PayOn          string     `json:"payOn"`
+	State          string     `json:"state"` // as the position uses it
+	ExpectedAmount string     `json:"expectedAmount"`
+	FromSchedule   bool       `json:"fromSchedule"`
+	ReceivedOn     string     `json:"receivedOn,omitempty"`
+	ReceivedAt     *time.Time `json:"receivedAt,omitempty"`
+	ReceivedAmount *string    `json:"receivedAmount,omitempty"`
+	WaitingAsOf    *time.Time `json:"waitingAsOf,omitempty"` // when it was last said not to have landed
+	SetAsideChoice *string    `json:"setAsideChoice"`
+	MovedOn        string     `json:"setAsideMovedOn,omitempty"`
+	TransferID     *int64     `json:"setAsideTransferId,omitempty"`
+}
+
+type ListPaysQuery struct {
+	UserID int64
+	Source string // empty lists every current source
+	From   string
+	To     string
+}
+
+type ScheduledPay struct {
+	Date   string  `json:"date"`
+	Amount *string `json:"amount,omitempty"` // absent follows the source
+}
+
+type LoadPayScheduleRequest struct {
+	UserID int64          `json:"userId"`
+	Source string         `json:"source,omitempty"`
+	Pays   []ScheduledPay `json:"pays"`
+}
+
+type LoadedPaySchedule struct {
+	Source string `json:"source"`
+	Count  int    `json:"count"`
+	First  string `json:"first"`
+	Last   string `json:"last"`
+}
+
+// Marks take a day (On), or the exact instant (At) when it is known, never both.
+// With neither, it happened today, at a time nobody said.
+
+type ReceivePayRequest struct {
+	UserID int64      `json:"userId"`
+	Source string     `json:"source,omitempty"`
+	PayOn  string     `json:"payOn"`
+	Amount string     `json:"amount"`
+	On     string     `json:"on,omitempty"`
+	At     *time.Time `json:"at,omitempty"`
+}
+
+type PayRequest struct {
+	UserID int64  `json:"userId"`
+	Source string `json:"source,omitempty"`
+	PayOn  string `json:"payOn"`
+}
+
+// SetAsideRequest needs exactly one of Amount ("0" is nothing this time) and UseRule.
+type SetAsideRequest struct {
+	UserID  int64   `json:"userId"`
+	Source  string  `json:"source,omitempty"`
+	PayOn   string  `json:"payOn"`
+	Amount  *string `json:"amount,omitempty"`
+	UseRule bool    `json:"useRule,omitempty"`
+}
+
+type SetAsideMovedRequest struct {
+	UserID int64      `json:"userId"`
+	Source string     `json:"source,omitempty"`
+	PayOn  string     `json:"payOn"`
+	To     string     `json:"to,omitempty"` // account; needed when more than one could be it
+	On     string     `json:"on,omitempty"`
+	At     *time.Time `json:"at,omitempty"`
+	Undo   bool       `json:"undo,omitempty"`
+}
+
+// ---- planned costs, bills and subscriptions ----
+
+// Every is how often a payment repeats: 3 of unit month is once a quarter.
+type Every struct {
+	Count int    `json:"count"`
+	Unit  string `json:"unit"` // week, month or year
+}
+
+type Price struct {
+	StartsOn string `json:"startsOn"`
+	Amount   string `json:"amount"`
+}
+
+// PlannedCost is a one-off cost, or a bill or subscription, which repeats.
+type PlannedCost struct {
+	ID                int64    `json:"id"`
+	Name              string   `json:"name"`
+	Kind              string   `json:"kind"`             // one_off, bill or subscription
+	Amount            string   `json:"amount"`           // today's price
+	Prices            []Price  `json:"prices,omitempty"` // every one it has had or will have, when there is more than one
+	Rough             bool     `json:"rough,omitempty"`  // the amount is only about right
+	FirstDueOn        string   `json:"firstDueOn"`
+	Every             *Every   `json:"every"` // null is a one-off
+	EndsOn            string   `json:"endsOn,omitempty"`
+	Category          string   `json:"category,omitempty"` // code
+	HouseholdID       *int64   `json:"householdId,omitempty"`
+	FromAccount       string   `json:"fromAccount,omitempty"` // absent is chequing
+	StatementNames    []string `json:"statementNames,omitempty"`
+	SaveUp            *bool    `json:"saveUp,omitempty"` // absent follows the settings
+	BudgetMonthOffset int      `json:"budgetMonthOffset"`
+	Notes             string   `json:"notes,omitempty"`
+}
+
+// SavedCost is a cost after a write, with the budget lines that followed it.
+type SavedCost struct {
+	PlannedCost
+	BudgetChanges []BudgetLineChange `json:"budgetChanges"`
+	Remarks       []string           `json:"remarks,omitempty"`
+}
+
+type BudgetLineChange struct {
+	HouseholdID *int64 `json:"householdId,omitempty"`
+	Budget      string `json:"budget"`
+	Month       string `json:"month"` // YYYY-MM
+	Line        string `json:"line"`
+	Before      string `json:"before"`
+	After       string `json:"after"`
+	Recurring   string `json:"recurring"` // the part of After that is bills and subscriptions
+}
+
+// RecurringPayment is a bill or subscription as it stands today.
+type RecurringPayment struct {
+	PlannedCost
+	State      string     `json:"state"` // paid, due_soon, late, unknown, upcoming or ended
+	NextDueOn  string     `json:"nextDueOn,omitempty"`
+	NextAmount string     `json:"nextAmount"`
+	DueOn      string     `json:"dueOn,omitempty"` // the date a late or unknown state is about
+	LastPaidOn string     `json:"lastPaidOn,omitempty"`
+	LastPaid   string     `json:"lastPaid,omitempty"`
+	PerMonth   string     `json:"perMonth"`
+	PerYear    string     `json:"perYear"`
+	Saved      *SavedBill `json:"saved,omitempty"`
+	// NoBudgetLine: nothing in this month's budget plans for it, so it is
+	// subtracted as a planned cost.
+	NoBudgetLine bool `json:"noBudgetLine,omitempty"`
+}
+
+type RecurringPayments struct {
+	Payments []RecurringPayment `json:"payments"`
+	PerMonth string             `json:"perMonth"` // all that have not ended
+	PerYear  string             `json:"perYear"`
+}
+
+// SuggestedPayment is a charge that looks like a bill or subscription. Nothing
+// is added until someone does.
+type SuggestedPayment struct {
+	Name           string  `json:"name"`
+	Amount         string  `json:"amount"`
+	Rough          bool    `json:"rough,omitempty"`
+	Every          Every   `json:"every"`
+	LastOn         string  `json:"lastOn"`
+	NextDueOn      string  `json:"nextDueOn"`
+	Charges        int     `json:"charges"`
+	Category       string  `json:"category,omitempty"`
+	HouseholdID    *int64  `json:"householdId,omitempty"`
+	FromAccount    string  `json:"fromAccount,omitempty"`
+	TransactionIDs []int64 `json:"transactionIds"`
+	// Add is written by the CLI: the command that adds it.
+	Add string `json:"add,omitempty"`
+}
+
+type CreatePlannedCostRequest struct {
+	UserID            int64    `json:"userId"`
+	Name              string   `json:"name"`
+	Kind              string   `json:"kind,omitempty"` // one_off, or bill when it repeats
+	Amount            string   `json:"amount"`
+	Rough             bool     `json:"rough,omitempty"`
+	FirstDueOn        string   `json:"firstDueOn"`
+	Every             *Every   `json:"every,omitempty"`
+	EndsOn            string   `json:"endsOn,omitempty"`
+	Category          string   `json:"category,omitempty"`
+	HouseholdID       *int64   `json:"householdId,omitempty"`
+	FromAccount       string   `json:"fromAccount,omitempty"`
+	StatementNames    []string `json:"statementNames,omitempty"`
+	SaveUp            *bool    `json:"saveUp,omitempty"`
+	BudgetMonthOffset int      `json:"budgetMonthOffset,omitempty"`
+	Notes             string   `json:"notes,omitempty"`
+	// AlreadyInBudget takes it out of the part of its line set by hand, so the
+	// line's total stays.
+	AlreadyInBudget bool `json:"alreadyInBudget,omitempty"`
+}
+
+type UpdatePlannedCostRequest struct {
+	UserID int64   `json:"userId"`
+	Cost   string  `json:"cost"`
+	Name   *string `json:"name,omitempty"`
+	Kind   *string `json:"kind,omitempty"`
+	Amount *string `json:"amount,omitempty"`
+	// PriceFrom is when a bill or subscription starts to cost Amount: the next
+	// unpaid date if absent. Earlier dates keep the old price.
+	PriceFrom         string    `json:"priceFrom,omitempty"`
+	Rough             *bool     `json:"rough,omitempty"`
+	FirstDueOn        *string   `json:"firstDueOn,omitempty"`
+	Every             *Every    `json:"every,omitempty"`
+	ClearEvery        bool      `json:"clearEvery,omitempty"`
+	Category          *string   `json:"category,omitempty"`
+	ClearCategory     bool      `json:"clearCategory,omitempty"` // also clears the household and budget month
+	HouseholdID       *int64    `json:"householdId,omitempty"`
+	ClearHouseholdID  bool      `json:"clearHouseholdId,omitempty"`
+	FromAccount       *string   `json:"fromAccount,omitempty"`
+	ClearFromAccount  bool      `json:"clearFromAccount,omitempty"`
+	StatementNames    *[]string `json:"statementNames,omitempty"` // replaces them all
+	SaveUp            *bool     `json:"saveUp,omitempty"`
+	ClearSaveUp       bool      `json:"clearSaveUp,omitempty"` // back to the settings
+	EndsOn            *string   `json:"endsOn,omitempty"`      // empty removes it
+	BudgetMonthOffset *int      `json:"budgetMonthOffset,omitempty"`
+	Notes             *string   `json:"notes,omitempty"`
+}
+
+type EndPlannedCostRequest struct {
+	UserID int64  `json:"userId"`
+	Cost   string `json:"cost"`
+	LastOn string `json:"lastOn"`
+}
+
+// Occurrence is one due date of a planned cost. DueOn identifies it, even when moved.
+type Occurrence struct {
+	Cost          string     `json:"cost"`
+	Kind          string     `json:"kind"`
+	DueOn         string     `json:"dueOn"`
+	Date          string     `json:"date"` // dueOn unless moved
+	Amount        string     `json:"amount"`
+	Status        string     `json:"status"`
+	Overdue       bool       `json:"overdue"`
+	PaidOn        string     `json:"paidOn,omitempty"`
+	PaidAt        *time.Time `json:"paidAt,omitempty"`
+	FromAccount   string     `json:"fromAccount,omitempty"`
+	TransactionID *int64     `json:"transactionId,omitempty"`
+}
+
+type PayOccurrenceRequest struct {
+	UserID        int64      `json:"userId"`
+	Cost          string     `json:"cost"`
+	DueOn         string     `json:"dueOn"`
+	On            string     `json:"on,omitempty"`
+	At            *time.Time `json:"at,omitempty"`
+	Amount        *string    `json:"amount,omitempty"`
+	FromAccount   string     `json:"fromAccount,omitempty"`
+	TransactionID *int64     `json:"transactionId,omitempty"`
+}
+
+type OccurrenceRequest struct {
+	UserID int64  `json:"userId"`
+	Cost   string `json:"cost"`
+	DueOn  string `json:"dueOn"`
+}
+
+// ChangeOccurrenceRequest changes what is given and keeps the rest; Reset goes
+// back to the rule.
+type ChangeOccurrenceRequest struct {
+	UserID  int64   `json:"userId"`
+	Cost    string  `json:"cost"`
+	DueOn   string  `json:"dueOn"`
+	MovedTo string  `json:"movedTo,omitempty"`
+	Amount  *string `json:"amount,omitempty"`
+	Reset   bool    `json:"reset,omitempty"`
+}
+
+type LinkTransactionRequest struct {
+	UserID        int64  `json:"userId"`
+	Cost          string `json:"cost"`
+	DueOn         string `json:"dueOn"`
+	TransactionID int64  `json:"transactionId"`
+}

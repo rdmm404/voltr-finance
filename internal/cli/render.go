@@ -31,6 +31,7 @@ func RenderTransactionCompact(w io.Writer, tx api.Transaction) error {
 		{"Author", tx.AuthorName},
 		{"Household", stringValue(tx.HouseholdName)},
 		{"Category", categoryValue(tx.Category)},
+		{"Account", stringValue(tx.AccountName)},
 		{"Description", stringValue(tx.Description)},
 		{"Notes", stringValue(tx.Notes)},
 	}
@@ -58,6 +59,7 @@ func RenderTransactionsCSV(w io.Writer, txs []api.Transaction) error {
 		"notes",
 		"created_at",
 		"deleted_at",
+		"account",
 	}); err != nil {
 		return err
 	}
@@ -77,6 +79,7 @@ func RenderTransactionsCSV(w io.Writer, txs []api.Transaction) error {
 			stringValue(tx.Notes),
 			formatTime(tx.CreatedAt),
 			formatTime(tx.DeletedAt),
+			stringValue(tx.AccountName),
 		}); err != nil {
 			return err
 		}
