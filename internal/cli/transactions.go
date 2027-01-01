@@ -20,6 +20,7 @@ type TransactionsCmd struct {
 type TransactionCreateCmd struct {
 	Amount            float32   `required:"" help:"Transaction amount, in dollars."`
 	TransactionDate   time.Time `required:"" placeholder:"RFC3339" help:"Transaction timestamp in RFC3339 format, for example 2026-05-05T14:30:00-04:00."`
+	BudgetMonth       *string   `placeholder:"YYYY-MM" help:"Month whose budget it counts in, when that is not the month of its date or of the bill it pays."`
 	Description       *string   `help:"Short transaction description."`
 	Notes             *string   `help:"Longer transaction notes."`
 	Category          *string   `help:"Category code."`
@@ -34,7 +35,7 @@ type TransactionCreateCmd struct {
 
 func (c *TransactionCreateCmd) Run(ctx *runContext) error {
 	transaction, err := ctx.transactions.CreateTransaction(ctx.Context, api.CreateTransactionRequest{
-		Amount: c.Amount, TransactionDate: c.TransactionDate, Description: c.Description, Notes: c.Notes,
+		Amount: c.Amount, TransactionDate: c.TransactionDate, BudgetMonth: c.BudgetMonth, Description: c.Description, Notes: c.Notes,
 		CategoryCode: c.Category, HouseholdID: c.HouseholdID, Account: c.Account,
 		Author: identity(c.AuthorID, c.AuthorDiscordID, c.AuthorTelegramID, c.AuthorPhoneNumber, c.AuthorWhatsappID),
 	})
@@ -64,6 +65,7 @@ type TransactionUpdateCmd struct {
 	ID                int64      `required:"" help:"Internal transaction ID."`
 	Amount            *float32   `placeholder:"FLOAT-32" help:"Replacement transaction amount, in dollars."`
 	TransactionDate   *time.Time `placeholder:"RFC3339" help:"Replacement transaction timestamp in RFC3339 format, for example 2026-05-05T14:30:00-04:00."`
+	BudgetMonth       *string    `placeholder:"YYYY-MM" help:"Month whose budget it counts in, whatever its date."`
 	Description       *string    `help:"Replacement short transaction description."`
 	Notes             *string    `help:"Replacement longer transaction notes."`
 	Category          *string    `help:"Replacement category code."`
@@ -79,6 +81,7 @@ type TransactionUpdateCmd struct {
 	ClearCategory     bool       `help:"Clear the transaction category."`
 	ClearHouseholdID  bool       `help:"Clear the household ID."`
 	ClearAccount      bool       `help:"Clear the account."`
+	ClearBudgetMonth  bool       `help:"Count it in the month of its date, or of the bill it pays, again."`
 }
 
 func (c *TransactionUpdateCmd) Run(ctx *runContext) error {
@@ -96,6 +99,8 @@ func (c *TransactionUpdateCmd) Run(ctx *runContext) error {
 		ClearHouseholdID: c.ClearHouseholdID,
 		Account:          c.Account,
 		ClearAccount:     c.ClearAccount,
+		BudgetMonth:      c.BudgetMonth,
+		ClearBudgetMonth: c.ClearBudgetMonth,
 	}
 	if selector != (api.IdentitySelector{}) {
 		req.Author = &selector

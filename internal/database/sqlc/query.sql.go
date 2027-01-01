@@ -239,11 +239,12 @@ INSERT INTO transaction
     author_id,
     household_id,
     notes,
-    account_id
+    account_id,
+    budget_month
 )
 VALUES
-($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id
+($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+RETURNING id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month
 `
 
 type CreateTransactionParams struct {
@@ -256,6 +257,7 @@ type CreateTransactionParams struct {
 	HouseholdID     *int64             `json:"householdId"`
 	Notes           *string            `json:"notes"`
 	AccountID       *int64             `json:"accountId"`
+	BudgetMonth     pgtype.Date        `json:"budgetMonth"`
 }
 
 // WRITES
@@ -270,6 +272,7 @@ func (q *Queries) CreateTransaction(ctx context.Context, arg CreateTransactionPa
 		arg.HouseholdID,
 		arg.Notes,
 		arg.AccountID,
+		arg.BudgetMonth,
 	)
 	var i Transaction
 	err := row.Scan(
@@ -288,6 +291,7 @@ func (q *Queries) CreateTransaction(ctx context.Context, arg CreateTransactionPa
 		&i.DeleteReason,
 		&i.CategoryID,
 		&i.AccountID,
+		&i.BudgetMonth,
 	)
 	return i, err
 }
@@ -575,7 +579,7 @@ func (q *Queries) DeleteUnlinked(ctx context.Context, arg DeleteUnlinkedParams) 
 }
 
 const findCashTransaction = `-- name: FindCashTransaction :one
-SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id FROM transaction t
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month FROM transaction t
 WHERE t.id = $1::BIGINT AND t.deleted_at IS NULL
   AND (t.author_id = $2::BIGINT OR t.household_id IN (
       SELECT hu.household_id FROM household_user hu WHERE hu.user_id = $2::BIGINT
@@ -606,6 +610,7 @@ func (q *Queries) FindCashTransaction(ctx context.Context, arg FindCashTransacti
 		&i.DeleteReason,
 		&i.CategoryID,
 		&i.AccountID,
+		&i.BudgetMonth,
 	)
 	return i, err
 }
@@ -1093,7 +1098,7 @@ func (q *Queries) GetTableAndColumnMetadata(ctx context.Context, tableNames []st
 
 const getTransactionById = `-- name: GetTransactionById :one
 
-SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id FROM transaction
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month FROM transaction
 WHERE id = $1
 `
 
@@ -1118,12 +1123,13 @@ func (q *Queries) GetTransactionById(ctx context.Context, id int64) (Transaction
 		&i.DeleteReason,
 		&i.CategoryID,
 		&i.AccountID,
+		&i.BudgetMonth,
 	)
 	return i, err
 }
 
 const getTransactionByIdActive = `-- name: GetTransactionByIdActive :one
-SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id FROM transaction
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month FROM transaction
 WHERE id = $1 AND deleted_at IS NULL
 `
 
@@ -1146,12 +1152,13 @@ func (q *Queries) GetTransactionByIdActive(ctx context.Context, id int64) (Trans
 		&i.DeleteReason,
 		&i.CategoryID,
 		&i.AccountID,
+		&i.BudgetMonth,
 	)
 	return i, err
 }
 
 const getTransactionByIdForUpdate = `-- name: GetTransactionByIdForUpdate :one
-SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id FROM transaction
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month FROM transaction
 WHERE id = $1::BIGINT
 FOR UPDATE
 `
@@ -1175,12 +1182,13 @@ func (q *Queries) GetTransactionByIdForUpdate(ctx context.Context, id int64) (Tr
 		&i.DeleteReason,
 		&i.CategoryID,
 		&i.AccountID,
+		&i.BudgetMonth,
 	)
 	return i, err
 }
 
 const getTransactionsById = `-- name: GetTransactionsById :many
-SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id FROM transaction
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month FROM transaction
 WHERE id = ANY($1::BIGINT[])
 `
 
@@ -1209,6 +1217,7 @@ func (q *Queries) GetTransactionsById(ctx context.Context, ids []int64) ([]Trans
 			&i.DeleteReason,
 			&i.CategoryID,
 			&i.AccountID,
+			&i.BudgetMonth,
 		); err != nil {
 			return nil, err
 		}
@@ -1221,7 +1230,7 @@ func (q *Queries) GetTransactionsById(ctx context.Context, ids []int64) ([]Trans
 }
 
 const getTransactionsByIdActive = `-- name: GetTransactionsByIdActive :many
-SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id FROM transaction
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month FROM transaction
 WHERE id = ANY($1::BIGINT[])
   AND deleted_at IS NULL
 `
@@ -1251,6 +1260,7 @@ func (q *Queries) GetTransactionsByIdActive(ctx context.Context, ids []int64) ([
 			&i.DeleteReason,
 			&i.CategoryID,
 			&i.AccountID,
+			&i.BudgetMonth,
 		); err != nil {
 			return nil, err
 		}
@@ -1264,7 +1274,7 @@ func (q *Queries) GetTransactionsByIdActive(ctx context.Context, ids []int64) ([
 
 const getTransactionsByIdWithDetails = `-- name: GetTransactionsByIdWithDetails :many
 SELECT
-    t.id, t.amount, t.author_id, t.description, t.transaction_date, t.transaction_id, t.household_id, t.notes, t.created_at, t.updated_at, t.deleted_at, t.deleted_by_user_id, t.delete_reason, t.category_id, t.account_id,
+    t.id, t.amount, t.author_id, t.description, t.transaction_date, t.transaction_id, t.household_id, t.notes, t.created_at, t.updated_at, t.deleted_at, t.deleted_by_user_id, t.delete_reason, t.category_id, t.account_id, t.budget_month,
     u.id AS author_id,
     u.name AS author_name,
     h.id AS household_id,
@@ -1325,6 +1335,7 @@ func (q *Queries) GetTransactionsByIdWithDetails(ctx context.Context, arg GetTra
 			&i.Transaction.DeleteReason,
 			&i.Transaction.CategoryID,
 			&i.Transaction.AccountID,
+			&i.Transaction.BudgetMonth,
 			&i.AuthorID,
 			&i.AuthorName,
 			&i.HouseholdID,
@@ -2101,6 +2112,7 @@ func (q *Queries) ListBudgetOwners(ctx context.Context, arg ListBudgetOwnersPara
 }
 
 const listBudgetReportLines = `-- name: ListBudgetReportLines :many
+
 SELECT
     bl.id,
     bl.budget_id,
@@ -2117,17 +2129,28 @@ LEFT JOIN budget_line_category blc
 LEFT JOIN transaction t
     ON t.deleted_at IS NULL
    AND t.category_id = blc.category_id
-   AND t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
-   AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   AND CASE
+       WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
+       WHEN t.id = ANY($1::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY($2::BIGINT[]) THEN FALSE
+       ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
+        AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   END
    AND (
        (b.household_id IS NOT NULL AND t.household_id = b.household_id)
        OR
        (b.user_id IS NOT NULL AND t.author_id = b.user_id AND t.household_id IS NULL)
    )
-WHERE b.id = $1::BIGINT
+WHERE b.id = $3::BIGINT
 GROUP BY bl.id, bl.budget_id, bl.name, bl.allocation_amount, bl.sort_order
 ORDER BY bl.sort_order ASC, bl.id ASC
 `
+
+type ListBudgetReportLinesParams struct {
+	BillsIn  []int64 `json:"billsIn"`
+	BillsOut []int64 `json:"billsOut"`
+	BudgetID int64   `json:"budgetId"`
+}
 
 type ListBudgetReportLinesRow struct {
 	ID               int64          `json:"id"`
@@ -2139,8 +2162,10 @@ type ListBudgetReportLinesRow struct {
 	SortOrder        int32          `json:"sortOrder"`
 }
 
-func (q *Queries) ListBudgetReportLines(ctx context.Context, budgetID int64) ([]ListBudgetReportLinesRow, error) {
-	rows, err := q.db.Query(ctx, listBudgetReportLines, budgetID)
+// The reports below count a transaction in its own budget month if it has one, in
+// that of the bill it paid (bills_in, bills_out), or else in the month of its date.
+func (q *Queries) ListBudgetReportLines(ctx context.Context, arg ListBudgetReportLinesParams) ([]ListBudgetReportLinesRow, error) {
+	rows, err := q.db.Query(ctx, listBudgetReportLines, arg.BillsIn, arg.BillsOut, arg.BudgetID)
 	if err != nil {
 		return nil, err
 	}
@@ -2205,11 +2230,11 @@ func (q *Queries) ListCashAccounts(ctx context.Context, userID int64) ([]Account
 }
 
 const listCashTransactions = `-- name: ListCashTransactions :many
-SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id FROM transaction
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month FROM transaction
 WHERE deleted_at IS NULL
   AND ((
       (author_id = $1::BIGINT OR household_id = ANY($2::BIGINT[]))
-      AND transaction_date >= $3::TIMESTAMPTZ
+      AND (transaction_date >= $3::TIMESTAMPTZ OR budget_month >= $3::TIMESTAMPTZ::DATE)
   ) OR id = ANY($4::BIGINT[])
     OR (author_id = $1::BIGINT AND account_id IS NOT NULL))
 ORDER BY transaction_date, id
@@ -2252,6 +2277,7 @@ func (q *Queries) ListCashTransactions(ctx context.Context, arg ListCashTransact
 			&i.DeleteReason,
 			&i.CategoryID,
 			&i.AccountID,
+			&i.BudgetMonth,
 		); err != nil {
 			return nil, err
 		}
@@ -2357,6 +2383,62 @@ func (q *Queries) ListCostPayments(ctx context.Context, ids []int64) ([]PlannedC
 	return items, nil
 }
 
+const listCostsAround = `-- name: ListCostsAround :many
+SELECT id, user_id, name, statement_pattern, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on, category_id, household_id, paid_from_account_id, pocket_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost
+WHERE household_id = $1::BIGINT OR user_id = $2::BIGINT
+   OR user_id IN (SELECT hu.user_id FROM household_user hu WHERE hu.household_id = $1::BIGINT)
+   OR household_id IN (SELECT hu.household_id FROM household_user hu WHERE hu.user_id = $2::BIGINT)
+ORDER BY id
+`
+
+type ListCostsAroundParams struct {
+	HouseholdID *int64 `json:"householdId"`
+	UserID      *int64 `json:"userId"`
+}
+
+// The costs of the owner of a budget, and of everyone who shares a household
+// with them or in it.
+func (q *Queries) ListCostsAround(ctx context.Context, arg ListCostsAroundParams) ([]PlannedCost, error) {
+	rows, err := q.db.Query(ctx, listCostsAround, arg.HouseholdID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PlannedCost
+	for rows.Next() {
+		var i PlannedCost
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Name,
+			&i.StatementPattern,
+			&i.Kind,
+			&i.Varies,
+			&i.FirstDueOn,
+			&i.EveryCount,
+			&i.EveryUnit,
+			&i.SaveUp,
+			&i.SaveFrom,
+			&i.EndsOn,
+			&i.CategoryID,
+			&i.HouseholdID,
+			&i.PaidFromAccountID,
+			&i.PocketID,
+			&i.BudgetMonthOffset,
+			&i.Notes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDetailedBudgetTransactions = `-- name: ListDetailedBudgetTransactions :many
 SELECT
     blc.budget_line_id,
@@ -2373,8 +2455,13 @@ SELECT
 FROM budget b
 JOIN transaction t
     ON t.deleted_at IS NULL
-   AND t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
-   AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   AND CASE
+       WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
+       WHEN t.id = ANY($1::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY($2::BIGINT[]) THEN FALSE
+       ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
+        AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   END
    AND (
        (b.household_id IS NOT NULL AND t.household_id = b.household_id)
        OR
@@ -2385,9 +2472,15 @@ LEFT JOIN category c ON c.id = t.category_id
 LEFT JOIN budget_line_category blc
     ON blc.budget_id = b.id
    AND blc.category_id = t.category_id
-WHERE b.id = $1::BIGINT
+WHERE b.id = $3::BIGINT
 ORDER BY blc.budget_line_id ASC NULLS LAST, t.transaction_date ASC, t.id ASC
 `
+
+type ListDetailedBudgetTransactionsParams struct {
+	BillsIn  []int64 `json:"billsIn"`
+	BillsOut []int64 `json:"billsOut"`
+	BudgetID int64   `json:"budgetId"`
+}
 
 type ListDetailedBudgetTransactionsRow struct {
 	BudgetLineID    *int64             `json:"budgetLineId"`
@@ -2403,8 +2496,8 @@ type ListDetailedBudgetTransactionsRow struct {
 	AuthorName      string             `json:"authorName"`
 }
 
-func (q *Queries) ListDetailedBudgetTransactions(ctx context.Context, budgetID int64) ([]ListDetailedBudgetTransactionsRow, error) {
-	rows, err := q.db.Query(ctx, listDetailedBudgetTransactions, budgetID)
+func (q *Queries) ListDetailedBudgetTransactions(ctx context.Context, arg ListDetailedBudgetTransactionsParams) ([]ListDetailedBudgetTransactionsRow, error) {
+	rows, err := q.db.Query(ctx, listDetailedBudgetTransactions, arg.BillsIn, arg.BillsOut, arg.BudgetID)
 	if err != nil {
 		return nil, err
 	}
@@ -2666,7 +2759,7 @@ func (q *Queries) ListOccurrences(ctx context.Context, ids []int64) ([]PlannedCo
 }
 
 const listOwnTransactions = `-- name: ListOwnTransactions :many
-SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id FROM transaction
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month FROM transaction
 WHERE deleted_at IS NULL AND author_id = $1::BIGINT AND transaction_date >= $2::TIMESTAMPTZ
 ORDER BY transaction_date, id
 `
@@ -2701,6 +2794,7 @@ func (q *Queries) ListOwnTransactions(ctx context.Context, arg ListOwnTransactio
 			&i.DeleteReason,
 			&i.CategoryID,
 			&i.AccountID,
+			&i.BudgetMonth,
 		); err != nil {
 			return nil, err
 		}
@@ -2895,6 +2989,68 @@ func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]Planned
 	return items, nil
 }
 
+const listPossiblePayments = `-- name: ListPossiblePayments :many
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month FROM transaction
+WHERE deleted_at IS NULL
+  AND (((author_id = ANY($1::BIGINT[]) OR household_id = ANY($2::BIGINT[]))
+        AND transaction_date >= $3::TIMESTAMPTZ AND transaction_date < $4::TIMESTAMPTZ)
+       OR id = ANY($5::BIGINT[]))
+ORDER BY transaction_date, id
+`
+
+type ListPossiblePaymentsParams struct {
+	UserIds      []int64            `json:"userIds"`
+	HouseholdIds []int64            `json:"householdIds"`
+	Since        pgtype.Timestamptz `json:"since"`
+	Until        pgtype.Timestamptz `json:"until"`
+	LinkedIds    []int64            `json:"linkedIds"`
+}
+
+// What may have paid the costs of some people: theirs or a household's around a
+// time, and all that is linked.
+func (q *Queries) ListPossiblePayments(ctx context.Context, arg ListPossiblePaymentsParams) ([]Transaction, error) {
+	rows, err := q.db.Query(ctx, listPossiblePayments,
+		arg.UserIds,
+		arg.HouseholdIds,
+		arg.Since,
+		arg.Until,
+		arg.LinkedIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Transaction
+	for rows.Next() {
+		var i Transaction
+		if err := rows.Scan(
+			&i.ID,
+			&i.Amount,
+			&i.AuthorID,
+			&i.Description,
+			&i.TransactionDate,
+			&i.TransactionID,
+			&i.HouseholdID,
+			&i.Notes,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.DeletedByUserID,
+			&i.DeleteReason,
+			&i.CategoryID,
+			&i.AccountID,
+			&i.BudgetMonth,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRepeatingCosts = `-- name: ListRepeatingCosts :many
 SELECT id, user_id, name, statement_pattern, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on, category_id, household_id, paid_from_account_id, pocket_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost
 WHERE every_count IS NOT NULL AND category_id IS NOT NULL
@@ -2986,7 +3142,7 @@ func (q *Queries) ListSalaryRates(ctx context.Context, userID int64) ([]SalaryRa
 
 const listTransactions = `-- name: ListTransactions :many
 SELECT
-    t.id, t.amount, t.author_id, t.description, t.transaction_date, t.transaction_id, t.household_id, t.notes, t.created_at, t.updated_at, t.deleted_at, t.deleted_by_user_id, t.delete_reason, t.category_id, t.account_id,
+    t.id, t.amount, t.author_id, t.description, t.transaction_date, t.transaction_id, t.household_id, t.notes, t.created_at, t.updated_at, t.deleted_at, t.deleted_by_user_id, t.delete_reason, t.category_id, t.account_id, t.budget_month,
     u.id AS author_id,
     u.name AS author_name,
     h.id AS household_id,
@@ -3093,6 +3249,7 @@ func (q *Queries) ListTransactions(ctx context.Context, arg ListTransactionsPara
 			&i.Transaction.DeleteReason,
 			&i.Transaction.CategoryID,
 			&i.Transaction.AccountID,
+			&i.Transaction.BudgetMonth,
 			&i.AuthorID,
 			&i.AuthorName,
 			&i.HouseholdID,
@@ -3113,7 +3270,7 @@ func (q *Queries) ListTransactions(ctx context.Context, arg ListTransactionsPara
 }
 
 const listTransactionsByHousehold = `-- name: ListTransactionsByHousehold :many
-SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id FROM transaction
+SELECT id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month FROM transaction
 WHERE transaction_type=2 AND household_id = $1
 `
 
@@ -3142,6 +3299,7 @@ func (q *Queries) ListTransactionsByHousehold(ctx context.Context, householdID *
 			&i.DeleteReason,
 			&i.CategoryID,
 			&i.AccountID,
+			&i.BudgetMonth,
 		); err != nil {
 			return nil, err
 		}
@@ -3189,15 +3347,20 @@ SELECT
 FROM budget b
 JOIN transaction t
     ON t.deleted_at IS NULL
-   AND t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
-   AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   AND CASE
+       WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
+       WHEN t.id = ANY($1::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY($2::BIGINT[]) THEN FALSE
+       ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
+        AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   END
    AND (
        (b.household_id IS NOT NULL AND t.household_id = b.household_id)
        OR
        (b.user_id IS NOT NULL AND t.author_id = b.user_id AND t.household_id IS NULL)
    )
 LEFT JOIN category c ON c.id = t.category_id
-WHERE b.id = $1::BIGINT
+WHERE b.id = $3::BIGINT
   AND NOT EXISTS (
       SELECT 1
       FROM budget_line_category blc
@@ -3206,6 +3369,12 @@ WHERE b.id = $1::BIGINT
   )
 ORDER BY t.transaction_date ASC, t.id ASC
 `
+
+type ListUnmappedBudgetTransactionsParams struct {
+	BillsIn  []int64 `json:"billsIn"`
+	BillsOut []int64 `json:"billsOut"`
+	BudgetID int64   `json:"budgetId"`
+}
 
 type ListUnmappedBudgetTransactionsRow struct {
 	ID              int64              `json:"id"`
@@ -3217,8 +3386,8 @@ type ListUnmappedBudgetTransactionsRow struct {
 	CategoryName    *string            `json:"categoryName"`
 }
 
-func (q *Queries) ListUnmappedBudgetTransactions(ctx context.Context, budgetID int64) ([]ListUnmappedBudgetTransactionsRow, error) {
-	rows, err := q.db.Query(ctx, listUnmappedBudgetTransactions, budgetID)
+func (q *Queries) ListUnmappedBudgetTransactions(ctx context.Context, arg ListUnmappedBudgetTransactionsParams) ([]ListUnmappedBudgetTransactionsRow, error) {
+	rows, err := q.db.Query(ctx, listUnmappedBudgetTransactions, arg.BillsIn, arg.BillsOut, arg.BudgetID)
 	if err != nil {
 		return nil, err
 	}
@@ -3379,7 +3548,7 @@ SET
     updated_at = CURRENT_TIMESTAMP
 WHERE id = ANY($1::BIGINT[])
   AND deleted_at IS NOT NULL
-RETURNING id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id
+RETURNING id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month
 `
 
 func (q *Queries) RestoreTransactionsById(ctx context.Context, ids []int64) ([]Transaction, error) {
@@ -3407,6 +3576,7 @@ func (q *Queries) RestoreTransactionsById(ctx context.Context, ids []int64) ([]T
 			&i.DeleteReason,
 			&i.CategoryID,
 			&i.AccountID,
+			&i.BudgetMonth,
 		); err != nil {
 			return nil, err
 		}
@@ -3714,7 +3884,7 @@ SET
     updated_at = CURRENT_TIMESTAMP
 WHERE id = ANY($3::BIGINT[])
   AND deleted_at IS NULL
-RETURNING id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id
+RETURNING id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month
 `
 
 type SoftDeleteTransactionsByIdParams struct {
@@ -3748,6 +3918,7 @@ func (q *Queries) SoftDeleteTransactionsById(ctx context.Context, arg SoftDelete
 			&i.DeleteReason,
 			&i.CategoryID,
 			&i.AccountID,
+			&i.BudgetMonth,
 		); err != nil {
 			return nil, err
 		}
@@ -3765,19 +3936,30 @@ FROM budget b
 LEFT JOIN transaction t
     ON t.deleted_at IS NULL
    AND t.category_id IS NULL
-   AND t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
-   AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   AND CASE
+       WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
+       WHEN t.id = ANY($1::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY($2::BIGINT[]) THEN FALSE
+       ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
+        AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   END
    AND (
        (b.household_id IS NOT NULL AND t.household_id = b.household_id)
        OR
        (b.user_id IS NOT NULL AND t.author_id = b.user_id AND t.household_id IS NULL)
    )
-WHERE b.id = $1::BIGINT
+WHERE b.id = $3::BIGINT
 GROUP BY b.id
 `
 
-func (q *Queries) SumUncategorizedBudgetTransactions(ctx context.Context, budgetID int64) (pgtype.Numeric, error) {
-	row := q.db.QueryRow(ctx, sumUncategorizedBudgetTransactions, budgetID)
+type SumUncategorizedBudgetTransactionsParams struct {
+	BillsIn  []int64 `json:"billsIn"`
+	BillsOut []int64 `json:"billsOut"`
+	BudgetID int64   `json:"budgetId"`
+}
+
+func (q *Queries) SumUncategorizedBudgetTransactions(ctx context.Context, arg SumUncategorizedBudgetTransactionsParams) (pgtype.Numeric, error) {
+	row := q.db.QueryRow(ctx, sumUncategorizedBudgetTransactions, arg.BillsIn, arg.BillsOut, arg.BudgetID)
 	var actual_amount pgtype.Numeric
 	err := row.Scan(&actual_amount)
 	return actual_amount, err
@@ -4065,9 +4247,13 @@ SET
         WHEN $17::bool THEN $18::BIGINT
         ELSE account_id
     END,
+    budget_month = CASE
+        WHEN $19::bool THEN $20::DATE
+        ELSE budget_month
+    END,
     transaction_id = $2
 WHERE
-    id = $1 RETURNING id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id
+    id = $1 RETURNING id, amount, author_id, description, transaction_date, transaction_id, household_id, notes, created_at, updated_at, deleted_at, deleted_by_user_id, delete_reason, category_id, account_id, budget_month
 `
 
 type UpdateTransactionByIdParams struct {
@@ -4089,6 +4275,8 @@ type UpdateTransactionByIdParams struct {
 	HouseholdID        *int64             `json:"householdId"`
 	SetAccountID       bool               `json:"setAccountId"`
 	AccountID          *int64             `json:"accountId"`
+	SetBudgetMonth     bool               `json:"setBudgetMonth"`
+	BudgetMonth        pgtype.Date        `json:"budgetMonth"`
 }
 
 func (q *Queries) UpdateTransactionById(ctx context.Context, arg UpdateTransactionByIdParams) (Transaction, error) {
@@ -4111,6 +4299,8 @@ func (q *Queries) UpdateTransactionById(ctx context.Context, arg UpdateTransacti
 		arg.HouseholdID,
 		arg.SetAccountID,
 		arg.AccountID,
+		arg.SetBudgetMonth,
+		arg.BudgetMonth,
 	)
 	var i Transaction
 	err := row.Scan(
@@ -4129,6 +4319,7 @@ func (q *Queries) UpdateTransactionById(ctx context.Context, arg UpdateTransacti
 		&i.DeleteReason,
 		&i.CategoryID,
 		&i.AccountID,
+		&i.BudgetMonth,
 	)
 	return i, err
 }

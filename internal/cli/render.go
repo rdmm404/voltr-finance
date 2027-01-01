@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"time"
 
@@ -22,10 +23,7 @@ func RenderTransactionCompact(w io.Writer, tx api.Transaction) error {
 	if err != nil {
 		return err
 	}
-	lines := []struct {
-		label string
-		value string
-	}{
+	lines := []struct{ label, value string }{
 		{"Amount", fmt.Sprintf("%.2f", tx.Amount)},
 		{"Date", tx.TransactionDate.Format("2006-01-02 15:04")},
 		{"Author", tx.AuthorName},
@@ -34,6 +32,9 @@ func RenderTransactionCompact(w io.Writer, tx api.Transaction) error {
 		{"Account", stringValue(tx.AccountName)},
 		{"Description", stringValue(tx.Description)},
 		{"Notes", stringValue(tx.Notes)},
+	}
+	if tx.BudgetMonth != nil {
+		lines = slices.Insert(lines, 2, struct{ label, value string }{"Budget month", *tx.BudgetMonth})
 	}
 	for _, line := range lines {
 		if _, err := fmt.Fprintf(w, "%s: %s\n", line.label, line.value); err != nil {
@@ -60,6 +61,7 @@ func RenderTransactionsCSV(w io.Writer, txs []api.Transaction) error {
 		"created_at",
 		"deleted_at",
 		"account",
+		"budget_month",
 	}); err != nil {
 		return err
 	}
@@ -80,6 +82,7 @@ func RenderTransactionsCSV(w io.Writer, txs []api.Transaction) error {
 			formatTime(tx.CreatedAt),
 			formatTime(tx.DeletedAt),
 			stringValue(tx.AccountName),
+			stringValue(tx.BudgetMonth),
 		}); err != nil {
 			return err
 		}

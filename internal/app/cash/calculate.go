@@ -310,16 +310,27 @@ func (c *calculation) budgetLines() {
 	}
 }
 
-// budgetMonth is the month a transaction counts in: for a payment the one its
-// cost is budgeted in, whatever day the money left, else its own.
+// budgetMonth is the month a transaction counts in: the one a person gave it, for
+// a payment the one its cost is budgeted in, else that of its date.
 func (c *calculation) budgetMonth(t Transaction) Date {
-	if month := c.months[t.ID]; month != "" {
+	if t.BudgetMonth != "" {
+		return t.BudgetMonth
+	}
+	if month := c.costMonth(t.ID); month != "" {
 		return month
 	}
-	if d := c.pays[t.ID]; d != nil && d.budgetMonth != "" {
+	return DateOf(t.At).MonthStart()
+}
+
+// costMonth is the month the cost that a transaction pays is budgeted in.
+func (c *calculation) costMonth(id int64) Date {
+	if month := c.months[id]; month != "" {
+		return month
+	}
+	if d := c.pays[id]; d != nil {
 		return d.budgetMonth
 	}
-	return DateOf(t.At).MonthStart()
+	return ""
 }
 
 // ownedBy follows the budget report: a household's spending, or personal spending
@@ -636,7 +647,7 @@ func (c *calculation) projection() (projection *Projection, from Date) {
 			}
 		} else {
 			for _, l := range c.linesOf(month) {
-				total += max(l.AllocationCents-l.RecurringCents-c.plannedIn(month, l), 0) + c.sharedIn(month, l)
+				total += max(l.AllocationCents-l.RecurringCents-c.plannedIn(month, l)-c.spentAhead(month, l), 0) + c.sharedIn(month, l)
 			}
 		}
 		first := max(month, c.today)
@@ -727,6 +738,18 @@ func (c *calculation) plannedIn(month Date, l *line) int64 {
 			if o.Status != Skipped && o.DueOn.AddMonths(cost.BudgetMonthOffset) == month {
 				total += amountOf(cost, o)
 			}
+		}
+	}
+	return total
+}
+
+// spentAhead is what was already bought for a later month's line. Payments of its
+// costs are left out: those have their own part of the line.
+func (c *calculation) spentAhead(month Date, l *line) int64 {
+	var total int64
+	for _, t := range c.in.Transactions {
+		if t.BudgetMonth == month && c.costMonth(t.ID) != month && t.CategoryID != nil && slices.Contains(l.categories, *t.CategoryID) && c.ownedBy(t, l.HouseholdID) {
+			total += t.AmountCents
 		}
 	}
 	return total

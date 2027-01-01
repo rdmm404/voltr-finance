@@ -172,7 +172,7 @@ func (h *Handler) restoreBatch(w http.ResponseWriter, request *http.Request) {
 }
 
 func createInput(body api.CreateTransactionRequest) apptransactions.CreateInput {
-	return apptransactions.CreateInput{Amount: body.Amount, TransactionDate: body.TransactionDate, Description: body.Description, Notes: body.Notes, CategoryID: body.CategoryID, CategoryCode: body.CategoryCode, HouseholdID: body.HouseholdID, Account: account(body.AccountID, body.Account), Author: identity(body.Author)}
+	return apptransactions.CreateInput{Amount: body.Amount, TransactionDate: body.TransactionDate, BudgetMonth: body.BudgetMonth, Description: body.Description, Notes: body.Notes, CategoryID: body.CategoryID, CategoryCode: body.CategoryCode, HouseholdID: body.HouseholdID, Account: account(body.AccountID, body.Account), Author: identity(body.Author)}
 }
 
 func account(id *int64, name *string) *apptransactions.AccountSelector {
@@ -207,7 +207,11 @@ func updateInput(id int64, body api.UpdateTransactionRequest) (apptransactions.U
 	if err != nil {
 		return apptransactions.UpdateInput{}, err
 	}
-	input := apptransactions.UpdateInput{ID: id, Amount: body.Amount, TransactionDate: body.TransactionDate, Description: description, Notes: notes, Category: category, HouseholdID: householdID, Account: accounts}
+	budgetMonth, err := httpapi.NullablePatch(body.BudgetMonth, body.ClearBudgetMonth, "budgetMonth")
+	if err != nil {
+		return apptransactions.UpdateInput{}, err
+	}
+	input := apptransactions.UpdateInput{ID: id, Amount: body.Amount, TransactionDate: body.TransactionDate, BudgetMonth: budgetMonth, Description: description, Notes: notes, Category: category, HouseholdID: householdID, Account: accounts}
 	if body.Author != nil {
 		value := identity(*body.Author)
 		input.Author = &value
@@ -220,6 +224,10 @@ func identity(value api.IdentitySelector) apptransactions.IdentitySelector {
 
 func transaction(item apptransactions.Transaction) api.Transaction {
 	result := api.Transaction{ID: item.ID, Amount: item.Amount, TransactionDate: item.TransactionDate, AuthorID: item.AuthorID, AuthorName: item.AuthorName, HouseholdID: item.HouseholdID, HouseholdName: item.HouseholdName, AccountID: item.AccountID, AccountName: item.AccountName, Description: item.Description, Notes: item.Notes, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, DeletedAt: item.DeletedAt, DeleteReason: item.DeleteReason}
+	if item.BudgetMonth != "" {
+		month := string(item.BudgetMonth[:7])
+		result.BudgetMonth = &month
+	}
 	if item.Category != nil {
 		result.Category = &api.CategoryRef{ID: item.Category.ID, Code: item.Category.Code, Name: item.Category.Name}
 	}

@@ -804,7 +804,9 @@ CREATE TABLE transactions.transaction (
     deleted_by_user_id bigint,
     delete_reason text,
     category_id bigint,
-    account_id bigint
+    account_id bigint,
+    budget_month date,
+    CONSTRAINT transaction_budget_month_check CHECK ((EXTRACT(day FROM budget_month) = (1)::numeric))
 );
 
 

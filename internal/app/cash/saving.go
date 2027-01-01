@@ -647,7 +647,7 @@ func (c *calculation) leftNextMonth() *int64 {
 	}
 	lines := c.linesOf(month)
 	for _, l := range lines {
-		left -= l.AllocationCents - c.fromSavings(month, l)
+		left -= max(l.AllocationCents-c.fromSavings(month, l)-c.spentAhead(month, l), 0)
 	}
 	for _, cost := range c.in.Costs {
 		if c.away(cost) {

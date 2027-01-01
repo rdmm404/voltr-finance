@@ -12,6 +12,7 @@ type Transaction struct {
 	ID              int64        `json:"id"`
 	Amount          float32      `json:"amount"`
 	TransactionDate time.Time    `json:"transactionDate"`
+	BudgetMonth     *string      `json:"budgetMonth,omitempty"` // like 2027-01; absent goes by the bill it paid, or its date
 	AuthorID        int64        `json:"authorId"`
 	AuthorName      string       `json:"authorName,omitempty"`
 	HouseholdID     *int64       `json:"householdId,omitempty"`
@@ -30,6 +31,7 @@ type Transaction struct {
 type CreateTransactionRequest struct {
 	Amount          float32          `json:"amount"`
 	TransactionDate time.Time        `json:"transactionDate"`
+	BudgetMonth     *string          `json:"budgetMonth,omitempty"`
 	Description     *string          `json:"description,omitempty"`
 	Notes           *string          `json:"notes,omitempty"`
 	CategoryID      *int64           `json:"categoryId,omitempty"`
@@ -47,6 +49,7 @@ type BulkCreateTransactionsRequest struct {
 type UpdateTransactionRequest struct {
 	Amount          *float32          `json:"amount,omitempty"`
 	TransactionDate *time.Time        `json:"transactionDate,omitempty"`
+	BudgetMonth     *string           `json:"budgetMonth,omitempty"`
 	Description     *string           `json:"description,omitempty"`
 	Notes           *string           `json:"notes,omitempty"`
 	CategoryID      *int64            `json:"categoryId,omitempty"`
@@ -61,6 +64,7 @@ type UpdateTransactionRequest struct {
 	ClearCategoryID  bool `json:"clearCategoryId,omitempty"`
 	ClearHouseholdID bool `json:"clearHouseholdId,omitempty"`
 	ClearAccount     bool `json:"clearAccount,omitempty"`
+	ClearBudgetMonth bool `json:"clearBudgetMonth,omitempty"`
 }
 
 type BulkUpdateTransaction struct {

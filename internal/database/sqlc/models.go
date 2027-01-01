@@ -305,6 +305,7 @@ type Transaction struct {
 	DeleteReason    *string            `json:"deleteReason"`
 	CategoryID      *int64             `json:"categoryId"`
 	AccountID       *int64             `json:"accountId"`
+	BudgetMonth     pgtype.Date        `json:"budgetMonth"`
 }
 
 type TransactionCheckpoint struct {

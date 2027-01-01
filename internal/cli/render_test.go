@@ -67,7 +67,7 @@ func TestRenderTransactionsCSVUsesStableColumns(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	wantHeader := "id,amount,transaction_date,author_id,author_name,household_id,household_name,category_code,category_name,description,notes,created_at,deleted_at,account"
+	wantHeader := "id,amount,transaction_date,author_id,author_name,household_id,household_name,category_code,category_name,description,notes,created_at,deleted_at,account,budget_month"
 	if lines[0] != wantHeader {
 		t.Fatalf("header = %q, want %q", lines[0], wantHeader)
 	}

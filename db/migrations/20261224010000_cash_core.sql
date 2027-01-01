@@ -64,6 +64,12 @@ ALTER TABLE transaction ADD CONSTRAINT transaction_account_fkey
     FOREIGN KEY (author_id, account_id) REFERENCES account(user_id, id);
 CREATE INDEX idx_transaction_account ON transaction(account_id) WHERE account_id IS NOT NULL;
 
+-- The budget month it counts in when that is not the month it was paid, such as
+-- groceries bought in December for January. NULL goes by the date, or by the bill
+-- it paid.
+ALTER TABLE transaction ADD COLUMN budget_month DATE
+    CONSTRAINT transaction_budget_month_check CHECK (EXTRACT(DAY FROM budget_month) = 1);
+
 CREATE TABLE transaction_checkpoint (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id),
@@ -284,6 +290,7 @@ DROP TABLE IF EXISTS salary_rate;
 DROP TABLE IF EXISTS payroll;
 DROP TABLE IF EXISTS income_source;
 DROP TABLE IF EXISTS transaction_checkpoint;
+ALTER TABLE transaction DROP COLUMN IF EXISTS budget_month;
 ALTER TABLE transaction DROP COLUMN IF EXISTS account_id;
 DROP TABLE IF EXISTS account_adjustment;
 DROP TABLE IF EXISTS account_reading;

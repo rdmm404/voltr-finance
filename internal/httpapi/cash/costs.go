@@ -217,8 +217,8 @@ func monthStart(field, value string) (appcash.Date, error) {
 	if value == "" {
 		return "", nil
 	}
-	first := appcash.Date(value + "-01")
-	if !first.Valid() {
+	first, ok := appcash.ParseMonth(value)
+	if !ok {
 		return "", apperrors.Validation(field + " is a month like 2027-03")
 	}
 	return first, nil

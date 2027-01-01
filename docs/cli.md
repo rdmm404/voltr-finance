@@ -76,7 +76,15 @@ the selected author; include it to create a household transaction.
 required for days after the author's chequing account or a card was opened in
 Voltr, and refused for days before that account's opening balance. In bulk JSON
 the field is `account`. `transactions list --account visa` filters by it, and it
-is the last column of the CSV.
+is the `account` column of the CSV.
+
+`--budget-month YYYY-MM` counts a transaction in another month's budget than that
+of its date, such as groceries bought on December 26 for January. The date stays
+the real one, so balances and card payments stay right, and the month's budget
+need not exist yet. Without it, a payment of a bill or planned cost counts in the
+month that is budgeted in, and anything else in the month of its date. It can be
+up to a year from the date. In bulk JSON the field is `budgetMonth`, and it is the
+last column of the CSV. To split one receipt over two months, log two transactions.
 
 ```bash
 $VOLTR transactions create \
@@ -173,7 +181,8 @@ $VOLTR transactions update \
   --clear-notes \
   --clear-category \
   --clear-household-id \
-  --clear-account
+  --clear-account \
+  --clear-budget-month
 ```
 
 Update transactions in bulk from a file, or omit `--input` to read from stdin:
@@ -399,7 +408,7 @@ Show budget actuals:
 $VOLTR budgets report 12
 ```
 
-The report returns budget metadata, report lines, and totals. Line actuals are derived from categorized transactions in the budget period. Transactions without categories are reported separately in `totals.uncategorizedActualAmount`.
+The report returns budget metadata, report lines, and totals. Line actuals are derived from the categorized transactions that count in the budget's month: those with its `budgetMonth`, payments of bills and planned costs budgeted in it, and everything else dated in it. The actuals of `budgets move` are the same. Transactions without categories are reported separately in `totals.uncategorizedActualAmount`.
 
 ## Dates and times
 

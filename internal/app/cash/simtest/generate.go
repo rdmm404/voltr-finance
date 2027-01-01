@@ -176,6 +176,9 @@ func Generate(seed uint64) Scenario {
 			if g.chance(.03) && e.Account != Partner {
 				e.Cents = -e.Cents // a refund
 			}
+			if g.chance(.06) {
+				e.For = MonthStart(at).AddDate(0, 1, 0) // stocking up for next month
+			}
 			g.add(e)
 		}
 		// Cards are paid on their day or by hand in between.

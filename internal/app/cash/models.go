@@ -311,6 +311,7 @@ type Transaction struct {
 	AccountID   *int64    `json:"accountId,omitempty"` // nil on what predates the accounts
 	AmountCents int64     `json:"amountCents"`
 	At          time.Time `json:"date"`
+	BudgetMonth Date      `json:"budgetMonth,omitempty"` // empty goes by the bill it paid, or its date
 	RecordedAt  time.Time `json:"recordedAt"`
 	Description string    `json:"description,omitempty"`
 }

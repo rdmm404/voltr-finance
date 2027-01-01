@@ -10,6 +10,7 @@ import (
 	appbudgets "rdmm404/voltr-finance/internal/app/budgets"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
 	"rdmm404/voltr-finance/internal/database/sqlc"
+	"rdmm404/voltr-finance/internal/postgres/recurring"
 )
 
 func (r *Repository) MoveAllocation(ctx context.Context, budgetID int64, by appbudgets.Attribution, plan func([]appbudgets.ReportLineData) (appbudgets.Move, error)) (appbudgets.Change, error) {
@@ -18,7 +19,11 @@ func (r *Repository) MoveAllocation(ctx context.Context, budgetID int64, by appb
 			return appbudgets.Change{}, mapBudgetError(err)
 		}
 		// The same actuals as the report.
-		lines, err := listReportLines(ctx, q, budgetID)
+		bills, err := recurring.PaymentMonths(ctx, q, budgetID)
+		if err != nil {
+			return appbudgets.Change{}, mapBudgetError(err)
+		}
+		lines, err := listReportLines(ctx, q, budgetID, bills)
 		if err != nil {
 			return appbudgets.Change{}, err
 		}

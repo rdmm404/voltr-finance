@@ -168,7 +168,7 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 				at = time.Date(d.Year(), d.Month(), d.Day(), hour, 0, 0, 0, simtest.Toronto)
 			}
 			t := cash.Transaction{ID: int64(e.ID), AuthorID: me, HouseholdID: owner(e.Category), CategoryID: category(e.Category),
-				AmountCents: cents, At: at, RecordedAt: e.Rec.At, Description: "shopping"}
+				AmountCents: cents, At: at, BudgetMonth: day(e.For), RecordedAt: e.Rec.At, Description: "shopping"}
 			account := cmp.Or(e.Rec.Account, e.Account)
 			switch {
 			case account == simtest.Partner:

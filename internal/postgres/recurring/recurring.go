@@ -194,3 +194,71 @@ func text(cents int64) string {
 	amount, _ := value.(string)
 	return amount
 }
+
+// Months says which transactions a budget's month gains and loses because they
+// paid a bill that is budgeted in another month than that of their date.
+type Months struct{ In, Out []int64 }
+
+// PaymentMonths finds the payments of every cost that could touch a budget.
+func PaymentMonths(ctx context.Context, q *sqlc.Queries, budgetID int64) (Months, error) {
+	months := Months{In: []int64{}, Out: []int64{}}
+	budget, err := q.GetBudgetById(ctx, budgetID)
+	if err != nil {
+		return months, err
+	}
+	rows, err := q.ListCostsAround(ctx, sqlc.ListCostsAroundParams{HouseholdID: budget.HouseholdID, UserID: budget.UserID})
+	if err != nil || len(rows) == 0 {
+		return months, err
+	}
+	costs, err := Costs(ctx, q, rows)
+	if err != nil {
+		return months, err
+	}
+	month := postgres.Day(budget.PeriodStart)
+	// A bill of next month may have been paid in this one.
+	until := month.AddMonths(2)
+	since := month
+	users, households, linked := []int64{}, []int64{}, []int64{}
+	for _, cost := range costs {
+		since = min(since, cost.FirstDueOn.AddMonths(-1))
+		users = append(users, cost.UserID)
+		if cost.HouseholdID != nil {
+			households = append(households, *cost.HouseholdID)
+		}
+		for _, o := range cost.Occurrences {
+			linked = append(linked, o.Payments...)
+		}
+	}
+	first, last := since.Time(), until.Time()
+	paid, err := q.ListPossiblePayments(ctx, sqlc.ListPossiblePaymentsParams{
+		UserIds: users, HouseholdIds: households, Since: postgres.Instant(&first), Until: postgres.Instant(&last), LinkedIds: linked,
+	})
+	if err != nil {
+		return months, err
+	}
+	transactions := make([]cash.Transaction, 0, len(paid))
+	for _, row := range paid {
+		transactions = append(transactions, Transaction(row))
+	}
+	for id, in := range cash.BudgetMonths(costs, transactions, until) {
+		if in == month {
+			months.In = append(months.In, id)
+		} else {
+			months.Out = append(months.Out, id)
+		}
+	}
+	return months, nil
+}
+
+// Transaction is a stored transaction as the cash rules see it.
+func Transaction(row sqlc.Transaction) cash.Transaction {
+	t := cash.Transaction{
+		ID: row.ID, AuthorID: row.AuthorID, HouseholdID: row.HouseholdID, CategoryID: row.CategoryID, AccountID: row.AccountID,
+		// The column is a float; round to the cent as the budget report does.
+		AmountCents: postgres.RoundCents(row.Amount), At: row.TransactionDate.Time, BudgetMonth: postgres.Day(row.BudgetMonth), RecordedAt: row.CreatedAt.Time,
+	}
+	if row.Description != nil {
+		t.Description = *row.Description
+	}
+	return t
+}

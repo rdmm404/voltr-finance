@@ -77,3 +77,9 @@ func (d Date) Valid() bool {
 	_, err := time.Parse(time.DateOnly, string(d))
 	return err == nil
 }
+
+// ParseMonth reads a month like 2027-03 as its first day.
+func ParseMonth(value string) (Date, bool) {
+	first := Date(value + "-01")
+	return first, first.Valid()
+}

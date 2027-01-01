@@ -219,9 +219,8 @@ func distance(a, b Date) int {
 // budgetedAs reports a transaction of the cost's category and owner, in the month
 // it is budgeted in or around its date.
 func (c *calculation) budgetedAs(t Transaction, d *due) bool {
-	on := DateOf(t.At)
 	return d.budgetMonth != "" && t.CategoryID != nil && *t.CategoryID == *d.cost.CategoryID && c.ownedBy(t, d.cost.HouseholdID) &&
-		(on.MonthStart() == d.budgetMonth || distance(on, d.item.Date) <= matchDays)
+		(c.budgetMonth(t) == d.budgetMonth || distance(DateOf(t.At), d.item.Date) <= matchDays)
 }
 
 // likely returns a transaction that pays nothing yet and looks like what is left

@@ -59,7 +59,8 @@ Anything that repeats, such as rent, a phone bill, a subscription or a yearly fe
 
 - **What's stored:** name, bill or subscription, amount (exact or roughly), first due date, how often (every N weeks, months or years), category, personal or household, the account that pays it, the pocket it's saved up in, a pattern for what statements call it, and an end date once cancelled. A price change keeps the old price for the months before it.
 - **See them:** a list with the price, the next date, and what they cost per month and per year. `suggest` finds likely ones in past transactions, and nothing is added without a yes.
-- **Only transactions pay a bill:** one matches by name or statement pattern, amount (within 20%) and date (within 5 days), or is linked by hand. A bill can be paid in several parts, by more than one member of the household, and each transaction pays one bill. A person can say that nothing more is coming, or skip a date someone else paid. A transaction matched by mistake can be unlinked, and isn't matched to that bill again. The payment counts in the budget month of the bill, whatever day the money left.
+- **Only transactions pay a bill:** one matches by name or statement pattern, amount (within 20%) and date (within 5 days), or is linked by hand. A bill can be paid in several parts, by more than one member of the household, and each transaction pays one bill. A person can say that nothing more is coming, or skip a date someone else paid. A transaction matched by mistake can be unlinked, and isn't matched to that bill again. The payment counts in the budget month of the bill, whatever day the money left, in free to spend and in the budget report alike.
+- **Any transaction can name its budget month:** groceries bought in December for January count in January's line, while the card owes for them from the day they were bought. Without one, a payment of a bill counts in the bill's month and the rest in the month of their date.
 - **Know what's behind:** each payment is one of these:
   - `paid`: its transactions add up, or it was closed.
   - `partly_paid`: past due with only a part paid.
@@ -83,13 +84,13 @@ Anything that repeats, such as rent, a phone bill, a subscription or a yearly fe
 
 ## Data Model
 
-Two migrations: 18 new tables, and one new column on each of two existing tables.
+Two migrations: 18 new tables, two new columns on `transaction` and one on `budget_line`.
 
 - **Accounts:** `account` (a pocket names the account it's in), `account_reading` (openings, checks and typed values), `account_adjustment` (accepted differences), `account_transfer` (with the pay that filled a pocket, if one did), and `transaction.account_id`, which only fits an account of the transaction's author.
 - **Pay:** `income_source`, `payroll`, `salary_rate`, `match_tier`, `pay_deduction`, `paycheque`.
 - **Cash:** `transaction_checkpoint`, `cash_settings`.
 - **Costs, bills and subscriptions:** `planned_cost`, `planned_cost_price` (every price, from the day it starts), `planned_cost_occurrence`, `planned_cost_payment` (the transactions that paid a due date), `planned_cost_unlinked` (transactions that only look like a payment).
-- **Budgets:** `budget_change`, and `budget_line.recurring_amount`. `allocation_amount` stays the total, and existing lines start as all hand-set.
+- **Budgets:** `budget_change`, `budget_line.recurring_amount`, and `transaction.budget_month` (empty unless a person named one). `allocation_amount` stays the total, and existing lines start as all hand-set.
 
 Readings and checkpoints are only ever added, so history stays true. Balances, differences, payment matches, repeating dates, take-home and monthly shares are worked out when needed, not stored. What's in a pocket is the sum of its transfers, less what its cost was paid.
 
@@ -119,7 +120,7 @@ The first migration also changes existing data: transactions stored at exactly m
 - `--already-in-budget` needs the payment to be in this month's budget, because next month's budget copies the part set by hand.
 - Readings are typed in. SimpleFIN (`add-simplefin-sync`) could fill `account_reading` with source `import`.
 - A bill paid in the month after its budget month and not recognised makes unbudgeted cash too high by its amount until it is linked. Free to spend isn't affected, and the answer asks.
-- A household transaction that pays another member's bill counts in that bill's budget month only when it is linked.
+- In free to spend, a household transaction that pays another member's bill counts in that bill's budget month only when it is linked. The budget report also goes by the bill's name.
 - Take-home assumes the salary was paid since January when it works out CPP and EI, so for a job that started mid-year they stop too early. The tax rules cover 2026 and 2027, and later years use 2027's.
 - Money put in the pocket of a cost that's already paid, but not linked, can make the lowest point too high by that amount. The answer says that the cost is overdue or that a charge may have paid it, and linking the payment settles it.
 - When a cost saved for in savings was paid from chequing or a card, the transfer back is suggested for about two months.

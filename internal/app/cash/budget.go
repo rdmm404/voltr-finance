@@ -60,3 +60,40 @@ func FollowPayments(month Date, lines []BudgetLine, costs []PlannedCost, keepTot
 	}
 	return out, nil
 }
+
+// BudgetMonths is the month in which each payment of a cost is budgeted, by
+// transaction. It finds payments the way the position does, for the costs of any
+// number of people.
+func BudgetMonths(costs []PlannedCost, transactions []Transaction, until Date) map[int64]Date {
+	out := map[int64]Date{}
+	var users []int64
+	for _, cost := range costs {
+		if !slices.Contains(users, cost.UserID) {
+			users = append(users, cost.UserID)
+		}
+	}
+	for _, user := range users {
+		in := Snapshot{UserID: user, Transactions: transactions}
+		for id := range out {
+			in.PaidElsewhere = append(in.PaidElsewhere, id)
+		}
+		for _, cost := range costs {
+			if cost.UserID == user {
+				in.Costs = append(in.Costs, cost)
+				continue
+			}
+			for _, o := range cost.Occurrences {
+				in.PaidElsewhere = append(in.PaidElsewhere, o.Payments...)
+			}
+		}
+		c := newCalculation(in, until.Time())
+		c.until = until
+		c.match()
+		for _, t := range transactions {
+			if month := c.costMonth(t.ID); month != "" {
+				out[t.ID] = month
+			}
+		}
+	}
+	return out
+}

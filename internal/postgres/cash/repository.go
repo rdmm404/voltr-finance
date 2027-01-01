@@ -182,7 +182,7 @@ func (r *Repository) load(ctx context.Context, userID int64, householdIDs []int6
 	}
 	ids := make([]int64, 0, len(rows))
 	for _, row := range rows {
-		snapshot.Transactions = append(snapshot.Transactions, transactionFrom(row))
+		snapshot.Transactions = append(snapshot.Transactions, recurring.Transaction(row))
 		ids = append(ids, row.ID)
 	}
 	snapshot.PaidElsewhere, err = r.queries().ListPaidElsewhere(ctx, sqlc.ListPaidElsewhereParams{Ids: ids, UserID: userID})
@@ -680,18 +680,6 @@ func (r *Repository) SetUnlinked(ctx context.Context, userID, costID, transactio
 
 // ---- lookups and settings ----
 
-func transactionFrom(row sqlc.Transaction) appcash.Transaction {
-	t := appcash.Transaction{
-		ID: row.ID, AuthorID: row.AuthorID, HouseholdID: row.HouseholdID, CategoryID: row.CategoryID, AccountID: row.AccountID,
-		// The column is a float; round to the cent as the budget report does.
-		AmountCents: postgres.RoundCents(row.Amount), At: row.TransactionDate.Time, RecordedAt: row.CreatedAt.Time,
-	}
-	if row.Description != nil {
-		t.Description = *row.Description
-	}
-	return t
-}
-
 func (r *Repository) ListSpending(ctx context.Context, userID int64, since appcash.Date) ([]appcash.Transaction, error) {
 	start := since.Time()
 	rows, err := r.queries().ListOwnTransactions(ctx, sqlc.ListOwnTransactionsParams{UserID: userID, Since: postgres.Instant(&start)})
@@ -700,7 +688,7 @@ func (r *Repository) ListSpending(ctx context.Context, userID int64, since appca
 	}
 	out := make([]appcash.Transaction, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, transactionFrom(row))
+		out = append(out, recurring.Transaction(row))
 	}
 	return out, nil
 }
@@ -712,7 +700,7 @@ func (r *Repository) FindTransaction(ctx context.Context, userID, id int64) (app
 			NotFoundCode: apperrors.CodeTransactionNotFound, NotFoundMessage: "transaction not found",
 		})
 	}
-	return transactionFrom(row), nil
+	return recurring.Transaction(row), nil
 }
 
 func (r *Repository) ResolveCategory(ctx context.Context, id *int64, code string) (int64, error) {

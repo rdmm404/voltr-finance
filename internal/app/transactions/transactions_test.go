@@ -30,7 +30,7 @@ func (f *fakeRepository) Create(_ context.Context, input NewTransaction) (Transa
 		return Transaction{}, apperrors.Conflict(apperrors.CodeDuplicateTransaction, "duplicate transaction", nil)
 	}
 	f.nextID++
-	item := Transaction{ID: f.nextID, Hash: input.Hash, Amount: input.Amount, TransactionDate: input.TransactionDate, AuthorID: input.AuthorID, HouseholdID: input.HouseholdID, AccountID: input.AccountID, CategoryID: input.CategoryID, Description: input.Description, Notes: input.Notes}
+	item := Transaction{ID: f.nextID, Hash: input.Hash, Amount: input.Amount, TransactionDate: input.TransactionDate, BudgetMonth: input.BudgetMonth, AuthorID: input.AuthorID, HouseholdID: input.HouseholdID, AccountID: input.AccountID, CategoryID: input.CategoryID, Description: input.Description, Notes: input.Notes}
 	f.items[item.ID], f.hashes[item.Hash] = item, item.ID
 	return item, nil
 }

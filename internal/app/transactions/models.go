@@ -3,6 +3,7 @@ package transactions
 import (
 	"time"
 
+	appcash "rdmm404/voltr-finance/internal/app/cash"
 	"rdmm404/voltr-finance/internal/app/patch"
 )
 
@@ -17,12 +18,15 @@ type Transaction struct {
 	Hash            string
 	Amount          float32
 	TransactionDate time.Time
-	AuthorID        int64
-	AuthorName      string
-	HouseholdID     *int64
-	HouseholdName   *string
-	CategoryID      *int64
-	Category        *CategoryRef
+	// BudgetMonth is set when it counts in another month's budget than its date
+	// or the bill it paid says.
+	BudgetMonth   appcash.Date
+	AuthorID      int64
+	AuthorName    string
+	HouseholdID   *int64
+	HouseholdName *string
+	CategoryID    *int64
+	Category      *CategoryRef
 	// AccountID is what it was paid from or into; nil on older ones.
 	AccountID       *int64
 	AccountName     *string
@@ -46,6 +50,7 @@ type IdentitySelector struct {
 type CreateInput struct {
 	Amount          float32
 	TransactionDate time.Time
+	BudgetMonth     *string // like 2027-01
 	Description     *string
 	Notes           *string
 	CategoryID      *int64
@@ -59,6 +64,7 @@ type NewTransaction struct {
 	Hash            string
 	Amount          float32
 	TransactionDate time.Time
+	BudgetMonth     appcash.Date
 	Description     *string
 	Notes           *string
 	CategoryID      *int64
@@ -82,6 +88,7 @@ type UpdateInput struct {
 	ID              int64
 	Amount          *float32
 	TransactionDate *time.Time
+	BudgetMonth     patch.Field[string]
 	Description     patch.Field[string]
 	Notes           patch.Field[string]
 	Category        patch.Field[CategorySelector]
@@ -93,6 +100,7 @@ type UpdateInput struct {
 type Mutation struct {
 	Amount          *float32
 	TransactionDate *time.Time
+	BudgetMonth     patch.Field[appcash.Date]
 	Description     patch.Field[string]
 	Notes           patch.Field[string]
 	CategoryID      patch.Field[int64]
@@ -152,6 +160,12 @@ func (update Mutation) Apply(item Transaction) Transaction {
 	}
 	if update.TransactionDate != nil {
 		item.TransactionDate = *update.TransactionDate
+	}
+	if update.BudgetMonth.Present() {
+		item.BudgetMonth = ""
+		if month := update.BudgetMonth.Value(); month != nil {
+			item.BudgetMonth = *month
+		}
 	}
 	if update.Description.Present() {
 		item.Description = update.Description.Value()

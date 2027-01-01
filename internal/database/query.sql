@@ -123,6 +123,9 @@ SELECT COALESCE(MAX(sort_order), 0)::INTEGER AS sort_order
 FROM budget_line
 WHERE budget_id = sqlc.arg(budget_id)::BIGINT;
 
+-- The reports below count a transaction in its own budget month if it has one, in
+-- that of the bill it paid (bills_in, bills_out), or else in the month of its date.
+
 -- name: ListBudgetReportLines :many
 SELECT
     bl.id,
@@ -140,8 +143,13 @@ LEFT JOIN budget_line_category blc
 LEFT JOIN transaction t
     ON t.deleted_at IS NULL
    AND t.category_id = blc.category_id
-   AND t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
-   AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   AND CASE
+       WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
+       WHEN t.id = ANY(sqlc.arg(bills_in)::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY(sqlc.arg(bills_out)::BIGINT[]) THEN FALSE
+       ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
+        AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   END
    AND (
        (b.household_id IS NOT NULL AND t.household_id = b.household_id)
        OR
@@ -157,8 +165,13 @@ FROM budget b
 LEFT JOIN transaction t
     ON t.deleted_at IS NULL
    AND t.category_id IS NULL
-   AND t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
-   AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   AND CASE
+       WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
+       WHEN t.id = ANY(sqlc.arg(bills_in)::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY(sqlc.arg(bills_out)::BIGINT[]) THEN FALSE
+       ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
+        AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   END
    AND (
        (b.household_id IS NOT NULL AND t.household_id = b.household_id)
        OR
@@ -179,8 +192,13 @@ SELECT
 FROM budget b
 JOIN transaction t
     ON t.deleted_at IS NULL
-   AND t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
-   AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   AND CASE
+       WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
+       WHEN t.id = ANY(sqlc.arg(bills_in)::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY(sqlc.arg(bills_out)::BIGINT[]) THEN FALSE
+       ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
+        AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   END
    AND (
        (b.household_id IS NOT NULL AND t.household_id = b.household_id)
        OR
@@ -212,8 +230,13 @@ SELECT
 FROM budget b
 JOIN transaction t
     ON t.deleted_at IS NULL
-   AND t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
-   AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   AND CASE
+       WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
+       WHEN t.id = ANY(sqlc.arg(bills_in)::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY(sqlc.arg(bills_out)::BIGINT[]) THEN FALSE
+       ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
+        AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
+   END
    AND (
        (b.household_id IS NOT NULL AND t.household_id = b.household_id)
        OR
@@ -418,10 +441,11 @@ INSERT INTO transaction
     author_id,
     household_id,
     notes,
-    account_id
+    account_id,
+    budget_month
 )
 VALUES
-($1, $2, $3, $4, $5, $6, $7, $8, $9)
+($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING *;
 
 -- name: GetTransactionByIdForUpdate :one
@@ -464,6 +488,10 @@ SET
     account_id = CASE
         WHEN sqlc.arg(set_account_id)::bool THEN sqlc.narg(account_id)::BIGINT
         ELSE account_id
+    END,
+    budget_month = CASE
+        WHEN sqlc.arg(set_budget_month)::bool THEN sqlc.narg(budget_month)::DATE
+        ELSE budget_month
     END,
     transaction_id = $2
 WHERE
@@ -743,6 +771,25 @@ WHERE every_count IS NOT NULL AND category_id IS NOT NULL
        OR (household_id IS NULL AND user_id = sqlc.narg(user_id)::BIGINT))
 ORDER BY id;
 
+-- name: ListCostsAround :many
+-- The costs of the owner of a budget, and of everyone who shares a household
+-- with them or in it.
+SELECT * FROM planned_cost
+WHERE household_id = sqlc.narg(household_id)::BIGINT OR user_id = sqlc.narg(user_id)::BIGINT
+   OR user_id IN (SELECT hu.user_id FROM household_user hu WHERE hu.household_id = sqlc.narg(household_id)::BIGINT)
+   OR household_id IN (SELECT hu.household_id FROM household_user hu WHERE hu.user_id = sqlc.narg(user_id)::BIGINT)
+ORDER BY id;
+
+-- name: ListPossiblePayments :many
+-- What may have paid the costs of some people: theirs or a household's around a
+-- time, and all that is linked.
+SELECT * FROM transaction
+WHERE deleted_at IS NULL
+  AND (((author_id = ANY(sqlc.arg(user_ids)::BIGINT[]) OR household_id = ANY(sqlc.arg(household_ids)::BIGINT[]))
+        AND transaction_date >= sqlc.arg(since)::TIMESTAMPTZ AND transaction_date < sqlc.arg(until)::TIMESTAMPTZ)
+       OR id = ANY(sqlc.arg(linked_ids)::BIGINT[]))
+ORDER BY transaction_date, id;
+
 -- name: ListOccurrences :many
 SELECT * FROM planned_cost_occurrence WHERE planned_cost_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY planned_cost_id, due_on;
 
@@ -778,7 +825,7 @@ SELECT * FROM transaction
 WHERE deleted_at IS NULL
   AND ((
       (author_id = sqlc.arg(user_id)::BIGINT OR household_id = ANY(sqlc.arg(household_ids)::BIGINT[]))
-      AND transaction_date >= sqlc.arg(since)::TIMESTAMPTZ
+      AND (transaction_date >= sqlc.arg(since)::TIMESTAMPTZ OR budget_month >= sqlc.arg(since)::TIMESTAMPTZ::DATE)
   ) OR id = ANY(sqlc.arg(linked_ids)::BIGINT[])
     OR (author_id = sqlc.arg(user_id)::BIGINT AND account_id IS NOT NULL))
 ORDER BY transaction_date, id;

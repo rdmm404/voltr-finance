@@ -179,6 +179,7 @@ type Event struct {
 	Category int
 	Cost     int
 	Due      time.Time // of a cost, or a pay
+	For      time.Time // the month something was bought for, when not its own
 	Rec      Record
 }
 

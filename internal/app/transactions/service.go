@@ -146,6 +146,15 @@ func (s *Service) prepareCreate(ctx context.Context, input CreateInput) (NewTran
 		return NewTransaction{}, err
 	}
 	at := storedDate(input.TransactionDate)
+	var month appcash.Date
+	if input.BudgetMonth != nil {
+		if month, err = budgetMonth(*input.BudgetMonth); err != nil {
+			return NewTransaction{}, err
+		}
+	}
+	if err := checkBudgetMonth(month, at); err != nil {
+		return NewTransaction{}, err
+	}
 	var accountID *int64
 	if input.Account != nil {
 		id, err := s.accounts.ResolveAccountID(ctx, authorID, *input.Account)
@@ -157,7 +166,7 @@ func (s *Service) prepareCreate(ctx context.Context, input CreateInput) (NewTran
 	if err := s.accounts.CheckTransaction(ctx, authorID, accountID, at, nil); err != nil {
 		return NewTransaction{}, apperrors.Normalize(err)
 	}
-	return NewTransaction{Hash: hash, Amount: input.Amount, TransactionDate: at, Description: input.Description, Notes: input.Notes, CategoryID: categoryID, HouseholdID: input.HouseholdID, AccountID: accountID, AuthorID: authorID}, nil
+	return NewTransaction{Hash: hash, Amount: input.Amount, TransactionDate: at, BudgetMonth: month, Description: input.Description, Notes: input.Notes, CategoryID: categoryID, HouseholdID: input.HouseholdID, AccountID: accountID, AuthorID: authorID}, nil
 }
 
 func (s *Service) prepareUpdate(ctx context.Context, input UpdateInput) (Mutation, error) {
@@ -172,6 +181,16 @@ func (s *Service) prepareUpdate(ctx context.Context, input UpdateInput) (Mutatio
 	}
 	if input.TransactionDate != nil && input.TransactionDate.IsZero() {
 		return Mutation{}, apperrors.Validation("transaction date is required")
+	}
+	if input.BudgetMonth.Present() {
+		mutation.BudgetMonth = patch.Clear[appcash.Date]()
+		if value := input.BudgetMonth.Value(); value != nil {
+			month, err := budgetMonth(*value)
+			if err != nil {
+				return Mutation{}, err
+			}
+			mutation.BudgetMonth = patch.Set(month)
+		}
 	}
 	if input.Category.Present() {
 		selector := input.Category.Value()
@@ -196,13 +215,14 @@ func (s *Service) prepareUpdate(ctx context.Context, input UpdateInput) (Mutatio
 		}
 		mutation.AuthorID = &authorID
 	}
-	return mutation, s.checkAccount(ctx, input, &mutation)
+	return mutation, s.checkMerged(ctx, input, &mutation)
 }
 
-// checkAccount checks an update that moves a transaction between accounts, days
-// or people. Any other edit leaves the account alone.
-func (s *Service) checkAccount(ctx context.Context, input UpdateInput, mutation *Mutation) error {
-	if !input.Account.Present() && mutation.AuthorID == nil && mutation.TransactionDate == nil {
+// checkMerged checks an update that moves a transaction between accounts, days,
+// months or people against what is stored. Any other edit needs no check.
+func (s *Service) checkMerged(ctx context.Context, input UpdateInput, mutation *Mutation) error {
+	moved := input.Account.Present() || mutation.AuthorID != nil || mutation.TransactionDate != nil
+	if !moved && mutation.BudgetMonth.Value() == nil {
 		return nil
 	}
 	existing, err := s.repo.Get(ctx, input.ID, true)
@@ -224,7 +244,28 @@ func (s *Service) checkAccount(ctx context.Context, input UpdateInput, mutation 
 		}
 	}
 	merged := mutation.Apply(existing)
+	if err := checkBudgetMonth(merged.BudgetMonth, merged.TransactionDate); err != nil || !moved {
+		return err
+	}
 	return apperrors.Normalize(s.accounts.CheckTransaction(ctx, authorID, merged.AccountID, merged.TransactionDate, existing.AccountID))
+}
+
+func budgetMonth(value string) (appcash.Date, error) {
+	month, ok := appcash.ParseMonth(value)
+	if !ok {
+		return "", apperrors.Validation("budget month is a month like 2027-03")
+	}
+	return month, nil
+}
+
+// checkBudgetMonth refuses a month more than a year from the date: a mistyped
+// year would hide the spending in a budget nobody looks at.
+func checkBudgetMonth(month appcash.Date, at time.Time) error {
+	paid := appcash.DateOf(at).MonthStart()
+	if month != "" && (month < paid.AddMonths(-12) || month > paid.AddMonths(12)) {
+		return apperrors.Validation(fmt.Sprintf("budget month %s is more than a year from the transaction date %s", month[:7], appcash.DateOf(at)))
+	}
+	return nil
 }
 
 // storedDate moves a date without a time, sent as midnight UTC, to noon Toronto:

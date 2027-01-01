@@ -121,7 +121,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 		t.Fatalf("midnight row moved to %s", moved.UTC())
 	}
 	for budget, want := range map[int64]string{november: "9.99", december: "1.00"} {
-		lines, err := sqlc.New(tx).ListBudgetReportLines(ctx, budget)
+		lines, err := sqlc.New(tx).ListBudgetReportLines(ctx, sqlc.ListBudgetReportLinesParams{BudgetID: budget, BillsIn: []int64{}, BillsOut: []int64{}})
 		ok(err)
 		value, err := lines[0].ActualAmount.Value()
 		ok(err)

@@ -196,6 +196,8 @@ func (s Scenario) Truth() Figures {
 			counts := MonthStart(DayOf(e.At))
 			if e.Kind == CostPaid {
 				counts = s.Cost(e.Cost).BudgetMonth(e.Due) // whatever day it was paid
+			} else if !e.For.IsZero() {
+				counts = e.For
 			}
 			if (e.Kind == Spend || e.Kind == CostPaid) && e.Account != Savings && e.Category == l.Category && counts.Equal(month) {
 				left -= e.Cents
@@ -233,6 +235,11 @@ func (s Scenario) Truth() Figures {
 				for _, c := range s.Config.Costs {
 					if !c.Repeats() && c.Category == l.Category && c.BudgetMonth(c.FirstDue).Equal(m) && !c.skips(c.FirstDue) {
 						planned -= c.Cents
+					}
+				}
+				for _, e := range s.Happened() {
+					if e.Kind == Spend && e.Category == l.Category && e.For.Equal(m) {
+						planned -= e.Cents // bought already
 					}
 				}
 				total += max(0, planned)
