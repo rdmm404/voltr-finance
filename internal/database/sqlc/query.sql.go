@@ -716,7 +716,7 @@ func (q *Queries) GetBudgetLineById(ctx context.Context, id int64) (BudgetLine, 
 }
 
 const getCashSettings = `-- name: GetCashSettings :one
-SELECT user_id, cushion, horizon_days, max_age_days, check_days, save_from_months, save_min_amount, created_at, updated_at FROM cash_settings WHERE user_id = $1::BIGINT
+SELECT user_id, cushion_amount, upcoming_costs_days, transactions_stale_after_days, bank_check_every_days, auto_save_min_interval_months, auto_save_min_amount, created_at, updated_at FROM cash_settings WHERE user_id = $1::BIGINT
 `
 
 func (q *Queries) GetCashSettings(ctx context.Context, userID int64) (CashSetting, error) {
@@ -724,12 +724,12 @@ func (q *Queries) GetCashSettings(ctx context.Context, userID int64) (CashSettin
 	var i CashSetting
 	err := row.Scan(
 		&i.UserID,
-		&i.Cushion,
-		&i.HorizonDays,
-		&i.MaxAgeDays,
-		&i.CheckDays,
-		&i.SaveFromMonths,
-		&i.SaveMinAmount,
+		&i.CushionAmount,
+		&i.UpcomingCostsDays,
+		&i.TransactionsStaleAfterDays,
+		&i.BankCheckEveryDays,
+		&i.AutoSaveMinIntervalMonths,
+		&i.AutoSaveMinAmount,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -3448,33 +3448,33 @@ func (q *Queries) SaveAccountAdjustment(ctx context.Context, arg SaveAccountAdju
 }
 
 const saveCashSettings = `-- name: SaveCashSettings :exec
-INSERT INTO cash_settings (user_id, cushion, horizon_days, max_age_days, check_days, save_from_months, save_min_amount)
+INSERT INTO cash_settings (user_id, cushion_amount, upcoming_costs_days, transactions_stale_after_days, bank_check_every_days, auto_save_min_interval_months, auto_save_min_amount)
 VALUES ($1::BIGINT, $2::NUMERIC, $3::INTEGER, $4::INTEGER,
     $5::INTEGER, $6::INTEGER, $7::NUMERIC)
 ON CONFLICT (user_id) DO UPDATE
-SET cushion = EXCLUDED.cushion, horizon_days = EXCLUDED.horizon_days, max_age_days = EXCLUDED.max_age_days,
-    check_days = EXCLUDED.check_days, save_from_months = EXCLUDED.save_from_months, save_min_amount = EXCLUDED.save_min_amount, updated_at = CURRENT_TIMESTAMP
+SET cushion_amount = EXCLUDED.cushion_amount, upcoming_costs_days = EXCLUDED.upcoming_costs_days, transactions_stale_after_days = EXCLUDED.transactions_stale_after_days,
+    bank_check_every_days = EXCLUDED.bank_check_every_days, auto_save_min_interval_months = EXCLUDED.auto_save_min_interval_months, auto_save_min_amount = EXCLUDED.auto_save_min_amount, updated_at = CURRENT_TIMESTAMP
 `
 
 type SaveCashSettingsParams struct {
-	UserID         int64          `json:"userId"`
-	Cushion        pgtype.Numeric `json:"cushion"`
-	HorizonDays    int32          `json:"horizonDays"`
-	MaxAgeDays     int32          `json:"maxAgeDays"`
-	CheckDays      int32          `json:"checkDays"`
-	SaveFromMonths int32          `json:"saveFromMonths"`
-	SaveMinAmount  pgtype.Numeric `json:"saveMinAmount"`
+	UserID                     int64          `json:"userId"`
+	CushionAmount              pgtype.Numeric `json:"cushionAmount"`
+	UpcomingCostsDays          int32          `json:"upcomingCostsDays"`
+	TransactionsStaleAfterDays int32          `json:"transactionsStaleAfterDays"`
+	BankCheckEveryDays         int32          `json:"bankCheckEveryDays"`
+	AutoSaveMinIntervalMonths  int32          `json:"autoSaveMinIntervalMonths"`
+	AutoSaveMinAmount          pgtype.Numeric `json:"autoSaveMinAmount"`
 }
 
 func (q *Queries) SaveCashSettings(ctx context.Context, arg SaveCashSettingsParams) error {
 	_, err := q.db.Exec(ctx, saveCashSettings,
 		arg.UserID,
-		arg.Cushion,
-		arg.HorizonDays,
-		arg.MaxAgeDays,
-		arg.CheckDays,
-		arg.SaveFromMonths,
-		arg.SaveMinAmount,
+		arg.CushionAmount,
+		arg.UpcomingCostsDays,
+		arg.TransactionsStaleAfterDays,
+		arg.BankCheckEveryDays,
+		arg.AutoSaveMinIntervalMonths,
+		arg.AutoSaveMinAmount,
 	)
 	return err
 }

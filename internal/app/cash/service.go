@@ -820,11 +820,11 @@ func (s *Service) ChangeSettings(ctx context.Context, userID int64, change func(
 }
 
 func validSettings(settings Settings) error {
-	if settings.CushionCents < 0 || settings.HorizonDays < 0 || settings.HorizonDays > 366 || settings.MaxAgeDays < 0 {
-		return apperrors.Validation("cushion and ages must not be negative, and the horizon is at most 366 days")
+	if settings.CushionCents < 0 || settings.UpcomingCostsDays < 0 || settings.UpcomingCostsDays > 366 || settings.TransactionsStaleAfterDays < 0 {
+		return apperrors.Validation("the cushion and the days must not be negative, and upcoming costs are at most 366 days ahead")
 	}
-	if settings.CheckDays < 1 || settings.SaveFromMonths < 1 || settings.SaveFromMonths > 120 || settings.SaveMinCents < 0 {
-		return apperrors.Validation("days between checks is at least 1, saving starts at 1 to 120 months, and its smallest amount is not negative")
+	if settings.BankCheckEveryDays < 1 || settings.AutoSaveMinIntervalMonths < 1 || settings.AutoSaveMinIntervalMonths > 120 || settings.AutoSaveMinCents < 0 {
+		return apperrors.Validation("bank checks are at least 1 day apart, automatic saving is for bills 1 to 120 months apart, and its smallest amount is not negative")
 	}
 	return nil
 }

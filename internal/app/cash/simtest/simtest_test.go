@@ -8,7 +8,7 @@ import (
 // The simulator must agree with the proposal's worked example before it judges
 // anything.
 func TestTruthOfTheBaseCase(t *testing.T) {
-	cfg := Config{Opened: At(Day(2026, 12, 20), 12), Cushion: 150000, HorizonDays: 14,
+	cfg := Config{Opened: At(Day(2026, 12, 20), 12), Cushion: 150000, UpcomingCostsDays: 14,
 		Opening:     map[string]int64{Chequing: 500000, CardA: 50000, CardB: 30000},
 		PaymentDays: map[string]int{CardA: 31, CardB: 31},
 		PayAnchor:   Day(2026, 12, 25), PayEvery: 14, PayCents: 250000,

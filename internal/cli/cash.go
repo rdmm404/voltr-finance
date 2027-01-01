@@ -114,12 +114,12 @@ func (c *CashSettingsShowCmd) Run(ctx *runContext) error {
 
 type CashSettingsSetCmd struct {
 	userFlag
-	Cushion        *string `help:"Money never counted as free, like 500.00."`
-	HorizonDays    *int    `help:"Days ahead whose costs are subtracted (at least to month end)."`
-	MaxAgeDays     *int    `help:"How many days behind the logged transactions may be. Default 3."`
-	CheckDays      *int    `help:"Days between bank checks of chequing and cards. Default 14."`
-	SaveFromMonths *int    `help:"Save up for bills due every N months or more. Default 3."`
-	SaveMinAmount  *string `help:"Save up only for costs and bills of this amount or more. Default 100."`
+	CushionAmount              *string `help:"Money never counted as free, like 500.00."`
+	UpcomingCostsDays          *int    `help:"Days ahead whose costs are subtracted (at least to month end)."`
+	TransactionsStaleAfterDays *int    `help:"How many days behind the logged transactions may be. Default 3."`
+	BankCheckEveryDays         *int    `help:"Days between bank checks of chequing and cards. Default 14."`
+	AutoSaveMinIntervalMonths  *int    `help:"Save up for bills due every N months or more. Default 3."`
+	AutoSaveMinAmount          *string `help:"Save up only for costs and bills of this amount or more. Default 100."`
 }
 
 func (c *CashSettingsSetCmd) Run(ctx *runContext) error {
@@ -128,8 +128,8 @@ func (c *CashSettingsSetCmd) Run(ctx *runContext) error {
 		return err
 	}
 	settings, err := ctx.cash.UpdateCashSettings(ctx.Context, api.UpdateCashSettingsRequest{
-		UserID: userID, Cushion: c.Cushion, HorizonDays: c.HorizonDays, MaxAgeDays: c.MaxAgeDays,
-		CheckDays: c.CheckDays, SaveFromMonths: c.SaveFromMonths, SaveMinAmount: c.SaveMinAmount,
+		UserID: userID, CushionAmount: c.CushionAmount, UpcomingCostsDays: c.UpcomingCostsDays, TransactionsStaleAfterDays: c.TransactionsStaleAfterDays,
+		BankCheckEveryDays: c.BankCheckEveryDays, AutoSaveMinIntervalMonths: c.AutoSaveMinIntervalMonths, AutoSaveMinAmount: c.AutoSaveMinAmount,
 	})
 	return render(ctx, settings, err)
 }

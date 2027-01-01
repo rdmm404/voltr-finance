@@ -128,20 +128,20 @@ func (c Cost) when(due time.Time) time.Time {
 }
 
 type Config struct {
-	Opened      time.Time        // the moment every account was opened
-	Opening     map[string]int64 // what each then held or owed
-	PaymentDays map[string]int   // of the cards the person has
-	Lines       []Line
-	Costs       []Cost
-	PayAnchor   time.Time
-	PayEvery    int // days; 0 is monthly on the anchor's day
-	PayCents    int64
-	Cushion     int64
-	HorizonDays int
-	Midnight    bool // a day alone is written as midnight instead of noon
-	NextBudget  bool // next month's budgets are made already
-	Pocket      bool // all of savings is in one pocket of it
-	RentByMonth bool // rent is logged under the 1st of the month it is for
+	Opened            time.Time        // the moment every account was opened
+	Opening           map[string]int64 // what each then held or owed
+	PaymentDays       map[string]int   // of the cards the person has
+	Lines             []Line
+	Costs             []Cost
+	PayAnchor         time.Time
+	PayEvery          int // days; 0 is monthly on the anchor's day
+	PayCents          int64
+	Cushion           int64
+	UpcomingCostsDays int
+	Midnight          bool // a day alone is written as midnight instead of noon
+	NextBudget        bool // next month's budgets are made already
+	Pocket            bool // all of savings is in one pocket of it
+	RentByMonth       bool // rent is logged under the 1st of the month it is for
 }
 
 type Kind string
@@ -193,7 +193,7 @@ type Scenario struct {
 func (s Scenario) Today() time.Time { return DayOf(s.Now) }
 
 func (s Scenario) Horizon() time.Time {
-	h := s.Today().AddDate(0, 0, s.Config.HorizonDays)
+	h := s.Today().AddDate(0, 0, s.Config.UpcomingCostsDays)
 	if end := MonthEnd(s.Today()); end.After(h) {
 		return end
 	}
@@ -303,7 +303,7 @@ func (e Event) String() string {
 func (s Scenario) String() string {
 	var b strings.Builder
 	cfg := s.Config
-	fmt.Fprintf(&b, "faults %v, asked %s, horizon %d, cushion %s, midnight %t, next budget %t\n", s.Faults, stamp(s.Now), cfg.HorizonDays, dollars(cfg.Cushion), cfg.Midnight, cfg.NextBudget)
+	fmt.Fprintf(&b, "faults %v, asked %s, horizon %d, cushion %s, midnight %t, next budget %t\n", s.Faults, stamp(s.Now), cfg.UpcomingCostsDays, dollars(cfg.Cushion), cfg.Midnight, cfg.NextBudget)
 	fmt.Fprintf(&b, "opened %s with %v (cents), card payment days %v\n", stamp(cfg.Opened), cfg.Opening, cfg.PaymentDays)
 	for _, l := range cfg.Lines {
 		fmt.Fprintf(&b, "line %s %s by hand\n", categoryNames[l.Category], dollars(l.Hand))

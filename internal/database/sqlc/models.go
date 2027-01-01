@@ -96,15 +96,15 @@ type BudgetLineCategory struct {
 }
 
 type CashSetting struct {
-	UserID         int64              `json:"userId"`
-	Cushion        pgtype.Numeric     `json:"cushion"`
-	HorizonDays    int32              `json:"horizonDays"`
-	MaxAgeDays     int32              `json:"maxAgeDays"`
-	CheckDays      int32              `json:"checkDays"`
-	SaveFromMonths int32              `json:"saveFromMonths"`
-	SaveMinAmount  pgtype.Numeric     `json:"saveMinAmount"`
-	CreatedAt      pgtype.Timestamptz `json:"createdAt"`
-	UpdatedAt      pgtype.Timestamptz `json:"updatedAt"`
+	UserID                     int64              `json:"userId"`
+	CushionAmount              pgtype.Numeric     `json:"cushionAmount"`
+	UpcomingCostsDays          int32              `json:"upcomingCostsDays"`
+	TransactionsStaleAfterDays int32              `json:"transactionsStaleAfterDays"`
+	BankCheckEveryDays         int32              `json:"bankCheckEveryDays"`
+	AutoSaveMinIntervalMonths  int32              `json:"autoSaveMinIntervalMonths"`
+	AutoSaveMinAmount          pgtype.Numeric     `json:"autoSaveMinAmount"`
+	CreatedAt                  pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt                  pgtype.Timestamptz `json:"updatedAt"`
 }
 
 type Category struct {

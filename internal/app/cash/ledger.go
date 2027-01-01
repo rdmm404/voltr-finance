@@ -280,7 +280,7 @@ func (c *calculation) balance(a *AccountState) {
 		return
 	}
 	a.LastCheck = last
-	a.CheckDueOn = DateOf(last.AsOf).AddDays(c.in.Settings.CheckDays)
+	a.CheckDueOn = DateOf(last.AsOf).AddDays(c.in.Settings.BankCheckEveryDays)
 	total := opening.AmountCents
 	atCheck := opening.AmountCents
 	for _, r := range a.Readings {

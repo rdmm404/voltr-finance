@@ -21,7 +21,7 @@ func (s Settings) Saves(cost PlannedCost, cents int64) bool {
 	if cost.SaveFrom != "" || (cost.PocketID != nil && (!cost.Repeats() || cost.Every.months() > 1)) {
 		return true
 	}
-	return cents >= s.SaveMinCents && (!cost.Repeats() || cost.Every.rarerThan(s.SaveFromMonths))
+	return cents >= s.AutoSaveMinCents && (!cost.Repeats() || cost.Every.rarerThan(s.AutoSaveMinIntervalMonths))
 }
 
 func monthsBetween(from, to Date) int {

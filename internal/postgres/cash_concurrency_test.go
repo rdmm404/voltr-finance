@@ -115,16 +115,16 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 		horizon, age := 10+i, i
 		both(
 			func() error {
-				_, err := service.ChangeSettings(ctx, userID, func(s *appcash.Settings) { s.HorizonDays = horizon })
+				_, err := service.ChangeSettings(ctx, userID, func(s *appcash.Settings) { s.UpcomingCostsDays = horizon })
 				return err
 			},
 			func() error {
-				_, err := service.ChangeSettings(ctx, userID, func(s *appcash.Settings) { s.MaxAgeDays = age })
+				_, err := service.ChangeSettings(ctx, userID, func(s *appcash.Settings) { s.TransactionsStaleAfterDays = age })
 				return err
 			})
 		settings, err := service.Settings(ctx, userID)
 		ok(err)
-		if settings.HorizonDays != horizon || settings.MaxAgeDays != age {
+		if settings.UpcomingCostsDays != horizon || settings.TransactionsStaleAfterDays != age {
 			t.Fatalf("round %d lost a setting: %+v", i, settings)
 		}
 	}

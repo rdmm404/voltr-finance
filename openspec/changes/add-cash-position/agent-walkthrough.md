@@ -14,7 +14,7 @@ voltr-finance pay load --input payroll-dates.csv        # the real dates, when p
 voltr-finance recurring suggest                        # bills it finds, with the command that adds each
 voltr-finance recurring add Rent --amount 1500.00 --due 2026-12-31 --category rent --household-id 1 \
   --next-month-budget --already-in-budget              # leaves on the 31st, belongs to next month
-voltr-finance cash settings set --cushion 500.00
+voltr-finance cash settings set --cushion-amount 500.00
 ```
 
 ## "Can I afford a $90 dinner?"

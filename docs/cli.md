@@ -424,8 +424,9 @@ else `defaults.householdIds`. Without one, no household budget is counted.
 $VOLTR cash position --format text
 $VOLTR cash reviewed --through 2026-05-09
 $VOLTR cash settings
-$VOLTR cash settings set --cushion 500.00 --horizon-days 14 --max-age-days 3
-$VOLTR cash settings set --check-days 14 --save-from-months 3 --save-min-amount 100
+$VOLTR cash settings set --cushion-amount 500.00 --upcoming-costs-days 14
+$VOLTR cash settings set --transactions-stale-after-days 3 --bank-check-every-days 14
+$VOLTR cash settings set --auto-save-min-interval-months 3 --auto-save-min-amount 100
 ```
 
 `cash position` returns JSON without the projected days (only
@@ -447,7 +448,8 @@ lowestPoint    = lowest projected chequing over 42 days, from the next card
 freeToSpend    = the smaller of thisMonth and lowestPoint
 ```
 
-An overspent line counts as zero. Pay after month end is shown and is only in the
+The horizon is the end of the month, or `upcoming-costs-days` from today if that's
+later. An overspent line counts as zero. Pay after month end is shown and is only in the
 projection. `limit` has both figures, which one won (`by`) and its `date`.
 
 `chequingBreakdown` lists where the money in chequing is going: each card, bills
@@ -458,10 +460,10 @@ money for a cost in the account that pays it, or bring it back when chequing or 
 card paid instead, each with the command that logs it in `run`.
 
 `cash reviewed --through` says that every transaction up to and including that
-day is entered; the position asks again after `max-age-days`.
+day is entered; the position asks again after `transactions-stale-after-days`.
 
 These block the results: `no_chequing_account`, `missing_balance`, `check_due`
-(no bank check in `check-days` on chequing or a card), `confirm_pay`,
+(no bank check in `bank-check-every-days` on chequing or a card), `confirm_pay`,
 `confirm_payment`, `missing_budget` and `transactions_incomplete`.
 
 A warning leaves the figures in place. Those that a command can settle carry a
@@ -674,8 +676,8 @@ line set by hand, so the total stays; the payment then has to be in this month's
 budget. `recurring price` keeps the old price for earlier due dates and cannot
 start before this month. A charge at another price is only pointed out.
 
-A payment due every `save-from-months` months or less often, of `save-min-amount`
-or more, is saved for a part each month. See Saving ahead.
+A payment due every `auto-save-min-interval-months` months or less often, of
+`auto-save-min-amount` or more, is saved for a part each month. See Saving ahead.
 
 `recurring suggest` looks for charges with the same name, steady gaps and about
 the same amount, and gives the command that adds each in `add`. It adds nothing.

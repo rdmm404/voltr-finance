@@ -6,25 +6,25 @@ import "time"
 // instants are RFC3339. Records are selected by name.
 
 type CashSettings struct {
-	Cushion     string `json:"cushion"`
-	HorizonDays int    `json:"horizonDays"`
-	MaxAgeDays  int    `json:"maxAgeDays"` // of logged transactions
-	CheckDays   int    `json:"checkDays"`  // between bank checks
-	// SaveFromMonths is how rare a payment must be to be saved for.
-	SaveFromMonths int `json:"saveFromMonths"`
-	// SaveMinAmount is the smallest payment that is saved for unasked.
-	SaveMinAmount string `json:"saveMinAmount"`
+	CushionAmount              string `json:"cushionAmount"`
+	UpcomingCostsDays          int    `json:"upcomingCostsDays"`
+	TransactionsStaleAfterDays int    `json:"transactionsStaleAfterDays"`
+	BankCheckEveryDays         int    `json:"bankCheckEveryDays"`
+	// AutoSaveMinIntervalMonths is how rare a payment must be to be saved for.
+	AutoSaveMinIntervalMonths int `json:"autoSaveMinIntervalMonths"`
+	// AutoSaveMinAmount is the smallest payment that is saved for unasked.
+	AutoSaveMinAmount string `json:"autoSaveMinAmount"`
 }
 
 // UpdateCashSettingsRequest changes only the fields that are present.
 type UpdateCashSettingsRequest struct {
-	UserID         int64   `json:"userId"`
-	Cushion        *string `json:"cushion,omitempty"`
-	HorizonDays    *int    `json:"horizonDays,omitempty"`
-	MaxAgeDays     *int    `json:"maxAgeDays,omitempty"`
-	CheckDays      *int    `json:"checkDays,omitempty"`
-	SaveFromMonths *int    `json:"saveFromMonths,omitempty"`
-	SaveMinAmount  *string `json:"saveMinAmount,omitempty"`
+	UserID                     int64   `json:"userId"`
+	CushionAmount              *string `json:"cushionAmount,omitempty"`
+	UpcomingCostsDays          *int    `json:"upcomingCostsDays,omitempty"`
+	TransactionsStaleAfterDays *int    `json:"transactionsStaleAfterDays,omitempty"`
+	BankCheckEveryDays         *int    `json:"bankCheckEveryDays,omitempty"`
+	AutoSaveMinIntervalMonths  *int    `json:"autoSaveMinIntervalMonths,omitempty"`
+	AutoSaveMinAmount          *string `json:"autoSaveMinAmount,omitempty"`
 }
 
 type SetCheckpointRequest struct {

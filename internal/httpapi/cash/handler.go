@@ -185,8 +185,8 @@ func requiredDate(field, value string) (appcash.Date, error) {
 
 func settings(item appcash.Settings) api.CashSettings {
 	return api.CashSettings{
-		Cushion: money(item.CushionCents), HorizonDays: item.HorizonDays, MaxAgeDays: item.MaxAgeDays,
-		CheckDays: item.CheckDays, SaveFromMonths: item.SaveFromMonths, SaveMinAmount: money(item.SaveMinCents),
+		CushionAmount: money(item.CushionCents), UpcomingCostsDays: item.UpcomingCostsDays, TransactionsStaleAfterDays: item.TransactionsStaleAfterDays,
+		BankCheckEveryDays: item.BankCheckEveryDays, AutoSaveMinIntervalMonths: item.AutoSaveMinIntervalMonths, AutoSaveMinAmount: money(item.AutoSaveMinCents),
 	}
 }
 
@@ -210,40 +210,40 @@ func (h *Handler) updateSettings(w http.ResponseWriter, request *http.Request) {
 
 func (h *Handler) saveSettings(ctx context.Context, body api.UpdateCashSettingsRequest) (appcash.Settings, error) {
 	if body == (api.UpdateCashSettingsRequest{UserID: body.UserID}) {
-		return appcash.Settings{}, apperrors.Validation("give at least one of cushion, horizonDays, maxAgeDays, checkDays, saveFromMonths or saveMinAmount")
+		return appcash.Settings{}, apperrors.Validation("give at least one of cushionAmount, upcomingCostsDays, transactionsStaleAfterDays, bankCheckEveryDays, autoSaveMinIntervalMonths or autoSaveMinAmount")
 	}
 	var cushion int64
-	if body.Cushion != nil {
+	if body.CushionAmount != nil {
 		var err error
-		if cushion, err = parseMoney("cushion", *body.Cushion); err != nil {
+		if cushion, err = parseMoney("cushionAmount", *body.CushionAmount); err != nil {
 			return appcash.Settings{}, err
 		}
 	}
 	var least int64
-	if body.SaveMinAmount != nil {
+	if body.AutoSaveMinAmount != nil {
 		var err error
-		if least, err = parseMoney("saveMinAmount", *body.SaveMinAmount); err != nil {
+		if least, err = parseMoney("autoSaveMinAmount", *body.AutoSaveMinAmount); err != nil {
 			return appcash.Settings{}, err
 		}
 	}
 	return h.service.ChangeSettings(ctx, body.UserID, func(item *appcash.Settings) {
-		if body.Cushion != nil {
+		if body.CushionAmount != nil {
 			item.CushionCents = cushion
 		}
-		if body.HorizonDays != nil {
-			item.HorizonDays = *body.HorizonDays
+		if body.UpcomingCostsDays != nil {
+			item.UpcomingCostsDays = *body.UpcomingCostsDays
 		}
-		if body.MaxAgeDays != nil {
-			item.MaxAgeDays = *body.MaxAgeDays
+		if body.TransactionsStaleAfterDays != nil {
+			item.TransactionsStaleAfterDays = *body.TransactionsStaleAfterDays
 		}
-		if body.CheckDays != nil {
-			item.CheckDays = *body.CheckDays
+		if body.BankCheckEveryDays != nil {
+			item.BankCheckEveryDays = *body.BankCheckEveryDays
 		}
-		if body.SaveFromMonths != nil {
-			item.SaveFromMonths = *body.SaveFromMonths
+		if body.AutoSaveMinIntervalMonths != nil {
+			item.AutoSaveMinIntervalMonths = *body.AutoSaveMinIntervalMonths
 		}
-		if body.SaveMinAmount != nil {
-			item.SaveMinCents = least
+		if body.AutoSaveMinAmount != nil {
+			item.AutoSaveMinCents = least
 		}
 	})
 }

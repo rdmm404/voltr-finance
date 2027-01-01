@@ -94,7 +94,7 @@ type movement struct {
 func newCalculation(in Snapshot, now time.Time) *calculation {
 	today := DateOf(now)
 	c := &calculation{in: in, now: now, today: today, monthEnd: today.MonthEnd(), pays: map[int64]*due{}, months: map[int64]Date{}, elsewhere: map[int64]bool{}}
-	c.horizon = max(c.monthEnd, today.AddDays(in.Settings.HorizonDays))
+	c.horizon = max(c.monthEnd, today.AddDays(in.Settings.UpcomingCostsDays))
 	c.until = max(c.horizon, today.AddDays(projectionDays-1))
 	c.p = Position{
 		Status: StatusOK, Reasons: []Notice{}, Warnings: []Notice{}, Today: today, Horizon: c.horizon,
@@ -154,7 +154,7 @@ func (c *calculation) accounts() {
 		}
 		day := DateOf(a.LastCheck.AsOf)
 		about.Date, about.Days = day, DaysBetween(day, c.today)
-		if about.Days > c.in.Settings.CheckDays {
+		if about.Days > c.in.Settings.BankCheckEveryDays {
 			if a.spends() {
 				about.Code = CodeCheckDue
 				c.need(about, "compare %s with the bank: the last check was on %s", a.Name, day)
@@ -263,7 +263,7 @@ func (c *calculation) checkpoint() {
 	switch {
 	case through == "":
 		c.need(Notice{Code: CodeTransactionsUnknown}, "enter your transactions and say which date they are complete through")
-	case DaysBetween(through, c.today) > c.in.Settings.MaxAgeDays:
+	case DaysBetween(through, c.today) > c.in.Settings.TransactionsStaleAfterDays:
 		c.need(Notice{Code: CodeTransactionsUnknown, Date: through, Days: DaysBetween(through, c.today)},
 			"transactions are complete only through %s: enter the rest and move that date", through)
 	}

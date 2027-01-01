@@ -271,19 +271,19 @@ type Occurrence struct {
 }
 
 type Settings struct {
-	CushionCents int64 `json:"cushionCents"`
-	HorizonDays  int   `json:"horizonDays"`
-	MaxAgeDays   int   `json:"maxAgeDays"` // of logged transactions
-	CheckDays    int   `json:"checkDays"`  // between bank checks
-	// SaveFromMonths is how rare a payment must be to be saved for.
-	SaveFromMonths int `json:"saveFromMonths"`
-	// SaveMinCents is the smallest payment that is saved for unasked.
-	SaveMinCents int64 `json:"saveMinCents"`
+	CushionCents               int64 `json:"cushionCents"`
+	UpcomingCostsDays          int   `json:"upcomingCostsDays"`
+	TransactionsStaleAfterDays int   `json:"transactionsStaleAfterDays"`
+	BankCheckEveryDays         int   `json:"bankCheckEveryDays"`
+	// AutoSaveMinIntervalMonths is how rare a payment must be to be saved for.
+	AutoSaveMinIntervalMonths int `json:"autoSaveMinIntervalMonths"`
+	// AutoSaveMinCents is the smallest payment that is saved for unasked.
+	AutoSaveMinCents int64 `json:"autoSaveMinCents"`
 }
 
 // DefaultSettings applies until the user saves their own.
 func DefaultSettings() Settings {
-	return Settings{HorizonDays: 14, MaxAgeDays: 3, CheckDays: 14, SaveFromMonths: 3, SaveMinCents: 100_00}
+	return Settings{UpcomingCostsDays: 14, TransactionsStaleAfterDays: 3, BankCheckEveryDays: 14, AutoSaveMinIntervalMonths: 3, AutoSaveMinCents: 100_00}
 }
 
 // Budget is one owner's budget for the current month. Missing is set when an

@@ -190,7 +190,7 @@ func TestSavingInPockets(t *testing.T) {
 		patched("/v1/cash/costs", `{"userId":1,"cost":"trip","clearSaveUp":true,"saveFrom":"2026-07"}`, 200, `"saveFrom":"2026-07"`),
 		// Small ones are saved for only when asked.
 		post("/v1/cash/costs", `{"userId":1,"name":"Gift","amount":"99.99","firstDueOn":"2026-11-20"}`, 201, `"firstDueOn":"2026-11-20","every":null,"budgetMonthOffset":0`),
-		patched("/v1/cash/settings", `{"userId":1,"saveMinAmount":"50"}`, 200, `"saveMinAmount":"50.00"`),
+		patched("/v1/cash/settings", `{"userId":1,"autoSaveMinAmount":"50"}`, 200, `"autoSaveMinAmount":"50.00"`),
 		get("/v1/cash/costs?userId=1", 200, `"name":"Gift","kind":"one_off","amount":"99.99","firstDueOn":"2026-11-20","every":null,"pocket":"Gift"`),
 		post("/v1/cash/costs/end", `{"userId":1,"cost":"gift","lastOn":"2026-03-01"}`, 200),
 		get("/v1/cash/accounts?userId=1", 200, `"name":"Gift","kind":"pocket","closedOn":"2026-03-10"`),
@@ -280,11 +280,11 @@ func TestPaysHaveThePositionsStateAndSkipThoseBeforeTheAnchor(t *testing.T) {
 
 func TestSettingsChangeOnlyWhatIsGiven(t *testing.T) {
 	run(t, router(),
-		patched("/v1/cash/settings", `{"userId":1,"cushion":"500"}`, 200, `{"cushion":"500.00","horizonDays":14,"maxAgeDays":3,"checkDays":14,"saveFromMonths":3,"saveMinAmount":"100.00"}`),
-		patched("/v1/cash/settings", `{"userId":1,"horizonDays":30}`, 200, `"cushion":"500.00","horizonDays":30`),
-		patched("/v1/cash/settings", `{"userId":1,"checkDays":7,"saveFromMonths":6}`, 200, `"horizonDays":30,"maxAgeDays":3,"checkDays":7,"saveFromMonths":6`),
+		patched("/v1/cash/settings", `{"userId":1,"cushionAmount":"500"}`, 200, `{"cushionAmount":"500.00","upcomingCostsDays":14,"transactionsStaleAfterDays":3,"bankCheckEveryDays":14,"autoSaveMinIntervalMonths":3,"autoSaveMinAmount":"100.00"}`),
+		patched("/v1/cash/settings", `{"userId":1,"upcomingCostsDays":30}`, 200, `"cushionAmount":"500.00","upcomingCostsDays":30`),
+		patched("/v1/cash/settings", `{"userId":1,"bankCheckEveryDays":7,"autoSaveMinIntervalMonths":6}`, 200, `"upcomingCostsDays":30,"transactionsStaleAfterDays":3,"bankCheckEveryDays":7,"autoSaveMinIntervalMonths":6`),
 		patched("/v1/cash/settings", `{"userId":1}`, 400, "at least one"),
-		get("/v1/cash/settings?userId=1", 200, `"horizonDays":30`),
+		get("/v1/cash/settings?userId=1", 200, `"upcomingCostsDays":30`),
 		post("/v1/cash/checkpoints", `{"userId":1,"completeThrough":"2026-03-09"}`, 201, `"completeThrough":"2026-03-09"`),
 		post("/v1/cash/checkpoints", `{"userId":1}`, 400, "completeThrough is required"),
 	)

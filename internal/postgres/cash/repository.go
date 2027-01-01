@@ -746,14 +746,14 @@ func (r *Repository) GetSettings(ctx context.Context, userID int64) (appcash.Set
 	}
 	var m postgres.Money
 	return appcash.Settings{
-		CushionCents: m.Cents(row.Cushion), SaveMinCents: m.Cents(row.SaveMinAmount), HorizonDays: int(row.HorizonDays), MaxAgeDays: int(row.MaxAgeDays),
-		CheckDays: int(row.CheckDays), SaveFromMonths: int(row.SaveFromMonths),
+		CushionCents: m.Cents(row.CushionAmount), AutoSaveMinCents: m.Cents(row.AutoSaveMinAmount), UpcomingCostsDays: int(row.UpcomingCostsDays), TransactionsStaleAfterDays: int(row.TransactionsStaleAfterDays),
+		BankCheckEveryDays: int(row.BankCheckEveryDays), AutoSaveMinIntervalMonths: int(row.AutoSaveMinIntervalMonths),
 	}, mapError(m.Err)
 }
 
 func (r *Repository) SaveSettings(ctx context.Context, userID int64, s appcash.Settings) error {
 	return mapError(r.queries().SaveCashSettings(ctx, sqlc.SaveCashSettingsParams{
-		UserID: userID, Cushion: postgres.Numeric(&s.CushionCents), HorizonDays: int32(s.HorizonDays), MaxAgeDays: int32(s.MaxAgeDays),
-		CheckDays: int32(s.CheckDays), SaveFromMonths: int32(s.SaveFromMonths), SaveMinAmount: postgres.Numeric(&s.SaveMinCents),
+		UserID: userID, CushionAmount: postgres.Numeric(&s.CushionCents), UpcomingCostsDays: int32(s.UpcomingCostsDays), TransactionsStaleAfterDays: int32(s.TransactionsStaleAfterDays),
+		BankCheckEveryDays: int32(s.BankCheckEveryDays), AutoSaveMinIntervalMonths: int32(s.AutoSaveMinIntervalMonths), AutoSaveMinAmount: postgres.Numeric(&s.AutoSaveMinCents),
 	}))
 }

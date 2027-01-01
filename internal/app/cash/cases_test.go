@@ -34,7 +34,7 @@ func base() *world {
 	w := &world{}
 	h := household
 	w.UserID = me
-	w.Settings = Settings{CushionCents: dollars(1500), HorizonDays: 14, MaxAgeDays: 3, CheckDays: 14, SaveFromMonths: 3}
+	w.Settings = Settings{CushionCents: dollars(1500), UpcomingCostsDays: 14, TransactionsStaleAfterDays: 3, BankCheckEveryDays: 14, AutoSaveMinIntervalMonths: 3}
 	w.CompleteThrough = "2026-12-20"
 	for _, a := range []Account{
 		{ID: chequingID, Name: "chequing", Kind: Chequing}, {ID: cardAID, Name: "card A", Kind: Card, PaymentDay: LastDay},
@@ -519,7 +519,7 @@ func TestCase09UnbudgetedCost(t *testing.T) {
 	})
 	t.Run("counted once it does", func(t *testing.T) {
 		w := cost()
-		w.Settings.HorizonDays = 30
+		w.Settings.UpcomingCostsDays = 30
 		wantOK(t, w.position("2026-12-22"), 6290, 4390)
 	})
 	byCard := func() (*world, int64) {
@@ -536,7 +536,7 @@ func TestCase09UnbudgetedCost(t *testing.T) {
 	})
 	t.Run("logged but not linked: errs low and says so", func(t *testing.T) {
 		w, _ := byCard()
-		w.Settings.HorizonDays = 30
+		w.Settings.UpcomingCostsDays = 30
 		p := w.position("2026-12-22")
 		wantOK(t, p, 5890, 3990)
 		wantNoWarning(t, p, CodeMayBePaid) // a month early
@@ -545,14 +545,14 @@ func TestCase09UnbudgetedCost(t *testing.T) {
 	})
 	t.Run("paid from savings", func(t *testing.T) {
 		w := cost()
-		w.Settings.HorizonDays = 30
+		w.Settings.UpcomingCostsDays = 30
 		w.paid(0, "2027-01-20", w.spend("2026-12-21", 400, shopping, nil))
 		w.on(savingsID)
 		wantOK(t, w.position("2026-12-22"), 6290, 4790)
 	})
 	t.Run("the payment deleted: owed again", func(t *testing.T) {
 		w := cost()
-		w.Settings.HorizonDays = 30
+		w.Settings.UpcomingCostsDays = 30
 		w.paid(0, "2027-01-20", 12345)
 		p := w.position("2026-12-22")
 		wantOK(t, p, 6290, 4390)

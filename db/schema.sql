@@ -308,20 +308,20 @@ ALTER TABLE transactions.budget_line ALTER COLUMN id ADD GENERATED ALWAYS AS IDE
 
 CREATE TABLE transactions.cash_settings (
     user_id bigint NOT NULL,
-    cushion numeric(12,2) DEFAULT 0 NOT NULL,
-    horizon_days integer DEFAULT 14 NOT NULL,
-    max_age_days integer DEFAULT 3 NOT NULL,
-    check_days integer DEFAULT 14 NOT NULL,
-    save_from_months integer DEFAULT 3 NOT NULL,
-    save_min_amount numeric(12,2) DEFAULT 100 NOT NULL,
+    cushion_amount numeric(12,2) DEFAULT 0 NOT NULL,
+    upcoming_costs_days integer DEFAULT 14 NOT NULL,
+    transactions_stale_after_days integer DEFAULT 3 NOT NULL,
+    bank_check_every_days integer DEFAULT 14 NOT NULL,
+    auto_save_min_interval_months integer DEFAULT 3 NOT NULL,
+    auto_save_min_amount numeric(12,2) DEFAULT 100 NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT cash_settings_check_days_check CHECK ((check_days >= 1)),
-    CONSTRAINT cash_settings_cushion_check CHECK ((cushion >= (0)::numeric)),
-    CONSTRAINT cash_settings_horizon_days_check CHECK (((horizon_days >= 0) AND (horizon_days <= 366))),
-    CONSTRAINT cash_settings_max_age_days_check CHECK ((max_age_days >= 0)),
-    CONSTRAINT cash_settings_save_from_months_check CHECK (((save_from_months >= 1) AND (save_from_months <= 120))),
-    CONSTRAINT cash_settings_save_min_amount_check CHECK ((save_min_amount >= (0)::numeric))
+    CONSTRAINT cash_settings_auto_save_min_amount_check CHECK ((auto_save_min_amount >= (0)::numeric)),
+    CONSTRAINT cash_settings_auto_save_min_interval_months_check CHECK (((auto_save_min_interval_months >= 1) AND (auto_save_min_interval_months <= 120))),
+    CONSTRAINT cash_settings_bank_check_every_days_check CHECK ((bank_check_every_days >= 1)),
+    CONSTRAINT cash_settings_cushion_amount_check CHECK ((cushion_amount >= (0)::numeric)),
+    CONSTRAINT cash_settings_transactions_stale_after_days_check CHECK ((transactions_stale_after_days >= 0)),
+    CONSTRAINT cash_settings_upcoming_costs_days_check CHECK (((upcoming_costs_days >= 0) AND (upcoming_costs_days <= 366)))
 );
 
 

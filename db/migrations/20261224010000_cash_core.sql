@@ -250,12 +250,12 @@ CREATE TABLE planned_cost_unlinked (
 
 CREATE TABLE cash_settings (
     user_id BIGINT PRIMARY KEY REFERENCES users(id),
-    cushion NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (cushion >= 0),
-    horizon_days INTEGER NOT NULL DEFAULT 14 CHECK (horizon_days BETWEEN 0 AND 366),
-    max_age_days INTEGER NOT NULL DEFAULT 3 CHECK (max_age_days >= 0), -- of logged transactions
-    check_days INTEGER NOT NULL DEFAULT 14 CHECK (check_days >= 1), -- between bank checks
-    save_from_months INTEGER NOT NULL DEFAULT 3 CHECK (save_from_months BETWEEN 1 AND 120), -- bills this rare are saved for
-    save_min_amount NUMERIC(12, 2) NOT NULL DEFAULT 100 CHECK (save_min_amount >= 0), -- and only from this amount on
+    cushion_amount NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (cushion_amount >= 0),
+    upcoming_costs_days INTEGER NOT NULL DEFAULT 14 CHECK (upcoming_costs_days BETWEEN 0 AND 366),
+    transactions_stale_after_days INTEGER NOT NULL DEFAULT 3 CHECK (transactions_stale_after_days >= 0),
+    bank_check_every_days INTEGER NOT NULL DEFAULT 14 CHECK (bank_check_every_days >= 1),
+    auto_save_min_interval_months INTEGER NOT NULL DEFAULT 3 CHECK (auto_save_min_interval_months BETWEEN 1 AND 120), -- bills this rare are saved for
+    auto_save_min_amount NUMERIC(12, 2) NOT NULL DEFAULT 100 CHECK (auto_save_min_amount >= 0), -- and only from this amount on
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

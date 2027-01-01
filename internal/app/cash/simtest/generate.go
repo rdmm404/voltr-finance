@@ -37,7 +37,7 @@ func Generate(seed uint64) Scenario {
 	s.Now = At(last, 8+g.IntN(15))
 	cfg := &s.Config
 	*cfg = Config{Opened: At(start, 6+g.IntN(14)), Opening: map[string]int64{Chequing: g.money(2000, 9000), Savings: g.money(0, 9000)},
-		PaymentDays: map[string]int{}, Cushion: g.money(0, 15) * 100, HorizonDays: []int{0, 14, 14, 30}[g.IntN(4)],
+		PaymentDays: map[string]int{}, Cushion: g.money(0, 15) * 100, UpcomingCostsDays: []int{0, 14, 14, 30}[g.IntN(4)],
 		PayAnchor: start.AddDate(0, 0, g.IntN(14)), PayEvery: []int{14, 14, 7, 0}[g.IntN(4)], PayCents: g.money(1500, 3000),
 		Midnight: g.chance(.5), NextBudget: g.chance(.5), RentByMonth: g.chance(.5),
 		Lines: []Line{{Rent, true, 0}, {Food, true, g.money(300, 800)}, {Bills, true, g.money(0, 150)}, {Fun, false, g.money(50, 400)}}}
@@ -316,7 +316,7 @@ func Shrink(s Scenario, fails func(Scenario) bool) Scenario {
 	}
 	try(func(c *Config) { c.Midnight = false })
 	try(func(c *Config) { c.Pocket = false })
-	try(func(c *Config) { c.HorizonDays = 0 })
+	try(func(c *Config) { c.UpcomingCostsDays = 0 })
 	try(func(c *Config) { c.Cushion = 0 })
 	try(func(c *Config) { c.PayCents = 200000 })
 	for id := 1; id <= 7; id++ {

@@ -223,11 +223,11 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	if len(checkpoints) != 2 || checkpoints[0].CompleteThrough != "2026-12-21" {
 		t.Fatalf("checkpoints=%+v", checkpoints)
 	}
-	ok(service.SaveSettings(ctx, userID, appcash.Settings{CushionCents: 100000, HorizonDays: 14, MaxAgeDays: 3, CheckDays: 14, SaveFromMonths: 3, SaveMinCents: 5050}))
-	if stored, err := service.Settings(ctx, userID); err != nil || stored.SaveMinCents != 5050 {
+	ok(service.SaveSettings(ctx, userID, appcash.Settings{CushionCents: 100000, UpcomingCostsDays: 14, TransactionsStaleAfterDays: 3, BankCheckEveryDays: 14, AutoSaveMinIntervalMonths: 3, AutoSaveMinCents: 5050}))
+	if stored, err := service.Settings(ctx, userID); err != nil || stored.AutoSaveMinCents != 5050 {
 		t.Fatalf("settings=%+v %v", stored, err)
 	}
-	kind(service.SaveSettings(ctx, userID, appcash.Settings{HorizonDays: 14, MaxAgeDays: 3, SaveFromMonths: 3}), apperrors.KindValidation)
+	kind(service.SaveSettings(ctx, userID, appcash.Settings{UpcomingCostsDays: 14, TransactionsStaleAfterDays: 3, AutoSaveMinIntervalMonths: 3}), apperrors.KindValidation)
 
 	// Pay: a schedule loaded twice, then revised.
 	_, err = service.AddIncomeSource(ctx, userID, appcash.IncomeSourceInput{Name: "Job", Frequency: appcash.Biweekly, AnchorOn: "2026-12-11", FixedNetCents: cents(250000)})

@@ -1004,12 +1004,12 @@ WHERE c.id = o.planned_cost_id AND c.user_id = sqlc.arg(user_id)::BIGINT
   AND c.id = sqlc.arg(planned_cost_id)::BIGINT AND o.due_on = sqlc.arg(due_on)::DATE;
 
 -- name: SaveCashSettings :exec
-INSERT INTO cash_settings (user_id, cushion, horizon_days, max_age_days, check_days, save_from_months, save_min_amount)
-VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(cushion)::NUMERIC, sqlc.arg(horizon_days)::INTEGER, sqlc.arg(max_age_days)::INTEGER,
-    sqlc.arg(check_days)::INTEGER, sqlc.arg(save_from_months)::INTEGER, sqlc.arg(save_min_amount)::NUMERIC)
+INSERT INTO cash_settings (user_id, cushion_amount, upcoming_costs_days, transactions_stale_after_days, bank_check_every_days, auto_save_min_interval_months, auto_save_min_amount)
+VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(cushion_amount)::NUMERIC, sqlc.arg(upcoming_costs_days)::INTEGER, sqlc.arg(transactions_stale_after_days)::INTEGER,
+    sqlc.arg(bank_check_every_days)::INTEGER, sqlc.arg(auto_save_min_interval_months)::INTEGER, sqlc.arg(auto_save_min_amount)::NUMERIC)
 ON CONFLICT (user_id) DO UPDATE
-SET cushion = EXCLUDED.cushion, horizon_days = EXCLUDED.horizon_days, max_age_days = EXCLUDED.max_age_days,
-    check_days = EXCLUDED.check_days, save_from_months = EXCLUDED.save_from_months, save_min_amount = EXCLUDED.save_min_amount, updated_at = CURRENT_TIMESTAMP;
+SET cushion_amount = EXCLUDED.cushion_amount, upcoming_costs_days = EXCLUDED.upcoming_costs_days, transactions_stale_after_days = EXCLUDED.transactions_stale_after_days,
+    bank_check_every_days = EXCLUDED.bank_check_every_days, auto_save_min_interval_months = EXCLUDED.auto_save_min_interval_months, auto_save_min_amount = EXCLUDED.auto_save_min_amount, updated_at = CURRENT_TIMESTAMP;
 
 -- ******************* budget history *******************
 
