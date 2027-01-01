@@ -12,6 +12,8 @@ type CashSettings struct {
 	CheckDays   int    `json:"checkDays"`  // between bank checks
 	// SaveFromMonths is how rare a payment must be to be saved for.
 	SaveFromMonths int `json:"saveFromMonths"`
+	// SaveMinAmount is the smallest payment that is saved for unasked.
+	SaveMinAmount string `json:"saveMinAmount"`
 }
 
 // UpdateCashSettingsRequest changes only the fields that are present.
@@ -22,6 +24,7 @@ type UpdateCashSettingsRequest struct {
 	MaxAgeDays     *int    `json:"maxAgeDays,omitempty"`
 	CheckDays      *int    `json:"checkDays,omitempty"`
 	SaveFromMonths *int    `json:"saveFromMonths,omitempty"`
+	SaveMinAmount  *string `json:"saveMinAmount,omitempty"`
 }
 
 type SetCheckpointRequest struct {
@@ -538,7 +541,8 @@ type PlannedCost struct {
 	HouseholdID       *int64   `json:"householdId,omitempty"`
 	FromAccount       string   `json:"fromAccount,omitempty"` // absent is chequing
 	StatementNames    []string `json:"statementNames,omitempty"`
-	SaveUp            *bool    `json:"saveUp,omitempty"` // absent follows the settings
+	SaveUp            *bool    `json:"saveUp,omitempty"`   // absent follows the settings
+	SaveFrom          string   `json:"saveFrom,omitempty"` // YYYY-MM; absent is when it was added
 	BudgetMonthOffset int      `json:"budgetMonthOffset"`
 	Notes             string   `json:"notes,omitempty"`
 }
@@ -616,6 +620,7 @@ type CreatePlannedCostRequest struct {
 	FromAccount       string   `json:"fromAccount,omitempty"`
 	StatementNames    []string `json:"statementNames,omitempty"`
 	SaveUp            *bool    `json:"saveUp,omitempty"`
+	SaveFrom          string   `json:"saveFrom,omitempty"` // YYYY-MM
 	BudgetMonthOffset int      `json:"budgetMonthOffset,omitempty"`
 	Notes             string   `json:"notes,omitempty"`
 	// AlreadyInBudget takes it out of the part of its line set by hand, so the
@@ -645,6 +650,7 @@ type UpdatePlannedCostRequest struct {
 	StatementNames    *[]string `json:"statementNames,omitempty"` // replaces them all
 	SaveUp            *bool     `json:"saveUp,omitempty"`
 	ClearSaveUp       bool      `json:"clearSaveUp,omitempty"` // back to the settings
+	SaveFrom          *string   `json:"saveFrom,omitempty"`    // YYYY-MM; empty is when it was added
 	EndsOn            *string   `json:"endsOn,omitempty"`      // empty removes it
 	BudgetMonthOffset *int      `json:"budgetMonthOffset,omitempty"`
 	Notes             *string   `json:"notes,omitempty"`
@@ -699,6 +705,15 @@ type LinkTransactionRequest struct {
 	TransactionIDs []int64 `json:"transactionIds,omitempty"`
 	Close          bool    `json:"close,omitempty"`
 	More           bool    `json:"more,omitempty"`
+}
+
+// UnlinkTransactionRequest says which transactions did not pay a cost, linked or
+// recognised by name. They are not recognised as it again.
+type UnlinkTransactionRequest struct {
+	UserID         int64   `json:"userId"`
+	Cost           string  `json:"cost"`
+	DueOn          string  `json:"dueOn"`
+	TransactionIDs []int64 `json:"transactionIds"`
 }
 
 // PostponeRequest puts off this month's share of money put by for a cost. Next

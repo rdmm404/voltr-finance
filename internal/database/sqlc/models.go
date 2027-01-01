@@ -101,6 +101,7 @@ type CashSetting struct {
 	MaxAgeDays     int32              `json:"maxAgeDays"`
 	CheckDays      int32              `json:"checkDays"`
 	SaveFromMonths int32              `json:"saveFromMonths"`
+	SaveMinAmount  pgtype.Numeric     `json:"saveMinAmount"`
 	CreatedAt      pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt      pgtype.Timestamptz `json:"updatedAt"`
 }
@@ -226,9 +227,10 @@ type PlannedCost struct {
 	EveryCount        *int32             `json:"everyCount"`
 	EveryUnit         *string            `json:"everyUnit"`
 	SaveUp            *bool              `json:"saveUp"`
-	SaveDueOn         pgtype.Date        `json:"saveDueOn"`
 	SaveFrom          pgtype.Date        `json:"saveFrom"`
-	SaveBase          pgtype.Numeric     `json:"saveBase"`
+	SaveDueOn         pgtype.Date        `json:"saveDueOn"`
+	SaveSpreadFrom    pgtype.Date        `json:"saveSpreadFrom"`
+	SaveSpreadBase    pgtype.Numeric     `json:"saveSpreadBase"`
 	SavePausedFrom    pgtype.Date        `json:"savePausedFrom"`
 	SavePausedUntil   pgtype.Date        `json:"savePausedUntil"`
 	EndsOn            pgtype.Date        `json:"endsOn"`
@@ -239,13 +241,6 @@ type PlannedCost struct {
 	Notes             string             `json:"notes"`
 	CreatedAt         pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt         pgtype.Timestamptz `json:"updatedAt"`
-}
-
-type PlannedCostName struct {
-	PlannedCostID int64              `json:"plannedCostId"`
-	Name          string             `json:"name"`
-	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
-	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
 }
 
 type PlannedCostOccurrence struct {
@@ -271,6 +266,19 @@ type PlannedCostPrice struct {
 	Amount        pgtype.Numeric     `json:"amount"`
 	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type PlannedCostStatementName struct {
+	PlannedCostID int64              `json:"plannedCostId"`
+	Name          string             `json:"name"`
+	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type PlannedCostUnlinked struct {
+	PlannedCostID int64              `json:"plannedCostId"`
+	TransactionID int64              `json:"transactionId"`
+	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
 }
 
 type SalaryRate struct {

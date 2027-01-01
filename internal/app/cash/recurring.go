@@ -33,6 +33,12 @@ func calledIt(cost PlannedCost, t Transaction) bool {
 	return false
 }
 
+// named reports a transaction that carries a payment's name and that nobody said
+// is something else.
+func named(cost PlannedCost, t Transaction) bool {
+	return calledIt(cost, t) && !slices.Contains(cost.Unlinked, t.ID)
+}
+
 // within reports an amount no more than percent away from what was expected.
 func within(amount, expected, percent int64) bool {
 	off := amount - expected

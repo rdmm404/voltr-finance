@@ -56,6 +56,7 @@ const (
 	CashCostSkipPath       = CashCostsPath + "/skip"
 	CashCostChangePath     = CashCostsPath + "/change"
 	CashCostLinkPath       = CashCostsPath + "/link"
+	CashCostUnlinkPath     = CashCostsPath + "/unlink"
 	CashCostUndoPath       = CashCostsPath + "/undo"
 	CashCostPostponePath   = CashCostsPath + "/postpone"
 )

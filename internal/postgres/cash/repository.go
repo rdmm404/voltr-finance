@@ -577,7 +577,7 @@ func (r *Repository) InsertPlannedCost(ctx context.Context, userID int64, c appc
 	count, unit := every(c)
 	row, err := r.queries().InsertPlannedCost(ctx, sqlc.InsertPlannedCostParams{
 		UserID: userID, Name: c.Name, Kind: string(c.Kind), Amount: postgres.Numeric(&c.AmountCents), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
-		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
+		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, SaveFrom: postgres.Date(c.SaveFrom), EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
 		PaidFromAccountID: c.PaidFromAccountID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
 		Notes: c.Notes,
 	})
@@ -596,9 +596,9 @@ func (r *Repository) UpdatePlannedCost(ctx context.Context, userID int64, c appc
 	}
 	err := found(r.queries().UpdatePlannedCost(ctx, sqlc.UpdatePlannedCostParams{
 		ID: c.ID, UserID: userID, Name: c.Name, Kind: string(c.Kind), Amount: postgres.Numeric(&c.AmountCents), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
-		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
+		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, SaveFrom: postgres.Date(c.SaveFrom), EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
 		PaidFromAccountID: c.PaidFromAccountID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
-		SaveDueOn: postgres.Date(c.Saving.For), SaveFrom: postgres.Date(c.Saving.From), SaveBase: postgres.Numeric(base),
+		SaveDueOn: postgres.Date(c.Saving.For), SaveSpreadFrom: postgres.Date(c.Saving.From), SaveSpreadBase: postgres.Numeric(base),
 		SavePausedFrom: postgres.Date(c.Saving.PausedFrom), SavePausedUntil: postgres.Date(c.Saving.PausedUntil),
 		Notes: c.Notes,
 	}))
@@ -617,14 +617,14 @@ func (r *Repository) saveParts(ctx context.Context, c appcash.PlannedCost) error
 		starts = append(starts, postgres.Date(price.StartsOn))
 	}
 	err := errors.Join(
-		q.DeletePlannedCostNames(ctx, sqlc.DeletePlannedCostNamesParams{ID: c.ID, Keep: names}),
+		q.DeleteStatementNames(ctx, sqlc.DeleteStatementNamesParams{ID: c.ID, Keep: names}),
 		q.DeletePlannedCostPrices(ctx, sqlc.DeletePlannedCostPricesParams{ID: c.ID, Keep: starts}),
 	)
 	if err != nil {
 		return mapError(err)
 	}
 	for _, name := range names {
-		if err := q.SavePlannedCostName(ctx, sqlc.SavePlannedCostNameParams{PlannedCostID: c.ID, Name: name}); err != nil {
+		if err := q.SaveStatementName(ctx, sqlc.SaveStatementNameParams{PlannedCostID: c.ID, Name: name}); err != nil {
 			return mapError(err)
 		}
 	}
@@ -676,6 +676,13 @@ func (r *Repository) SaveOccurrence(ctx context.Context, userID, costID int64, o
 
 func (r *Repository) DeleteOccurrence(ctx context.Context, userID, costID int64, dueOn appcash.Date) error {
 	return mapError(r.queries().DeleteOccurrence(ctx, sqlc.DeleteOccurrenceParams{UserID: userID, PlannedCostID: costID, DueOn: postgres.Date(dueOn)}))
+}
+
+func (r *Repository) SetUnlinked(ctx context.Context, userID, costID, transactionID int64, unlinked bool) error {
+	if unlinked {
+		return mapError(r.queries().SaveUnlinked(ctx, sqlc.SaveUnlinkedParams{UserID: userID, PlannedCostID: costID, TransactionID: transactionID}))
+	}
+	return mapError(r.queries().DeleteUnlinked(ctx, sqlc.DeleteUnlinkedParams{UserID: userID, PlannedCostID: costID, TransactionID: transactionID}))
 }
 
 // ---- lookups and settings ----
@@ -744,16 +751,16 @@ func (r *Repository) GetSettings(ctx context.Context, userID int64) (appcash.Set
 	if err != nil {
 		return appcash.Settings{}, mapError(err)
 	}
-	cushion, err := postgres.Cents(row.Cushion)
+	var m postgres.Money
 	return appcash.Settings{
-		CushionCents: cushion, HorizonDays: int(row.HorizonDays), MaxAgeDays: int(row.MaxAgeDays),
+		CushionCents: m.Cents(row.Cushion), SaveMinCents: m.Cents(row.SaveMinAmount), HorizonDays: int(row.HorizonDays), MaxAgeDays: int(row.MaxAgeDays),
 		CheckDays: int(row.CheckDays), SaveFromMonths: int(row.SaveFromMonths),
-	}, mapError(err)
+	}, mapError(m.Err)
 }
 
 func (r *Repository) SaveSettings(ctx context.Context, userID int64, s appcash.Settings) error {
 	return mapError(r.queries().SaveCashSettings(ctx, sqlc.SaveCashSettingsParams{
 		UserID: userID, Cushion: postgres.Numeric(&s.CushionCents), HorizonDays: int32(s.HorizonDays), MaxAgeDays: int32(s.MaxAgeDays),
-		CheckDays: int32(s.CheckDays), SaveFromMonths: int32(s.SaveFromMonths),
+		CheckDays: int32(s.CheckDays), SaveFromMonths: int32(s.SaveFromMonths), SaveMinAmount: postgres.Numeric(&s.SaveMinCents),
 	}))
 }

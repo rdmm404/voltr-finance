@@ -27,7 +27,7 @@ Built and tested on the `overhaul/cash` branch. Not merged or deployed.
 
 - **Pay:** a repeating pattern per job, or the real payroll dates loaded ahead of time. A job has a yearly salary, and the take-home of each pay is worked out from it: Ontario income tax, CPP and EI with their yearly maximums, retirement savings and fixed deductions. A raise is another salary from a day on. A job without a salary has a fixed take-home.
 - **Planned costs:** one-off costs, inside or outside a budget, paid from chequing, a card, savings or a pocket. An amount that is only about right can be marked `rough`.
-- **Saving ahead:** a one-off cost, or a bill due every 3 months or longer, is saved for a share a month. Money for a cost paid from chequing or a card stays in chequing and is held back there. For one paid from savings or a pocket, chequing holds only what isn't there yet (for a monthly bill too, once it's due soon), and the answer suggests the transfer, up to what chequing can spare before the next pay. When chequing or a card paid instead, it suggests the transfer back.
+- **Saving ahead:** a one-off cost, or a bill due every 3 months or longer, is saved for a share a month if it's 100 or more. Saving starts right away, or in a month the owner picks. Money for a cost paid from chequing or a card stays in chequing and is held back there. For one paid from savings or a pocket, chequing holds only what isn't there yet (for a monthly bill too, once it's due soon), and the answer suggests the transfer, up to what chequing can spare before the next pay. When chequing or a card paid instead, it suggests the transfer back.
 - **Postponing:** a month's share can wait until the next month, or be spread over the months left. It first shows what next month would have left, and says so when that isn't enough.
 - **Where chequing is going:** a list of what the money in chequing is for, which always adds up to the balance.
 - **Two results:**
@@ -57,7 +57,7 @@ Anything that repeats, such as rent, a phone bill, a subscription or a yearly fe
 
 - **What's stored:** name, bill or subscription, amount (exact or roughly), first due date, how often (every N weeks, months or years), category, personal or household, the account that pays it, the names it goes by on statements, and an end date once cancelled. A price change keeps the old price for the months before it.
 - **See them:** a list with the price, the next date, and what they cost per month and per year. `suggest` finds likely ones in past transactions, and nothing is added without a yes.
-- **Only transactions pay a bill:** one matches by statement name, amount (within 20%) and date (within 5 days), or is linked by hand. A bill can be paid in several parts, by more than one member of the household, and each transaction pays one bill. A person can say that nothing more is coming, or skip a date someone else paid. The payment counts in the budget month of the bill, whatever day the money left.
+- **Only transactions pay a bill:** one matches by statement name, amount (within 20%) and date (within 5 days), or is linked by hand. A bill can be paid in several parts, by more than one member of the household, and each transaction pays one bill. A person can say that nothing more is coming, or skip a date someone else paid. A transaction matched by mistake can be unlinked, and isn't matched to that bill again. The payment counts in the budget month of the bill, whatever day the money left.
 - **Know what's behind:** each payment is one of these:
   - `paid`: its transactions add up, or it was closed.
   - `partly_paid`: past due with only a part paid.
@@ -65,7 +65,7 @@ Anything that repeats, such as rent, a phone bill, a subscription or a yearly fe
   - `late`: more than 3 days past due, with no match, and transactions are logged through then.
   - `unknown`: past due, but transactions aren't logged that far. The answer asks for them instead of guessing.
   - A charge after the end date gets a warning, so a cancelled subscription that still charges shows up.
-- **Saves up for rare bills:** as under Saving ahead. If one is added partway through, the amount is spread over the months left. Each payment can turn this on or off, and the 3-month limit is a setting. Once the bill itself is counted in full, its savings are no longer held back as well.
+- **Saves up for rare bills:** as under Saving ahead. If one is added partway through, the amount is spread over the months left. Each payment can turn this on or off, and both limits are settings. Once the bill itself is counted in full, its savings are no longer held back as well.
 - **Budgets follow:** a budget line is its recurring payments due that month plus an amount set by hand.
   - A new payment raises its line, and so the total, from the month it starts. `--already-in-budget` takes it out of the hand-set part, so the total stays the same.
   - A rare bill raises its line only in the month it's due.
@@ -81,12 +81,12 @@ Anything that repeats, such as rent, a phone bill, a subscription or a yearly fe
 
 ## Data Model
 
-Two migrations: 18 new tables, and one new column on each of two existing tables.
+Two migrations: 19 new tables, and one new column on each of two existing tables.
 
 - **Accounts:** `account` (a pocket names its savings account), `account_reading` (openings, checks and typed values), `account_adjustment` (accepted differences), `account_transfer`, and `transaction.account_id`, which only fits an account of the transaction's author.
 - **Pay:** `income_source`, `payroll`, `salary_rate`, `match_tier`, `pay_deduction`, `paycheque`.
 - **Cash:** `transaction_checkpoint`, `cash_settings`.
-- **Costs, bills and subscriptions:** `planned_cost`, `planned_cost_name` (statement names), `planned_cost_price` (later prices), `planned_cost_occurrence`, `planned_cost_payment` (the transactions that paid a due date).
+- **Costs, bills and subscriptions:** `planned_cost`, `planned_cost_statement_name`, `planned_cost_price` (later prices), `planned_cost_occurrence`, `planned_cost_payment` (the transactions that paid a due date), `planned_cost_unlinked` (transactions that only look like a payment).
 - **Budgets:** `budget_change`, and `budget_line.recurring_amount`. `allocation_amount` stays the total, and existing lines start as all hand-set.
 
 Readings and checkpoints are only ever added, so history stays true. Balances, differences, payment matches, repeating dates, take-home and what's saved for a cost are worked out when needed, not stored.
@@ -101,7 +101,8 @@ The first migration also changes existing data: transactions stored at exactly m
 - There's no "can I afford X" command: it's `freeToSpend` minus the amount.
 - Voltr never guesses silently. If a purchase may have paid a bill, it asks and gives the command that confirms it.
 - Pockets exist only in savings, and saving in chequing is automatic, so nothing is held twice.
-- Only what a person postponed is stored about saving. The targets are worked out.
+- Costs under 100 aren't saved for unless asked. The amount is a setting.
+- Only when saving starts and what was postponed are stored about it. The targets are worked out.
 
 ## Limits
 
@@ -110,6 +111,7 @@ The first migration also changes existing data: transactions stored at exactly m
 - A household member's spending never moves the owner's balances. It uses up shared budget lines.
 - If a card's payment day passes and no payment is logged, all it owes is taken to leave chequing today, with a warning.
 - When a logged charge may be a bill that isn't recognised, the lowest point can be too high by what's left in that bill's budget line. The answer warns, and linking the charge settles it.
+- A refund that was never logged, on a card that's already overpaid, can make the lowest point too high by at most the refund. The bank check shows the difference.
 - `--already-in-budget` needs the payment to be in this month's budget, because next month's budget copies the part set by hand.
 - Readings are typed in. SimpleFIN (`add-simplefin-sync`) could fill `account_reading` with source `import`.
 - A bill paid in the month after its budget month and not recognised makes unbudgeted cash too high by its amount until it is linked. Free to spend isn't affected, and the answer asks.

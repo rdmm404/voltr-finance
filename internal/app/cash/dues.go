@@ -163,7 +163,7 @@ func (c *calculation) recognise(d *due) {
 	var whole, parts []*Transaction
 	for i := range c.in.Transactions {
 		t := &c.in.Transactions[i]
-		if !c.free(*t) || t.AmountCents <= 0 || !c.sharesCost(*t, d.cost) || !calledIt(d.cost, *t) || distance(DateOf(t.At), d.item.Date) > matchDays {
+		if !c.free(*t) || t.AmountCents <= 0 || !c.sharesCost(*t, d.cost) || !named(d.cost, *t) || distance(DateOf(t.At), d.item.Date) > matchDays {
 			continue
 		}
 		if within(t.AmountCents, d.item.AmountCents, matchPercent) {
@@ -229,7 +229,7 @@ func (c *calculation) budgetedAs(t Transaction, d *due) bool {
 // as it.
 func (c *calculation) likely(d *due) *Transaction {
 	for i, t := range c.in.Transactions {
-		if !c.free(t) || t.AmountCents <= 0 || (t.AuthorID != c.in.UserID && t.HouseholdID == nil) {
+		if !c.free(t) || t.AmountCents <= 0 || slices.Contains(d.cost.Unlinked, t.ID) || (t.AuthorID != c.in.UserID && t.HouseholdID == nil) {
 			continue
 		}
 		if (c.budgetedAs(t, d) && within(t.AmountCents, d.left(), matchPercent)) ||
@@ -278,7 +278,7 @@ func (c *calculation) ask(d *due) {
 			return
 		}
 		for i, x := range c.in.Transactions {
-			if c.free(x) && x.AmountCents > 0 && c.sharesCost(x, d.cost) && calledIt(d.cost, x) && distance(DateOf(x.At), d.item.Date) <= matchDays {
+			if c.free(x) && x.AmountCents > 0 && c.sharesCost(x, d.cost) && named(d.cost, x) && distance(DateOf(x.At), d.item.Date) <= matchDays {
 				t = &c.in.Transactions[i]
 				break
 			}
@@ -347,7 +347,7 @@ func (c *calculation) charges(cost PlannedCost) {
 		return
 	}
 	for _, t := range c.in.Transactions {
-		if on := DateOf(t.At); on > cost.EndsOn && DaysBetween(on, c.today) <= 31 && t.AmountCents > 0 && c.free(t) && c.sharesCost(t, cost) && calledIt(cost, t) {
+		if on := DateOf(t.At); on > cost.EndsOn && DaysBetween(on, c.today) <= 31 && t.AmountCents > 0 && c.free(t) && c.sharesCost(t, cost) && named(cost, t) {
 			c.warn(Notice{Code: CodeChargedAfterEnd, PlannedCostID: cost.ID, TransactionID: t.ID, Date: on, AmountCents: t.AmountCents},
 				"%s ended on %s but charged %s on %s", cost.Name, cost.EndsOn, money(t.AmountCents), on)
 			return

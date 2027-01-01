@@ -219,7 +219,10 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	if len(checkpoints) != 2 || checkpoints[0].CompleteThrough != "2026-12-21" {
 		t.Fatalf("checkpoints=%+v", checkpoints)
 	}
-	ok(service.SaveSettings(ctx, userID, appcash.Settings{CushionCents: 100000, HorizonDays: 14, MaxAgeDays: 3, CheckDays: 14, SaveFromMonths: 3}))
+	ok(service.SaveSettings(ctx, userID, appcash.Settings{CushionCents: 100000, HorizonDays: 14, MaxAgeDays: 3, CheckDays: 14, SaveFromMonths: 3, SaveMinCents: 5050}))
+	if stored, err := service.Settings(ctx, userID); err != nil || stored.SaveMinCents != 5050 {
+		t.Fatalf("settings=%+v %v", stored, err)
+	}
 	kind(service.SaveSettings(ctx, userID, appcash.Settings{HorizonDays: 14, MaxAgeDays: 3, SaveFromMonths: 3}), apperrors.KindValidation)
 
 	// Pay: a schedule loaded twice, then revised.
@@ -375,6 +378,22 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	if got := due(festival); got.Status != appcash.Paid || got.PaidOn != "2026-12-21" || got.PaidCents != 39900 || !slices.Equal(got.TransactionIDs, []int64{first, second}) {
 		t.Fatalf("paid=%+v", got)
 	}
+	// Unlinking one reopens the cost, and it stays unlinked until linked again.
+	unlinked := func() []int64 {
+		t.Helper()
+		costs, err := service.ListPlannedCosts(ctx, userID)
+		ok(err)
+		return costs[0].Unlinked
+	}
+	ok(service.UnlinkTransactions(ctx, userID, festival, "2026-12-30", []int64{second}))
+	if got := due(festival); got.Status != appcash.Expected || got.PaidCents != 25000 || !slices.Equal(unlinked(), []int64{second}) {
+		t.Fatalf("unlinked=%+v %v", got, unlinked())
+	}
+	kind(service.UnlinkTransactions(ctx, stranger, festival, "2026-12-30", []int64{second}), apperrors.KindNotFound)
+	ok(pay(festival, "2026-12-30", appcash.Link{TransactionIDs: []int64{second}, Close: true}))
+	if got := due(festival); got.Status != appcash.Paid || len(unlinked()) != 0 {
+		t.Fatalf("linked again=%+v %v", got, unlinked())
+	}
 	// What paid someone else's cost is known, a one-off one too.
 	gift := onAccount(spend(5, "2026-12-21T20:00:00Z"), card.ID)
 	theirs := insert(`INSERT INTO planned_cost(user_id,name,amount,first_due_on) VALUES($1,'Gift',5,'2026-12-21') RETURNING id`, stranger)
@@ -524,6 +543,14 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	if got := postpone(appcash.Postpone{Save: true, Undo: true}); got != (appcash.Saving{}) {
 		t.Fatalf("undone: %+v", got)
 	}
+	later, err := service.EditPlannedCost(ctx, userID, appcash.Ref{ID: trip.ID}, appcash.PlannedCostPatch{SaveFrom: patch.Set(appcash.Date("2027-04-20"))})
+	ok(err)
+	costs, err = service.ListPlannedCosts(ctx, userID)
+	ok(err)
+	if later.SaveFrom != "2027-04-01" || !slices.ContainsFunc(costs, func(c appcash.PlannedCost) bool { return c.ID == trip.ID && c.SaveFrom == "2027-04-01" }) {
+		t.Fatalf("saved from %s", later.SaveFrom)
+	}
+	rejects("a start for saving that is off", `UPDATE planned_cost SET save_up=FALSE WHERE id=$1`, trip.ID)
 	_, err = service.PostponeSaving(ctx, stranger, nil, appcash.Ref{ID: trip.ID}, appcash.Postpone{})
 	kind(err, apperrors.KindNotFound)
 

@@ -224,9 +224,12 @@ type PlannedCost struct {
 	HouseholdID *int64   `json:"householdId,omitempty"` // nil is the personal budget
 	// Statement holds what it is called on statements, besides its own name.
 	Statement []string `json:"statementNames,omitempty"`
-	// SaveUp puts money by ahead of time; nil does for a one-off and for what is
-	// rarer than the settings say.
+	// Unlinked are transactions a person said do not pay it, whatever they are called.
+	Unlinked []int64 `json:"unlinkedTransactionIds,omitempty"`
+	// SaveUp puts money by ahead of time; nil follows the settings.
 	SaveUp *bool `json:"saveUp,omitempty"`
+	// SaveFrom is the first of the month that starts; empty is when it was added.
+	SaveFrom Date `json:"saveFrom,omitempty"`
 	// Saving is what was postponed of that.
 	Saving Saving `json:"saving,omitzero"`
 	// PaidFromAccountID is what usually pays it; nil is the open chequing account.
@@ -284,11 +287,13 @@ type Settings struct {
 	CheckDays    int   `json:"checkDays"`  // between bank checks
 	// SaveFromMonths is how rare a payment must be to be saved for.
 	SaveFromMonths int `json:"saveFromMonths"`
+	// SaveMinCents is the smallest payment that is saved for unasked.
+	SaveMinCents int64 `json:"saveMinCents"`
 }
 
 // DefaultSettings applies until the user saves their own.
 func DefaultSettings() Settings {
-	return Settings{HorizonDays: 14, MaxAgeDays: 3, CheckDays: 14, SaveFromMonths: 3}
+	return Settings{HorizonDays: 14, MaxAgeDays: 3, CheckDays: 14, SaveFromMonths: 3, SaveMinCents: 100_00}
 }
 
 // Budget is one owner's budget for the current month. Missing is set when an

@@ -55,6 +55,7 @@ func TestCashMethods(t *testing.T) {
 		{http.MethodPost, "/v1/cash/costs/postpone", `{}`, func(c *Client) error { return drop(c.PostponeSaving(ctx, api.PostponeRequest{})) }},
 		{http.MethodPost, "/v1/cash/costs/change", `{}`, func(c *Client) error { return drop(c.ChangeOccurrence(ctx, api.ChangeOccurrenceRequest{})) }},
 		{http.MethodPost, "/v1/cash/costs/link", `{}`, func(c *Client) error { return drop(c.LinkTransaction(ctx, api.LinkTransactionRequest{})) }},
+		{http.MethodPost, "/v1/cash/costs/unlink", `{}`, func(c *Client) error { return drop(c.UnlinkTransaction(ctx, api.UnlinkTransactionRequest{})) }},
 		{http.MethodPost, "/v1/cash/costs/undo", `{}`, func(c *Client) error { return drop(c.UndoOccurrence(ctx, api.OccurrenceRequest{})) }},
 	}
 	for _, test := range tests {

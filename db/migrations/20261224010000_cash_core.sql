@@ -180,11 +180,12 @@ CREATE TABLE planned_cost (
     first_due_on DATE NOT NULL,
     every_count INTEGER CHECK (every_count BETWEEN 1 AND 120),
     every_unit VARCHAR CHECK (every_unit IN ('week', 'month', 'year')),
-    save_up BOOLEAN, -- put money by for it ahead of time; NULL does for a one-off and follows cash_settings for the rest
+    save_up BOOLEAN, -- put money by for it ahead of time; NULL follows cash_settings
+    save_from DATE CHECK (EXTRACT(DAY FROM save_from) = 1), -- the month that starts; NULL is when it was added
     -- What was postponed of that. All are the first of a month.
     save_due_on DATE, -- the due date that what follows is for
-    save_from DATE CHECK (EXTRACT(DAY FROM save_from) = 1), -- save_base is put by until then, the rest evenly from then on
-    save_base NUMERIC(12, 2) CHECK (save_base >= 0),
+    save_spread_from DATE CHECK (EXTRACT(DAY FROM save_spread_from) = 1), -- save_spread_base is put by until then, the rest evenly from then on
+    save_spread_base NUMERIC(12, 2) CHECK (save_spread_base >= 0),
     save_paused_from DATE CHECK (EXTRACT(DAY FROM save_paused_from) = 1), -- nothing more is put by from here
     save_paused_until DATE CHECK (EXTRACT(DAY FROM save_paused_until) = 1), -- until here, when it catches up
     ends_on DATE, -- before first_due_on cancels the cost
@@ -199,14 +200,15 @@ CREATE TABLE planned_cost (
     CHECK (category_id IS NOT NULL OR (household_id IS NULL AND budget_month_offset = 0)),
     CHECK ((kind = 'one_off') = (every_count IS NULL)),
     CHECK ((every_count IS NULL) = (every_unit IS NULL)),
-    CHECK ((save_from IS NULL) = (save_base IS NULL)),
-    CHECK ((save_due_on IS NULL) = (save_from IS NULL AND save_paused_from IS NULL)),
+    CHECK (save_from IS NULL OR save_up IS NOT FALSE),
+    CHECK ((save_spread_from IS NULL) = (save_spread_base IS NULL)),
+    CHECK ((save_due_on IS NULL) = (save_spread_from IS NULL AND save_paused_from IS NULL)),
     CHECK ((save_paused_from IS NULL) = (save_paused_until IS NULL) AND save_paused_from < save_paused_until)
 );
 CREATE UNIQUE INDEX idx_planned_cost_open_name ON planned_cost(user_id, lower(name)) WHERE ends_on IS NULL;
 
 -- What a repeating payment is called on statements, besides its own name.
-CREATE TABLE planned_cost_name (
+CREATE TABLE planned_cost_statement_name (
     planned_cost_id BIGINT NOT NULL REFERENCES planned_cost(id) ON DELETE CASCADE,
     name VARCHAR NOT NULL CHECK (name <> ''),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -249,6 +251,14 @@ CREATE TABLE planned_cost_payment (
 );
 CREATE INDEX idx_planned_cost_payment_due ON planned_cost_payment(planned_cost_id, due_on);
 
+-- Transactions a person said do not pay a cost, so its name alone does not link them again.
+CREATE TABLE planned_cost_unlinked (
+    planned_cost_id BIGINT NOT NULL REFERENCES planned_cost(id) ON DELETE CASCADE,
+    transaction_id BIGINT NOT NULL REFERENCES transaction(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (planned_cost_id, transaction_id)
+);
+
 CREATE TABLE cash_settings (
     user_id BIGINT PRIMARY KEY REFERENCES users(id),
     cushion NUMERIC(12, 2) NOT NULL DEFAULT 0 CHECK (cushion >= 0),
@@ -256,6 +266,7 @@ CREATE TABLE cash_settings (
     max_age_days INTEGER NOT NULL DEFAULT 3 CHECK (max_age_days >= 0), -- of logged transactions
     check_days INTEGER NOT NULL DEFAULT 14 CHECK (check_days >= 1), -- between bank checks
     save_from_months INTEGER NOT NULL DEFAULT 3 CHECK (save_from_months BETWEEN 1 AND 120), -- bills this rare are saved for
+    save_min_amount NUMERIC(12, 2) NOT NULL DEFAULT 100 CHECK (save_min_amount >= 0), -- and only from this amount on
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -271,10 +282,11 @@ SET search_path TO transactions, public;
 
 -- The transaction dates stay at noon: which rows were at midnight is not kept.
 DROP TABLE IF EXISTS cash_settings;
+DROP TABLE IF EXISTS planned_cost_unlinked;
 DROP TABLE IF EXISTS planned_cost_payment;
 DROP TABLE IF EXISTS planned_cost_occurrence;
 DROP TABLE IF EXISTS planned_cost_price;
-DROP TABLE IF EXISTS planned_cost_name;
+DROP TABLE IF EXISTS planned_cost_statement_name;
 DROP TABLE IF EXISTS planned_cost;
 DROP TABLE IF EXISTS paycheque;
 DROP TABLE IF EXISTS pay_deduction;

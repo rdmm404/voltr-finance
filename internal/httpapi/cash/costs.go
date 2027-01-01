@@ -49,7 +49,7 @@ func (l labels) cost(item appcash.PlannedCost, today appcash.Date) api.PlannedCo
 	result := api.PlannedCost{
 		ID: item.ID, Name: item.Name, Kind: string(item.Kind), Amount: money(item.PriceOn(max(today, item.FirstDueOn))),
 		Rough: item.Varies, FirstDueOn: string(item.FirstDueOn), EndsOn: string(item.EndsOn), HouseholdID: item.HouseholdID,
-		StatementNames: item.Statement, SaveUp: item.SaveUp,
+		StatementNames: item.Statement, SaveUp: item.SaveUp, SaveFrom: month(item.SaveFrom),
 		FromAccount: l.account(item.PaidFromAccountID), BudgetMonthOffset: item.BudgetMonthOffset,
 		Notes: item.Notes,
 	}
@@ -199,6 +199,18 @@ func (h *Handler) addCost(w http.ResponseWriter, request *http.Request) {
 	h.reply(w, request, http.StatusCreated, result, err)
 }
 
+// monthStart reads a month like 2027-03, or nothing.
+func monthStart(field, value string) (appcash.Date, error) {
+	if value == "" {
+		return "", nil
+	}
+	first := appcash.Date(value + "-01")
+	if !first.Valid() {
+		return "", apperrors.Validation(field + " is a month like 2027-03")
+	}
+	return first, nil
+}
+
 func every(value *api.Every) *appcash.Every {
 	if value == nil {
 		return nil
@@ -221,6 +233,9 @@ func (h *Handler) createCost(ctx context.Context, body api.CreatePlannedCostRequ
 		return api.SavedCost{}, err
 	}
 	if input.EndsOn, err = date("endsOn", body.EndsOn); err != nil {
+		return api.SavedCost{}, err
+	}
+	if input.SaveFrom, err = monthStart("saveFrom", body.SaveFrom); err != nil {
 		return api.SavedCost{}, err
 	}
 	if body.FromAccount != "" {
@@ -310,6 +325,13 @@ func (h *Handler) costPatch(ctx context.Context, body api.UpdatePlannedCostReque
 	}
 	if edit.SaveUp, err = field(body.SaveUp, body.ClearSaveUp, "saveUp"); err != nil {
 		return edit, err
+	}
+	if body.SaveFrom != nil {
+		from, err := monthStart("saveFrom", *body.SaveFrom)
+		if err != nil {
+			return edit, err
+		}
+		edit.SaveFrom = patch.Set(from)
 	}
 	if body.StatementNames != nil {
 		edit.Statement = patch.Set(*body.StatementNames)
@@ -501,6 +523,18 @@ func (h *Handler) linkCost(w http.ResponseWriter, request *http.Request) {
 	ctx := request.Context()
 	result, err := h.markCost(ctx, body.UserID, body.Cost, body.DueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
 		return h.service.LinkTransactions(ctx, body.UserID, ref, dueOn, appcash.Link{TransactionIDs: body.TransactionIDs, Close: body.Close, More: body.More})
+	})
+	h.reply(w, request, http.StatusOK, result, err)
+}
+
+func (h *Handler) unlinkCost(w http.ResponseWriter, request *http.Request) {
+	var body api.UnlinkTransactionRequest
+	if !h.body(w, request, &body, &body.UserID) {
+		return
+	}
+	ctx := request.Context()
+	result, err := h.markCost(ctx, body.UserID, body.Cost, body.DueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
+		return h.service.UnlinkTransactions(ctx, body.UserID, ref, dueOn, body.TransactionIDs)
 	})
 	h.reply(w, request, http.StatusOK, result, err)
 }

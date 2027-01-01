@@ -312,13 +312,15 @@ CREATE TABLE transactions.cash_settings (
     max_age_days integer DEFAULT 3 NOT NULL,
     check_days integer DEFAULT 14 NOT NULL,
     save_from_months integer DEFAULT 3 NOT NULL,
+    save_min_amount numeric(12,2) DEFAULT 100 NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT cash_settings_check_days_check CHECK ((check_days >= 1)),
     CONSTRAINT cash_settings_cushion_check CHECK ((cushion >= (0)::numeric)),
     CONSTRAINT cash_settings_horizon_days_check CHECK (((horizon_days >= 0) AND (horizon_days <= 366))),
     CONSTRAINT cash_settings_max_age_days_check CHECK ((max_age_days >= 0)),
-    CONSTRAINT cash_settings_save_from_months_check CHECK (((save_from_months >= 1) AND (save_from_months <= 120)))
+    CONSTRAINT cash_settings_save_from_months_check CHECK (((save_from_months >= 1) AND (save_from_months <= 120))),
+    CONSTRAINT cash_settings_save_min_amount_check CHECK ((save_min_amount >= (0)::numeric))
 );
 
 
@@ -666,9 +668,10 @@ CREATE TABLE transactions.planned_cost (
     every_count integer,
     every_unit character varying,
     save_up boolean,
-    save_due_on date,
     save_from date,
-    save_base numeric(12,2),
+    save_due_on date,
+    save_spread_from date,
+    save_spread_base numeric(12,2),
     save_paused_from date,
     save_paused_until date,
     ends_on date,
@@ -684,17 +687,19 @@ CREATE TABLE transactions.planned_cost (
     CONSTRAINT planned_cost_check CHECK (((category_id IS NOT NULL) OR ((household_id IS NULL) AND (budget_month_offset = 0)))),
     CONSTRAINT planned_cost_check1 CHECK ((((kind)::text = 'one_off'::text) = (every_count IS NULL))),
     CONSTRAINT planned_cost_check2 CHECK (((every_count IS NULL) = (every_unit IS NULL))),
-    CONSTRAINT planned_cost_check3 CHECK (((save_from IS NULL) = (save_base IS NULL))),
-    CONSTRAINT planned_cost_check4 CHECK (((save_due_on IS NULL) = ((save_from IS NULL) AND (save_paused_from IS NULL)))),
-    CONSTRAINT planned_cost_check5 CHECK ((((save_paused_from IS NULL) = (save_paused_until IS NULL)) AND (save_paused_from < save_paused_until))),
+    CONSTRAINT planned_cost_check3 CHECK (((save_from IS NULL) OR (save_up IS NOT FALSE))),
+    CONSTRAINT planned_cost_check4 CHECK (((save_spread_from IS NULL) = (save_spread_base IS NULL))),
+    CONSTRAINT planned_cost_check5 CHECK (((save_due_on IS NULL) = ((save_spread_from IS NULL) AND (save_paused_from IS NULL)))),
+    CONSTRAINT planned_cost_check6 CHECK ((((save_paused_from IS NULL) = (save_paused_until IS NULL)) AND (save_paused_from < save_paused_until))),
     CONSTRAINT planned_cost_every_count_check CHECK (((every_count >= 1) AND (every_count <= 120))),
     CONSTRAINT planned_cost_every_unit_check CHECK (((every_unit)::text = ANY ((ARRAY['week'::character varying, 'month'::character varying, 'year'::character varying])::text[]))),
     CONSTRAINT planned_cost_kind_check CHECK (((kind)::text = ANY ((ARRAY['one_off'::character varying, 'bill'::character varying, 'subscription'::character varying])::text[]))),
     CONSTRAINT planned_cost_name_check CHECK (((name)::text <> ''::text)),
-    CONSTRAINT planned_cost_save_base_check CHECK ((save_base >= (0)::numeric)),
     CONSTRAINT planned_cost_save_from_check CHECK ((EXTRACT(day FROM save_from) = (1)::numeric)),
     CONSTRAINT planned_cost_save_paused_from_check CHECK ((EXTRACT(day FROM save_paused_from) = (1)::numeric)),
-    CONSTRAINT planned_cost_save_paused_until_check CHECK ((EXTRACT(day FROM save_paused_until) = (1)::numeric))
+    CONSTRAINT planned_cost_save_paused_until_check CHECK ((EXTRACT(day FROM save_paused_until) = (1)::numeric)),
+    CONSTRAINT planned_cost_save_spread_base_check CHECK ((save_spread_base >= (0)::numeric)),
+    CONSTRAINT planned_cost_save_spread_from_check CHECK ((EXTRACT(day FROM save_spread_from) = (1)::numeric))
 );
 
 
@@ -709,19 +714,6 @@ ALTER TABLE transactions.planned_cost ALTER COLUMN id ADD GENERATED ALWAYS AS ID
     NO MINVALUE
     NO MAXVALUE
     CACHE 1
-);
-
-
---
--- Name: planned_cost_name; Type: TABLE; Schema: transactions; Owner: -
---
-
-CREATE TABLE transactions.planned_cost_name (
-    planned_cost_id bigint NOT NULL,
-    name character varying NOT NULL,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT planned_cost_name_name_check CHECK (((name)::text <> ''::text))
 );
 
 
@@ -765,6 +757,30 @@ CREATE TABLE transactions.planned_cost_price (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT planned_cost_price_amount_check CHECK ((amount > (0)::numeric))
+);
+
+
+--
+-- Name: planned_cost_statement_name; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.planned_cost_statement_name (
+    planned_cost_id bigint NOT NULL,
+    name character varying NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT planned_cost_statement_name_name_check CHECK (((name)::text <> ''::text))
+);
+
+
+--
+-- Name: planned_cost_unlinked; Type: TABLE; Schema: transactions; Owner: -
+--
+
+CREATE TABLE transactions.planned_cost_unlinked (
+    planned_cost_id bigint NOT NULL,
+    transaction_id bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 
 
@@ -1207,14 +1223,6 @@ ALTER TABLE ONLY transactions.payroll
 
 
 --
--- Name: planned_cost_name planned_cost_name_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.planned_cost_name
-    ADD CONSTRAINT planned_cost_name_pkey PRIMARY KEY (planned_cost_id, name);
-
-
---
 -- Name: planned_cost_occurrence planned_cost_occurrence_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1244,6 +1252,22 @@ ALTER TABLE ONLY transactions.planned_cost
 
 ALTER TABLE ONLY transactions.planned_cost_price
     ADD CONSTRAINT planned_cost_price_pkey PRIMARY KEY (planned_cost_id, starts_on);
+
+
+--
+-- Name: planned_cost_statement_name planned_cost_statement_name_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.planned_cost_statement_name
+    ADD CONSTRAINT planned_cost_statement_name_pkey PRIMARY KEY (planned_cost_id, name);
+
+
+--
+-- Name: planned_cost_unlinked planned_cost_unlinked_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.planned_cost_unlinked
+    ADD CONSTRAINT planned_cost_unlinked_pkey PRIMARY KEY (planned_cost_id, transaction_id);
 
 
 --
@@ -1807,14 +1831,6 @@ ALTER TABLE ONLY transactions.planned_cost
 
 
 --
--- Name: planned_cost_name planned_cost_name_planned_cost_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.planned_cost_name
-    ADD CONSTRAINT planned_cost_name_planned_cost_id_fkey FOREIGN KEY (planned_cost_id) REFERENCES transactions.planned_cost(id) ON DELETE CASCADE;
-
-
---
 -- Name: planned_cost_occurrence planned_cost_occurrence_planned_cost_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1844,6 +1860,30 @@ ALTER TABLE ONLY transactions.planned_cost_payment
 
 ALTER TABLE ONLY transactions.planned_cost_price
     ADD CONSTRAINT planned_cost_price_planned_cost_id_fkey FOREIGN KEY (planned_cost_id) REFERENCES transactions.planned_cost(id) ON DELETE CASCADE;
+
+
+--
+-- Name: planned_cost_statement_name planned_cost_statement_name_planned_cost_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.planned_cost_statement_name
+    ADD CONSTRAINT planned_cost_statement_name_planned_cost_id_fkey FOREIGN KEY (planned_cost_id) REFERENCES transactions.planned_cost(id) ON DELETE CASCADE;
+
+
+--
+-- Name: planned_cost_unlinked planned_cost_unlinked_planned_cost_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.planned_cost_unlinked
+    ADD CONSTRAINT planned_cost_unlinked_planned_cost_id_fkey FOREIGN KEY (planned_cost_id) REFERENCES transactions.planned_cost(id) ON DELETE CASCADE;
+
+
+--
+-- Name: planned_cost_unlinked planned_cost_unlinked_transaction_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.planned_cost_unlinked
+    ADD CONSTRAINT planned_cost_unlinked_transaction_id_fkey FOREIGN KEY (transaction_id) REFERENCES transactions.transaction(id);
 
 
 --

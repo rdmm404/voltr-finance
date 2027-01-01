@@ -759,8 +759,8 @@ func validSettings(settings Settings) error {
 	if settings.CushionCents < 0 || settings.HorizonDays < 0 || settings.HorizonDays > 366 || settings.MaxAgeDays < 0 {
 		return apperrors.Validation("cushion and ages must not be negative, and the horizon is at most 366 days")
 	}
-	if settings.CheckDays < 1 || settings.SaveFromMonths < 1 || settings.SaveFromMonths > 120 {
-		return apperrors.Validation("days between checks is at least 1, and saving starts at 1 to 120 months")
+	if settings.CheckDays < 1 || settings.SaveFromMonths < 1 || settings.SaveFromMonths > 120 || settings.SaveMinCents < 0 {
+		return apperrors.Validation("days between checks is at least 1, saving starts at 1 to 120 months, and its smallest amount is not negative")
 	}
 	return nil
 }
@@ -1116,6 +1116,7 @@ type PlannedCostInput struct {
 	PaidFrom          *Ref // chequing when absent
 	Statement         []string
 	SaveUp            *bool
+	SaveFrom          Date // any day of the month saving starts in
 	BudgetMonthOffset int
 	Notes             string
 	// AlreadyInBudget takes the payment out of the hand-set part of its line
@@ -1139,6 +1140,7 @@ type PlannedCostPatch struct {
 	PaidFrom          patch.Field[Ref]
 	Statement         patch.Field[[]string]
 	SaveUp            patch.Field[bool]
+	SaveFrom          patch.Field[Date]
 	BudgetMonthOffset patch.Field[int]
 	Notes             patch.Field[string]
 }
@@ -1157,6 +1159,12 @@ func validCost(ctx context.Context, repo Repository, userID int64, cost PlannedC
 		return apperrors.Validation("statement names are for bills and subscriptions")
 	case cost.EndsOn != "" && (!cost.EndsOn.Valid() || cost.EndsOn < cost.FirstDueOn):
 		return apperrors.Validation("the end date must not be before the first due date")
+	case cost.SaveFrom != "" && !cost.SaveFrom.Valid():
+		return apperrors.Validation("the month saving starts is like 2027-03")
+	case cost.SaveFrom != "" && cost.SaveUp != nil && !*cost.SaveUp:
+		return apperrors.Validation("either say when saving for it starts or turn it off, not both")
+	case cost.SaveFrom != "" && !cost.Repeats() && cost.SaveFrom >= cost.FirstDueOn.MonthStart():
+		return apperrors.Validation("saving has to start before the month it is due in, " + string(cost.FirstDueOn)[:7])
 	case cost.BudgetMonthOffset != 0 && cost.BudgetMonthOffset != 1:
 		return apperrors.Validation("the budget month offset is 0 or 1")
 	case cost.CategoryID == nil && (cost.HouseholdID != nil || cost.BudgetMonthOffset != 0):
@@ -1181,6 +1189,14 @@ func validCost(ctx context.Context, repo Repository, userID int64, cost PlannedC
 		}
 	}
 	return nil
+}
+
+// monthOf is the first of a day's month; what is not a date stays as it is.
+func monthOf(day Date) Date {
+	if !day.Valid() {
+		return day
+	}
+	return day.MonthStart()
 }
 
 // statementNames drops blanks and repeats.
@@ -1235,7 +1251,7 @@ func (s *Service) AddPlannedCost(ctx context.Context, userID int64, input Planne
 	cost := PlannedCost{
 		Name: name, Kind: input.Kind, AmountCents: input.AmountCents, Varies: input.Varies, FirstDueOn: input.FirstDueOn, Every: input.Every,
 		EndsOn: input.EndsOn, CategoryID: input.CategoryID, HouseholdID: input.HouseholdID, Statement: statementNames(input.Statement),
-		SaveUp: input.SaveUp, BudgetMonthOffset: input.BudgetMonthOffset, Notes: input.Notes, CreatedOn: s.today(),
+		SaveUp: input.SaveUp, SaveFrom: monthOf(input.SaveFrom), BudgetMonthOffset: input.BudgetMonthOffset, Notes: input.Notes, CreatedOn: s.today(),
 	}
 	if cost.Kind == "" {
 		cost.Kind = OneOff
@@ -1344,6 +1360,12 @@ func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, ed
 		apply(edit.EndsOn, &cost.EndsOn)
 		optional(edit.Every, &cost.Every)
 		optional(edit.SaveUp, &cost.SaveUp)
+		if edit.SaveFrom.Present() {
+			apply(edit.SaveFrom, &cost.SaveFrom)
+			cost.SaveFrom, cost.Saving = monthOf(cost.SaveFrom), Saving{}
+		} else if cost.SaveUp != nil && !*cost.SaveUp {
+			cost.SaveFrom = ""
+		}
 		optional(edit.CategoryID, &cost.CategoryID)
 		optional(edit.HouseholdID, &cost.HouseholdID)
 		apply(edit.BudgetMonthOffset, &cost.BudgetMonthOffset)
@@ -1577,6 +1599,9 @@ func (s *Service) LinkTransactions(ctx context.Context, userID int64, ref Ref, d
 			if !slices.Contains(o.Payments, id) {
 				o.Payments = append(o.Payments, id)
 			}
+			if err := repo.SetUnlinked(ctx, userID, cost.ID, id, false); err != nil {
+				return err
+			}
 		}
 		if link.Close {
 			// A person closes it with what is still there of what paid it, or was
@@ -1605,6 +1630,32 @@ func (s *Service) LinkTransactions(ctx context.Context, userID int64, ref Ref, d
 		case link.More:
 			o.Status = Open
 		case o.Status == Skipped:
+			o.Status = Expected
+		}
+		return nil
+	})
+}
+
+// UnlinkTransactions says that transactions do not pay a cost, whether a person
+// linked them to this due date or they were recognised by name. They are not
+// recognised again; linking one takes it back.
+func (s *Service) UnlinkTransactions(ctx context.Context, userID int64, ref Ref, dueOn Date, transactionIDs []int64) error {
+	if len(transactionIDs) == 0 {
+		return apperrors.Validation("say which transaction did not pay it")
+	}
+	return s.editOccurrence(ctx, userID, ref, dueOn, func(repo Repository, cost PlannedCost, o *Occurrence) error {
+		for _, id := range transactionIDs {
+			if err := linkable(ctx, repo, userID, cost, dueOn, id); err != nil {
+				return err
+			}
+			if err := repo.SetUnlinked(ctx, userID, cost.ID, id, true); err != nil {
+				return err
+			}
+		}
+		linked := len(o.Payments)
+		o.Payments = slices.DeleteFunc(slices.Clone(o.Payments), func(id int64) bool { return slices.Contains(transactionIDs, id) })
+		// What was said about the rest no longer holds without them.
+		if len(o.Payments) < linked && (o.Status == Paid || len(o.Payments) == 0) {
 			o.Status = Expected
 		}
 		return nil

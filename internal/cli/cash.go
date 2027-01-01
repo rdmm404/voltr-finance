@@ -45,6 +45,7 @@ type cashClient interface {
 	SkipOccurrence(context.Context, api.OccurrenceRequest) (api.Occurrence, error)
 	ChangeOccurrence(context.Context, api.ChangeOccurrenceRequest) (api.Occurrence, error)
 	LinkTransaction(context.Context, api.LinkTransactionRequest) (api.Occurrence, error)
+	UnlinkTransaction(context.Context, api.UnlinkTransactionRequest) (api.Occurrence, error)
 	UndoOccurrence(context.Context, api.OccurrenceRequest) (api.Occurrence, error)
 	PostponeSaving(context.Context, api.PostponeRequest) (api.PostponedSaving, error)
 
@@ -119,6 +120,7 @@ type CashSettingsSetCmd struct {
 	MaxAgeDays     *int    `help:"How many days behind the logged transactions may be. Default 3."`
 	CheckDays      *int    `help:"Days between bank checks of chequing and cards. Default 14."`
 	SaveFromMonths *int    `help:"Save up for bills due every N months or more. Default 3."`
+	SaveMinAmount  *string `help:"Save up only for costs and bills of this amount or more. Default 100."`
 }
 
 func (c *CashSettingsSetCmd) Run(ctx *runContext) error {
@@ -128,7 +130,7 @@ func (c *CashSettingsSetCmd) Run(ctx *runContext) error {
 	}
 	settings, err := ctx.cash.UpdateCashSettings(ctx.Context, api.UpdateCashSettingsRequest{
 		UserID: userID, Cushion: c.Cushion, HorizonDays: c.HorizonDays, MaxAgeDays: c.MaxAgeDays,
-		CheckDays: c.CheckDays, SaveFromMonths: c.SaveFromMonths,
+		CheckDays: c.CheckDays, SaveFromMonths: c.SaveFromMonths, SaveMinAmount: c.SaveMinAmount,
 	})
 	return render(ctx, settings, err)
 }

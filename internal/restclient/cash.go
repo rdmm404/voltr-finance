@@ -197,6 +197,10 @@ func (c *Client) LinkTransaction(ctx context.Context, input api.LinkTransactionR
 	return send[api.Occurrence](ctx, c, http.MethodPost, api.CashCostLinkPath, nil, input)
 }
 
+func (c *Client) UnlinkTransaction(ctx context.Context, input api.UnlinkTransactionRequest) (api.Occurrence, error) {
+	return send[api.Occurrence](ctx, c, http.MethodPost, api.CashCostUnlinkPath, nil, input)
+}
+
 func (c *Client) UndoOccurrence(ctx context.Context, input api.OccurrenceRequest) (api.Occurrence, error) {
 	return send[api.Occurrence](ctx, c, http.MethodPost, api.CashCostUndoPath, nil, input)
 }

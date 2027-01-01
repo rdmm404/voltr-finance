@@ -146,7 +146,7 @@ func (s Scenario) Truth() Figures {
 	}
 	var claims []held // on savings
 	for _, c := range s.Config.Costs {
-		saves := c.Every >= 3 || !c.Repeats()
+		saves := (c.Every >= 3 || !c.Repeats()) && c.Cents >= 100_00
 		if c.PaidFrom == Savings {
 			for _, due := range c.Dues(today.AddDate(2, 0, 0)) {
 				owed, on := s.owed(c, due), c.when(due)

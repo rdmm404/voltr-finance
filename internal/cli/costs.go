@@ -15,6 +15,7 @@ type CostsCmd struct {
 	Skip     CostSkipCmd     `cmd:"" help:"Skip a due date: not this time, or someone else paid it."`
 	Change   CostChangeCmd   `cmd:"" help:"Move a due date or change its amount."`
 	Link     CostLinkCmd     `cmd:"" help:"Say which transactions paid a due date. They may be several parts."`
+	Unlink   CostUnlinkCmd   `cmd:"" help:"Say that a transaction did not pay a cost, linked or recognised."`
 	Undo     CostUndoCmd     `cmd:"" help:"Forget what was said about a due date."`
 	Postpone CostPostponeCmd `cmd:"" help:"Put off this month's share of money saved for a cost. Shows what it does; --yes does it."`
 }
@@ -69,7 +70,8 @@ type CostAddCmd struct {
 	Amount      string `required:"" help:"Amount."`
 	Due         string `required:"" placeholder:"YYYY-MM-DD" help:"Due date."`
 	FromAccount string `help:"Account that will pay it, where money for it is saved. A savings account or pocket works. Default: chequing."`
-	SaveUp      *bool  `negatable:"" help:"Save for it a share a month, or not. Default: yes."`
+	SaveUp      *bool  `negatable:"" help:"Save for it a share a month, or not. Default: from 100 up, see 'cash settings'."`
+	SaveFrom    string `placeholder:"YYYY-MM" help:"The month saving for it starts. Default: this one."`
 	Rough       bool   `help:"The amount is only about right."`
 	Notes       string `help:"Notes."`
 }
@@ -85,7 +87,7 @@ func (c *CostAddCmd) Run(ctx *runContext) error {
 	cost, err := ctx.cash.CreatePlannedCost(ctx.Context, api.CreatePlannedCostRequest{
 		UserID: userID, Name: c.Name, Kind: "one_off", Amount: c.Amount, Rough: c.Rough, FirstDueOn: c.Due,
 		Category: c.Category, HouseholdID: c.HouseholdID, BudgetMonthOffset: c.offset(),
-		FromAccount: c.FromAccount, SaveUp: c.SaveUp, Notes: c.Notes,
+		FromAccount: c.FromAccount, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, Notes: c.Notes,
 	})
 	return render(ctx, cost, err)
 }
@@ -102,6 +104,7 @@ type costEdits struct {
 	FromAccount     *string `xor:"account" help:"Account that usually pays it."`
 	FromChequing    bool    `xor:"account" help:"Back to paying from chequing."`
 	SaveUp          *bool   `xor:"save" negatable:"" help:"Save for it a share a month ahead of time, or not."`
+	SaveFrom        *string `placeholder:"YYYY-MM" help:"The month saving for it starts. Empty is when it was added."`
 	Rough           *bool   `negatable:"" help:"Whether the amount is only about right."`
 	Notes           *string `help:"Notes."`
 }
@@ -110,7 +113,7 @@ func (e costEdits) request(userID int64, cost string) api.UpdatePlannedCostReque
 	request := api.UpdatePlannedCostRequest{
 		UserID: userID, Cost: cost, Name: e.Name, FirstDueOn: e.Due, Category: e.Category, ClearCategory: e.NoCategory,
 		HouseholdID: e.HouseholdID, ClearHouseholdID: e.Personal, FromAccount: e.FromAccount, ClearFromAccount: e.FromChequing,
-		SaveUp: e.SaveUp, Rough: e.Rough, Notes: e.Notes,
+		SaveUp: e.SaveUp, SaveFrom: e.SaveFrom, Rough: e.Rough, Notes: e.Notes,
 	}
 	if e.NextMonthBudget != nil {
 		offset := 0
@@ -226,6 +229,23 @@ func (c *CostLinkCmd) Run(ctx *runContext) error {
 	}
 	item, err := ctx.cash.LinkTransaction(ctx.Context, api.LinkTransactionRequest{
 		UserID: userID, Cost: c.Cost, DueOn: c.DueOn, TransactionIDs: c.TransactionID, Close: c.Close, More: c.More,
+	})
+	return render(ctx, item, err)
+}
+
+type CostUnlinkCmd struct {
+	userFlag
+	occurrenceArgs
+	TransactionID []int64 `required:"" placeholder:"INT-64" help:"A transaction that did not pay it; repeatable. 'link' takes it back."`
+}
+
+func (c *CostUnlinkCmd) Run(ctx *runContext) error {
+	userID, err := ctx.user(c.userFlag)
+	if err != nil {
+		return err
+	}
+	item, err := ctx.cash.UnlinkTransaction(ctx.Context, api.UnlinkTransactionRequest{
+		UserID: userID, Cost: c.Cost, DueOn: c.DueOn, TransactionIDs: c.TransactionID,
 	})
 	return render(ctx, item, err)
 }

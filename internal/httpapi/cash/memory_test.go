@@ -180,6 +180,14 @@ func (m *memory) DeleteOccurrence(_ context.Context, _, costID int64, dueOn appc
 	c.Occurrences = slices.DeleteFunc(c.Occurrences, func(o appcash.Occurrence) bool { return o.DueOn == dueOn })
 	return nil
 }
+func (m *memory) SetUnlinked(_ context.Context, _, costID, id int64, unlinked bool) error {
+	c := m.cost(costID)
+	c.Unlinked = slices.DeleteFunc(slices.Clone(c.Unlinked), func(x int64) bool { return x == id })
+	if unlinked {
+		c.Unlinked = append(c.Unlinked, id)
+	}
+	return nil
+}
 func (m *memory) FindTransaction(_ context.Context, _, id int64) (appcash.Transaction, error) {
 	i := slices.IndexFunc(m.spending, func(t appcash.Transaction) bool { return t.ID == id })
 	if i < 0 {

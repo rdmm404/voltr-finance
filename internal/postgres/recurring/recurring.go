@@ -32,7 +32,11 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 	if err != nil {
 		return nil, err
 	}
-	names, err := q.ListPlannedCostNames(ctx, ids)
+	names, err := q.ListStatementNames(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	unlinked, err := q.ListUnlinked(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -45,15 +49,15 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 	for _, row := range rows {
 		cost := cash.PlannedCost{
 			ID: row.ID, UserID: row.UserID, Name: row.Name, Kind: cash.CostKind(row.Kind), AmountCents: m.Cents(row.Amount), Varies: row.Varies,
-			FirstDueOn: postgres.Day(row.FirstDueOn), EndsOn: postgres.Day(row.EndsOn), SaveUp: row.SaveUp,
+			FirstDueOn: postgres.Day(row.FirstDueOn), EndsOn: postgres.Day(row.EndsOn), SaveUp: row.SaveUp, SaveFrom: postgres.Day(row.SaveFrom),
 			CategoryID: row.CategoryID, HouseholdID: row.HouseholdID, PaidFromAccountID: row.PaidFromAccountID,
 			BudgetMonthOffset: int(row.BudgetMonthOffset), Notes: row.Notes,
 			CreatedOn: cash.DateOf(row.CreatedAt.Time),
 			Saving: cash.Saving{
-				For: postgres.Day(row.SaveDueOn), From: postgres.Day(row.SaveFrom), PausedFrom: postgres.Day(row.SavePausedFrom), PausedUntil: postgres.Day(row.SavePausedUntil),
+				For: postgres.Day(row.SaveDueOn), From: postgres.Day(row.SaveSpreadFrom), PausedFrom: postgres.Day(row.SavePausedFrom), PausedUntil: postgres.Day(row.SavePausedUntil),
 			},
 		}
-		if base := m.Optional(row.SaveBase); base != nil {
+		if base := m.Optional(row.SaveSpreadBase); base != nil {
 			cost.Saving.BaseCents = *base
 		}
 		if row.EveryCount != nil && row.EveryUnit != nil {
@@ -62,6 +66,11 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 		for _, name := range names {
 			if name.PlannedCostID == row.ID {
 				cost.Statement = append(cost.Statement, name.Name)
+			}
+		}
+		for _, u := range unlinked {
+			if u.PlannedCostID == row.ID {
+				cost.Unlinked = append(cost.Unlinked, u.TransactionID)
 			}
 		}
 		for _, price := range prices {

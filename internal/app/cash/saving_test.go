@@ -531,3 +531,20 @@ func TestNoSuggestionLowersFreeToSpend(t *testing.T) {
 		t.Fatalf("only %d suggestions tried", tried)
 	}
 }
+
+func TestSavingStartsInTheMonthChosen(t *testing.T) {
+	w := tripWorld()
+	w.Costs[0].SaveFrom = "2027-04-01"
+	wantOK(t, w.position("2026-12-22"), 6290, 4790)
+	// April to September hold a sixth each.
+	for month, want := range map[Date]int64{"2026-12-01": 0, "2027-03-01": 0, "2027-04-01": 500, "2027-06-01": 1500, "2027-09-01": 3000} {
+		if got := w.saved(month); got.TargetCents != dollars(want) {
+			t.Errorf("%s: %+v, want %d", month, got, want)
+		}
+	}
+	// A bill that repeats goes back to its own rhythm after that.
+	bill := PlannedCost{FirstDueOn: "2027-10-15", Every: &Every{1, Years}, CreatedOn: "2026-12-05", SaveFrom: "2027-04-01"}
+	if first, second := bill.saveStart("2027-10-15"), bill.saveStart("2028-10-15"); first != "2027-04-01" || second != "2027-10-01" {
+		t.Fatalf("%s %s", first, second)
+	}
+}

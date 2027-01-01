@@ -7,12 +7,16 @@ import "slices"
 // paid from savings, or from a pocket there, chequing holds what is not there
 // yet, until someone moves it.
 
-// Saves reports whether money is put by for a cost ahead of time.
-func (s Settings) Saves(cost PlannedCost) bool {
+// Saves reports whether money is put by ahead of time for a payment of a cost.
+// Unless a person said so, that is for larger ones that do not come often.
+func (s Settings) Saves(cost PlannedCost, cents int64) bool {
 	if cost.SaveUp != nil {
 		return *cost.SaveUp
 	}
-	return !cost.Repeats() || cost.Every.rarerThan(s.SaveFromMonths)
+	if cost.SaveFrom != "" {
+		return true
+	}
+	return cents >= s.SaveMinCents && (!cost.Repeats() || cost.Every.rarerThan(s.SaveFromMonths))
 }
 
 func monthsBetween(from, to Date) int {
@@ -51,9 +55,12 @@ func (cost PlannedCost) savingFor(dueOn Date) Saving {
 }
 
 // saveStart is the month saving for a due date begins: the one the last was due
-// in, or the one the cost was added in.
+// in, or the one the cost was added in unless a person chose another.
 func (cost PlannedCost) saveStart(on Date) Date {
 	start := cost.CreatedOn.MonthStart()
+	if cost.SaveFrom != "" {
+		start = cost.SaveFrom
+	}
 	if cost.Repeats() {
 		start = max(start, on.AddMonths(-cost.Every.months()))
 	}
@@ -76,10 +83,6 @@ func (c *calculation) putAside(month, full Date) []SavedBill {
 	for _, cost := range c.in.Costs {
 		payer := c.account(cost.PaidFromAccountID)
 		away := payer != nil && !payer.spends()
-		saves := c.in.Settings.Saves(cost)
-		if !saves && !away {
-			continue
-		}
 		to := Date("9999-12-31")
 		if cost.Repeats() {
 			to = max(full, month.AddMonths(cost.Every.months()+1).MonthEnd())
@@ -91,7 +94,7 @@ func (c *calculation) putAside(month, full Date) []SavedBill {
 			}
 			if !away || p.on > full {
 				start, saving := cost.saveStart(p.on), cost.savingFor(p.dueOn)
-				if !saves || p.on < max(c.today, month) || monthsBetween(start, p.on) <= 0 || month < start {
+				if !c.in.Settings.Saves(cost, p.cents) || p.on < max(c.today, month) || monthsBetween(start, p.on) <= 0 || month < start {
 					continue
 				}
 				bill.Counted = !away && p.on <= c.horizon

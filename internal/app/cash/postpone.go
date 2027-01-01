@@ -62,10 +62,12 @@ func (s *Service) PostponeSaving(ctx context.Context, userID int64, householdIDs
 		on := due.on
 		start := cost.saveStart(on)
 		switch {
-		case !before.in.Settings.Saves(cost):
+		case !before.in.Settings.Saves(cost, due.cents):
 			return apperrors.Validation("no money is put by for " + cost.Name + " ahead of time, so there is nothing to postpone")
 		case change.Undo && cost.savingFor(due.dueOn) == (Saving{}):
 			return apperrors.Validation("saving for " + cost.Name + " was not postponed")
+		case !change.Undo && month < start:
+			return apperrors.Validation("saving for " + cost.Name + " only starts in " + string(start)[:7] + ", so there is nothing to postpone")
 		case !change.Undo && monthsBetween(month, on) <= 1:
 			return apperrors.Validation(cost.Name + " is due " + string(on) + ": this is the last month to put money by for it, so it cannot wait")
 		}

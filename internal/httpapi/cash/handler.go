@@ -56,6 +56,7 @@ type Service interface {
 	ChangeOccurrence(context.Context, int64, appcash.Ref, appcash.Date, appcash.Date, *int64) error
 	ResetOccurrence(context.Context, int64, appcash.Ref, appcash.Date) error
 	LinkTransactions(context.Context, int64, appcash.Ref, appcash.Date, appcash.Link) error
+	UnlinkTransactions(context.Context, int64, appcash.Ref, appcash.Date, []int64) error
 	UndoOccurrence(context.Context, int64, appcash.Ref, appcash.Date) error
 	PostponeSaving(context.Context, int64, []int64, appcash.Ref, appcash.Postpone) (appcash.Postponed, error)
 }
@@ -120,6 +121,7 @@ func (h *Handler) Register(router *httpapi.Router) {
 	router.HandleFunc(http.MethodPost, api.CashCostSkipPath, h.skipCost)
 	router.HandleFunc(http.MethodPost, api.CashCostChangePath, h.changeCost)
 	router.HandleFunc(http.MethodPost, api.CashCostLinkPath, h.linkCost)
+	router.HandleFunc(http.MethodPost, api.CashCostUnlinkPath, h.unlinkCost)
 	router.HandleFunc(http.MethodPost, api.CashCostUndoPath, h.undoCost)
 	router.HandleFunc(http.MethodPost, api.CashCostPostponePath, h.postponeCost)
 }
@@ -186,7 +188,7 @@ func requiredDate(field, value string) (appcash.Date, error) {
 func settings(item appcash.Settings) api.CashSettings {
 	return api.CashSettings{
 		Cushion: money(item.CushionCents), HorizonDays: item.HorizonDays, MaxAgeDays: item.MaxAgeDays,
-		CheckDays: item.CheckDays, SaveFromMonths: item.SaveFromMonths,
+		CheckDays: item.CheckDays, SaveFromMonths: item.SaveFromMonths, SaveMinAmount: money(item.SaveMinCents),
 	}
 }
 
@@ -210,12 +212,19 @@ func (h *Handler) updateSettings(w http.ResponseWriter, request *http.Request) {
 
 func (h *Handler) saveSettings(ctx context.Context, body api.UpdateCashSettingsRequest) (appcash.Settings, error) {
 	if body == (api.UpdateCashSettingsRequest{UserID: body.UserID}) {
-		return appcash.Settings{}, apperrors.Validation("give at least one of cushion, horizonDays, maxAgeDays, checkDays or saveFromMonths")
+		return appcash.Settings{}, apperrors.Validation("give at least one of cushion, horizonDays, maxAgeDays, checkDays, saveFromMonths or saveMinAmount")
 	}
 	var cushion int64
 	if body.Cushion != nil {
 		var err error
 		if cushion, err = parseMoney("cushion", *body.Cushion); err != nil {
+			return appcash.Settings{}, err
+		}
+	}
+	var least int64
+	if body.SaveMinAmount != nil {
+		var err error
+		if least, err = parseMoney("saveMinAmount", *body.SaveMinAmount); err != nil {
 			return appcash.Settings{}, err
 		}
 	}
@@ -234,6 +243,9 @@ func (h *Handler) saveSettings(ctx context.Context, body api.UpdateCashSettingsR
 		}
 		if body.SaveFromMonths != nil {
 			item.SaveFromMonths = *body.SaveFromMonths
+		}
+		if body.SaveMinAmount != nil {
+			item.SaveMinCents = least
 		}
 	})
 }

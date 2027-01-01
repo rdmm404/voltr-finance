@@ -19,6 +19,7 @@ type RecurringCmd struct {
 	Skip    CostSkipCmd         `cmd:"" help:"Skip a due date: not this time, or someone else paid it."`
 	Change  CostChangeCmd       `cmd:"" help:"Move one due date or change its amount."`
 	Link    CostLinkCmd         `cmd:"" help:"Say which transactions paid a due date. Only needed when they do not carry its name."`
+	Unlink  CostUnlinkCmd       `cmd:"" help:"Say that a transaction did not pay one, linked or recognised by its name."`
 	Undo    CostUndoCmd         `cmd:"" help:"Forget what was said about a due date."`
 
 	Postpone CostPostponeCmd `cmd:"" help:"Put off this month's share of money saved for one. Shows what it does; --yes does it."`
@@ -73,7 +74,8 @@ type RecurringAddCmd struct {
 	Until           string   `placeholder:"YYYY-MM-DD" help:"Nothing is due after this day."`
 	FromAccount     string   `help:"Account or card that pays it. Default: chequing."`
 	StatementName   []string `sep:"none" help:"What statements call it, when not its name; repeatable. A logged transaction with it marks the payment paid."`
-	SaveUp          *bool    `negatable:"" help:"Hold money back for it ahead of time, or not. Default: when due every 3 months or more."`
+	SaveUp          *bool    `negatable:"" help:"Hold money back for it ahead of time, or not. Default: when due every 3 months or more and 100 or more, see 'cash settings'."`
+	SaveFrom        string   `placeholder:"YYYY-MM" help:"The month saving for it starts. Default: this one."`
 	AlreadyInBudget bool     `help:"Its budget line already includes it, so the line's total stays."`
 	Notes           string   `help:"Notes."`
 }
@@ -97,7 +99,7 @@ func (c *RecurringAddCmd) Run(ctx *runContext) error {
 	cost, err := ctx.cash.CreatePlannedCost(ctx.Context, api.CreatePlannedCostRequest{
 		UserID: userID, Name: c.Name, Kind: kind, Amount: c.Amount, Rough: c.Rough, FirstDueOn: c.Due, Every: repeats, EndsOn: c.Until,
 		Category: c.Category, HouseholdID: c.HouseholdID, BudgetMonthOffset: c.offset(), FromAccount: c.FromAccount,
-		StatementNames: c.StatementName, SaveUp: c.SaveUp, AlreadyInBudget: c.AlreadyInBudget, Notes: c.Notes,
+		StatementNames: c.StatementName, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, AlreadyInBudget: c.AlreadyInBudget, Notes: c.Notes,
 	})
 	return render(ctx, cost, err)
 }

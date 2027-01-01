@@ -169,6 +169,17 @@ func TestSavingForACostCanWait(t *testing.T) {
 		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"trip","householdIds":[9]}`, 404, "not in household 9"),
 		patched("/v1/cash/costs", `{"userId":1,"cost":"trip","saveUp":false}`, 200, `"saveUp":false`),
 		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"trip"}`, 400, "nothing to postpone"),
+		patched("/v1/cash/costs", `{"userId":1,"cost":"trip","saveUp":false,"saveFrom":"2026-07"}`, 400, "not both"),
+		patched("/v1/cash/costs", `{"userId":1,"cost":"trip","saveFrom":"July"}`, 400, "a month like"),
+		patched("/v1/cash/costs", `{"userId":1,"cost":"trip","saveUp":true,"saveFrom":"2026-11"}`, 400, "before the month it is due in, 2026-11"),
+		patched("/v1/cash/costs", `{"userId":1,"cost":"trip","clearSaveUp":true,"saveFrom":"2026-07"}`, 200, `"saveFrom":"2026-07"`),
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"trip"}`, 400, "only starts in 2026-07"),
+		patched("/v1/cash/costs", `{"userId":1,"cost":"trip","saveFrom":""}`, 200, `"fromAccount":"Pocket","budgetMonthOffset":0`),
+		// Small ones are saved for only when asked.
+		post("/v1/cash/costs", `{"userId":1,"name":"Gift","kind":"one_off","amount":"99.99","firstDueOn":"2026-11-20"}`, 201),
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"gift"}`, 400, "nothing to postpone"),
+		patched("/v1/cash/settings", `{"userId":1,"saveMinAmount":"50"}`, 200, `"saveMinAmount":"50.00"`),
+		post("/v1/cash/costs/postpone", `{"userId":1,"cost":"gift"}`, 200, `"saved":false`),
 	)
 }
 
@@ -255,7 +266,7 @@ func TestPaysHaveThePositionsStateAndSkipThoseBeforeTheAnchor(t *testing.T) {
 
 func TestSettingsChangeOnlyWhatIsGiven(t *testing.T) {
 	run(t, router(),
-		patched("/v1/cash/settings", `{"userId":1,"cushion":"500"}`, 200, `{"cushion":"500.00","horizonDays":14,"maxAgeDays":3,"checkDays":14,"saveFromMonths":3}`),
+		patched("/v1/cash/settings", `{"userId":1,"cushion":"500"}`, 200, `{"cushion":"500.00","horizonDays":14,"maxAgeDays":3,"checkDays":14,"saveFromMonths":3,"saveMinAmount":"100.00"}`),
 		patched("/v1/cash/settings", `{"userId":1,"horizonDays":30}`, 200, `"cushion":"500.00","horizonDays":30`),
 		patched("/v1/cash/settings", `{"userId":1,"checkDays":7,"saveFromMonths":6}`, 200, `"horizonDays":30,"maxAgeDays":3,"checkDays":7,"saveFromMonths":6`),
 		patched("/v1/cash/settings", `{"userId":1}`, 400, "at least one"),
@@ -320,7 +331,8 @@ func TestPayroll(t *testing.T) {
 
 func TestPlannedCostLifecycle(t *testing.T) {
 	repo := &memory{settings: appcash.DefaultSettings()}
-	for id, cents := range map[int64]int64{77: 60000, 78: 40000, 79: -500} {
+	for i, cents := range []int64{60000, 40000, -500} {
+		id := int64(77 + i)
 		repo.spending = append(repo.spending, appcash.Transaction{ID: id, AuthorID: 1, AmountCents: cents, At: time.Date(2026, 3, 2, 17, 0, 0, 0, time.UTC)})
 	}
 	link := func(rest string, status int, contains ...string) exchange {

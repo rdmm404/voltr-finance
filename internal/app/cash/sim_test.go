@@ -68,7 +68,7 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 	cfg := s.Config
 	today := s.Today()
 	out := cash.Snapshot{UserID: me, CompleteThrough: day(today),
-		Settings: cash.Settings{CushionCents: cfg.Cushion, HorizonDays: cfg.HorizonDays, MaxAgeDays: 3, CheckDays: 14, SaveFromMonths: 3}}
+		Settings: cash.Settings{CushionCents: cfg.Cushion, HorizonDays: cfg.HorizonDays, MaxAgeDays: 3, CheckDays: 14, SaveFromMonths: 3, SaveMinCents: 100_00}}
 
 	for _, name := range append([]string{simtest.Chequing, simtest.Savings}, s.Cards()...) {
 		a := cash.AccountState{Account: cash.Account{ID: accountIDs[name], Name: name, Kind: cash.Card, PaymentDay: cfg.PaymentDays[name]}}

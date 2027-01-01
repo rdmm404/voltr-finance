@@ -144,6 +144,11 @@ func TestSavingForRareBills(t *testing.T) {
 		"switched off":                   {func(c *PlannedCost, _ *Settings) { c.SaveUp = ptr(false) }, 0},
 		"rarer than the setting":         {func(_ *PlannedCost, s *Settings) { s.SaveFromMonths = 7 }, 0},
 		"switched on for a rare setting": {func(c *PlannedCost, s *Settings) { s.SaveFromMonths = 7; c.SaveUp = ptr(true) }, 100},
+		"smaller than the setting":       {func(c *PlannedCost, s *Settings) { s.SaveMinCents = dollars(601) }, 0},
+		"just large enough":              {func(c *PlannedCost, s *Settings) { s.SaveMinCents = dollars(600) }, 100},
+		"small and switched on":          {func(c *PlannedCost, s *Settings) { s.SaveMinCents, c.SaveUp = dollars(601), ptr(true) }, 100},
+		"small with a month to start":    {func(c *PlannedCost, s *Settings) { s.SaveMinCents, c.SaveFrom = dollars(601), "2026-12-01" }, 100},
+		"monthly and large":              {func(c *PlannedCost, s *Settings) { s.SaveMinCents, c.Every = dollars(1), &Every{1, Months} }, 0},
 		"paid from savings":              {func(c *PlannedCost, _ *Settings) { c.PaidFromAccountID = ptr(savingsID) }, 0},
 		"monthly":                        {func(c *PlannedCost, _ *Settings) { c.Every = &Every{1, Months} }, 0},
 	} {
@@ -305,4 +310,26 @@ func TestStatementNamesMatchWholeWords(t *testing.T) {
 	if !strings.Contains(merchant("Phone 1234 Dec 2026"), "phone") {
 		t.Fatal(merchant("Phone 1234 Dec 2026"))
 	}
+}
+
+func TestAnUnlinkedTransactionIsNotRecognisedAgain(t *testing.T) {
+	w := base()
+	w.Costs = []PlannedCost{{ID: 1, Name: "Gym", Kind: Bill, AmountCents: dollars(50), FirstDueOn: "2026-12-20", Every: &Every{1, Months}, CreatedOn: "2026-12-01"}}
+	id := w.spend("2026-12-20", 50, health, nil)
+	w.on(chequingID)
+	w.Transactions[len(w.Transactions)-1].Description = "GYM shoes"
+	status := func() (OccurrenceStatus, []int64) {
+		c := newCalculation(w.Snapshot, at("2026-12-22", 15))
+		c.match()
+		return c.dues[0].item.Status, c.dues[0].item.TransactionIDs
+	}
+	if got, ids := status(); got != Paid || !slices.Equal(ids, []int64{id}) {
+		t.Fatalf("%s %v", got, ids)
+	}
+	w.Costs[0].Unlinked = []int64{id}
+	if got, ids := status(); got != Expected || len(ids) != 0 {
+		t.Fatalf("%s %v", got, ids)
+	}
+	// Nor is it asked about.
+	wantNoWarning(t, w.position("2026-12-22"), CodeMayBePaid)
 }

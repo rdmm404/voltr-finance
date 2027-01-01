@@ -62,6 +62,8 @@ type Repository interface {
 	// SaveOccurrence replaces the due date with the payments linked to it.
 	SaveOccurrence(ctx context.Context, userID, costID int64, occurrence Occurrence) error
 	DeleteOccurrence(ctx context.Context, userID, costID int64, dueOn Date) error
+	// SetUnlinked records that a transaction does not pay a cost, or forgets it.
+	SetUnlinked(ctx context.Context, userID, costID, transactionID int64, unlinked bool) error
 
 	// SyncBudgets brings budgets in line with the bills and subscriptions due in
 	// their months, and records what changed.

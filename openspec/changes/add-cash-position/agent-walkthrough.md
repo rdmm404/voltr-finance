@@ -74,7 +74,7 @@ voltr-finance costs upcoming --to 2027-09-30
 voltr-finance cash position --projection     # JSON with chequing day by day for six weeks
 ```
 
-When a one-off cost is paid, log the transaction and link it: `voltr-finance costs link "Festival pass" 2027-09-01 --transaction-id 101`. Bills need this only when no logged transaction carries their name, for example rent sent in several transfers. A bill someone else paid is `recurring skip`.
+When a one-off cost is paid, log the transaction and link it: `voltr-finance costs link "Festival pass" 2027-09-01 --transaction-id 101`. Bills need this only when no logged transaction carries their name, for example rent sent in several transfers. A bill someone else paid is `recurring skip`. If Voltr took the wrong transaction for a bill, `recurring unlink` it with its id.
 
 ## Saving for something
 
@@ -85,6 +85,7 @@ voltr-finance costs postpone Trip --format text          # what it would do
 voltr-finance costs postpone Trip --yes                  # or --spread --yes
 ```
 
+- Costs under 100 are only saved for with `--save-up`. `--save-from 2027-05` starts saving in May instead of now.
 - Without `--from-account` the money is held in chequing, and there is nothing to move.
 - "What is my chequing money for?": `chequingBreakdown` in `cash position`.
 - "Can I skip saving this month?": run `costs postpone` without `--yes`, show what next month would have left, and add `--yes` after the owner agrees.

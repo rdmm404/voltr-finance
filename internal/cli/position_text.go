@@ -290,7 +290,8 @@ func advice(position api.CashPosition, notices []api.CashNotice, options Positio
 			link := func(rest string) string { return command("%s link %s %s %s", group(reason.Cost), cost, date, rest) }
 			switch {
 			case reason.TransactionID != 0:
-				steps = append(steps, step{"that transaction paid it", "If that transaction paid it, run: ", link(fmt.Sprintf("--transaction-id %d", reason.TransactionID))})
+				steps = append(steps, step{"that transaction paid it", "If that transaction paid it, run: ", link(fmt.Sprintf("--transaction-id %d", reason.TransactionID))},
+					step{"it did not", "If it did not, run: ", command("%s unlink %s %s --transaction-id %d", group(reason.Cost), cost, date, reason.TransactionID)})
 			case reason.Code == "partly_paid":
 				steps = append(steps, step{"nothing more is coming", "If nothing more is coming, run: ", link("--close")})
 			}

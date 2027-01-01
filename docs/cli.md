@@ -425,7 +425,7 @@ $VOLTR cash position --format text
 $VOLTR cash reviewed --through 2026-05-09
 $VOLTR cash settings
 $VOLTR cash settings set --cushion 500.00 --horizon-days 14 --max-age-days 3
-$VOLTR cash settings set --check-days 14 --save-from-months 3
+$VOLTR cash settings set --check-days 14 --save-from-months 3 --save-min-amount 100
 ```
 
 `cash position` returns JSON without the projected days (only
@@ -478,7 +478,8 @@ A warning leaves the figures in place. Those that a command can settle carry a
 - `price_changed`, `charged_after_end`: a bill charged another amount, or after
   its end date.
 - `may_be_paid`: a transaction looks like a payment. `recurring link` or `costs
-  link` settles it. Until then the payment is still held.
+  link` settles it, or `unlink` if it is something else. Until then the payment is
+  still held.
 - `partly_paid`: some of a payment is in and the rest is still held. Link the
   rest, or `link --close` if nothing more is coming.
 - `pockets_hold_too_much`: more is assigned to pockets than their account holds.
@@ -606,6 +607,7 @@ $VOLTR recurring edit Music --statement-name "MUSIC CO" --statement-name "MUSICC
 $VOLTR recurring end Music --last 2026-08-08
 $VOLTR recurring link Rent 2026-05-31 --transaction-id 101 --transaction-id 102
 $VOLTR recurring link Rent 2026-05-31 --close
+$VOLTR recurring unlink Rent 2026-05-31 --transaction-id 102
 $VOLTR recurring skip Rent 2026-06-30
 $VOLTR recurring change Rent 2026-07-31 --to 2026-08-02 --amount 1600.00   # or --reset
 $VOLTR recurring undo Rent 2026-05-31
@@ -638,6 +640,11 @@ says nothing more is coming, `--more` that a rough amount is not all in yet. Whe
 someone else paid it and there is no transaction, `recurring skip` it. A payment
 counts in the budget month of its bill, whatever day the money left.
 
+`recurring unlink` says a transaction did not pay a bill, whether it was linked by
+hand or recognised by name. It is not recognised as that bill again, unless it is
+linked. `recurring undo` only forgets what was said by hand, so a transaction that
+carries the name is recognised again.
+
 With `--category`, its budget line grows by the amount in the months it is due,
 from this month on, and each change is in the budget's history. The result lists
 them in `budgetChanges`. `--already-in-budget` takes it out of the part of the
@@ -645,8 +652,8 @@ line set by hand, so the total stays; the payment then has to be in this month's
 budget. `recurring price` keeps the old price for earlier due dates and cannot
 start before this month. A charge at another price is only pointed out.
 
-A payment due every `save-from-months` months or less often is saved for, a part
-each month. `--save-up` and `--no-save-up` decide it for one payment.
+A payment due every `save-from-months` months or less often, of `save-min-amount`
+or more, is saved for a part each month. See Saving ahead.
 
 `recurring suggest` looks for charges with the same name, steady gaps and about
 the same amount, and gives the command that adds each in `add`. It adds nothing.
@@ -664,12 +671,13 @@ $VOLTR costs upcoming --to 2026-09-30
 $VOLTR costs link "Festival pass" 2026-09-01 --transaction-id 101
 $VOLTR costs change "Festival pass" 2026-09-01 --to 2026-09-05   # or --reset
 $VOLTR costs add Trip --amount 3000.00 --due 2026-11-20 --from-account "Trip pocket"
+$VOLTR costs add Laptop --amount 1200.00 --due 2026-12-01 --save-from 2026-08
 $VOLTR costs postpone Trip --format text
 $VOLTR costs postpone Trip --spread --yes
 $VOLTR costs postpone Trip --undo --yes
 ```
 
-One-off costs. `link`, `skip` and `undo` work as they do for `recurring`. A cost
+One-off costs. `link`, `unlink`, `skip` and `undo` work as they do for `recurring`. A cost
 is never paid by its name alone: when a transaction looks like it, the position
 asks.
 
@@ -685,6 +693,12 @@ A one-off cost, and a bill that comes rarely, is saved for a share a month: from
 the month it was added, or the one the bill is due in before that, until the month
 before it is due. A cost due the next month is saved for whole. `savedForBills`
 has the `target` for today and where it is.
+
+By default that is for amounts of 100 or more, and for bills due every 3 months or
+less often. `cash settings set` changes both. `--save-up` and `--no-save-up` decide
+it for one cost or bill. `--save-from 2026-08` starts saving in that month instead,
+so nothing is held before it, and saves for a small one too. What is not saved for
+is counted once it is due within the horizon.
 
 Where the money is depends on what pays the cost:
 
