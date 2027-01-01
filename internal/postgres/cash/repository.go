@@ -3,6 +3,7 @@ package cash
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -573,10 +574,19 @@ func every(cost appcash.PlannedCost) (count *int32, unit *string) {
 	return &n, &u
 }
 
+// statementNames is what statements call a cost, as a JSON list; none is an empty one.
+func statementNames(c appcash.PlannedCost) ([]byte, error) {
+	return json.Marshal(append([]string{}, c.Statement...))
+}
+
 func (r *Repository) InsertPlannedCost(ctx context.Context, userID int64, c appcash.PlannedCost) (appcash.PlannedCost, error) {
 	count, unit := every(c)
+	names, err := statementNames(c)
+	if err != nil {
+		return appcash.PlannedCost{}, err
+	}
 	row, err := r.queries().InsertPlannedCost(ctx, sqlc.InsertPlannedCostParams{
-		UserID: userID, Name: c.Name, Kind: string(c.Kind), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
+		UserID: userID, Name: c.Name, StatementNames: names, Kind: string(c.Kind), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
 		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, SaveFrom: postgres.Date(c.SaveFrom), EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
 		PaidFromAccountID: c.PaidFromAccountID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
 		Notes: c.Notes,
@@ -585,17 +595,21 @@ func (r *Repository) InsertPlannedCost(ctx context.Context, userID int64, c appc
 		return appcash.PlannedCost{}, mapError(err)
 	}
 	c.ID, c.UserID = row.ID, userID
-	return c, r.saveParts(ctx, c)
+	return c, r.savePrices(ctx, c)
 }
 
 func (r *Repository) UpdatePlannedCost(ctx context.Context, userID int64, c appcash.PlannedCost) error {
 	count, unit := every(c)
+	names, err := statementNames(c)
+	if err != nil {
+		return err
+	}
 	var base *int64
 	if c.Saving.From != "" {
 		base = &c.Saving.BaseCents
 	}
-	err := found(r.queries().UpdatePlannedCost(ctx, sqlc.UpdatePlannedCostParams{
-		ID: c.ID, UserID: userID, Name: c.Name, Kind: string(c.Kind), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
+	err = found(r.queries().UpdatePlannedCost(ctx, sqlc.UpdatePlannedCostParams{
+		ID: c.ID, UserID: userID, Name: c.Name, StatementNames: names, Kind: string(c.Kind), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
 		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, SaveFrom: postgres.Date(c.SaveFrom), EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
 		PaidFromAccountID: c.PaidFromAccountID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
 		SaveDueOn: postgres.Date(c.Saving.For), SaveSpreadFrom: postgres.Date(c.Saving.From), SaveSpreadBase: postgres.Numeric(base),
@@ -605,30 +619,19 @@ func (r *Repository) UpdatePlannedCost(ctx context.Context, userID int64, c appc
 	if err != nil {
 		return err
 	}
-	return r.saveParts(ctx, c)
+	return r.savePrices(ctx, c)
 }
 
-// saveParts replaces a cost's statement names and prices. The first price is
-// stored from the first due date.
-func (r *Repository) saveParts(ctx context.Context, c appcash.PlannedCost) error {
+// savePrices replaces a cost's prices. The first is stored from the first due date.
+func (r *Repository) savePrices(ctx context.Context, c appcash.PlannedCost) error {
 	q := r.queries()
-	names := append([]string{}, c.Statement...)
 	prices := append([]appcash.Price{{StartsOn: c.FirstDueOn, AmountCents: c.AmountCents}}, c.Prices...)
 	starts := make([]pgtype.Date, 0, len(prices))
 	for _, price := range prices {
 		starts = append(starts, postgres.Date(price.StartsOn))
 	}
-	err := errors.Join(
-		q.DeleteStatementNames(ctx, sqlc.DeleteStatementNamesParams{ID: c.ID, Keep: names}),
-		q.DeletePlannedCostPrices(ctx, sqlc.DeletePlannedCostPricesParams{ID: c.ID, Keep: starts}),
-	)
-	if err != nil {
+	if err := q.DeletePlannedCostPrices(ctx, sqlc.DeletePlannedCostPricesParams{ID: c.ID, Keep: starts}); err != nil {
 		return mapError(err)
-	}
-	for _, name := range names {
-		if err := q.SaveStatementName(ctx, sqlc.SaveStatementNameParams{PlannedCostID: c.ID, Name: name}); err != nil {
-			return mapError(err)
-		}
 	}
 	for i, price := range prices {
 		if err := q.SavePlannedCostPrice(ctx, sqlc.SavePlannedCostPriceParams{PlannedCostID: c.ID, StartsOn: starts[i], Amount: postgres.Numeric(&price.AmountCents)}); err != nil {

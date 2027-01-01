@@ -81,12 +81,12 @@ Anything that repeats, such as rent, a phone bill, a subscription or a yearly fe
 
 ## Data Model
 
-Two migrations: 19 new tables, and one new column on each of two existing tables.
+Two migrations: 18 new tables, and one new column on each of two existing tables.
 
 - **Accounts:** `account` (a pocket names its savings account), `account_reading` (openings, checks and typed values), `account_adjustment` (accepted differences), `account_transfer`, and `transaction.account_id`, which only fits an account of the transaction's author.
 - **Pay:** `income_source`, `payroll`, `salary_rate`, `match_tier`, `pay_deduction`, `paycheque`.
 - **Cash:** `transaction_checkpoint`, `cash_settings`.
-- **Costs, bills and subscriptions:** `planned_cost`, `planned_cost_statement_name`, `planned_cost_price` (every price, from the day it starts), `planned_cost_occurrence`, `planned_cost_payment` (the transactions that paid a due date), `planned_cost_unlinked` (transactions that only look like a payment).
+- **Costs, bills and subscriptions:** `planned_cost`, `planned_cost_price` (every price, from the day it starts), `planned_cost_occurrence`, `planned_cost_payment` (the transactions that paid a due date), `planned_cost_unlinked` (transactions that only look like a payment).
 - **Budgets:** `budget_change`, and `budget_line.recurring_amount`. `allocation_amount` stays the total, and existing lines start as all hand-set.
 
 Readings and checkpoints are only ever added, so history stays true. Balances, differences, payment matches, repeating dates, take-home and what's saved for a cost are worked out when needed, not stored.

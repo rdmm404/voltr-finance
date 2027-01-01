@@ -18,8 +18,7 @@ import (
 // Actor is who the budget history says made these changes.
 const Actor = "voltr"
 
-// Costs turns stored costs into whole ones, with their occurrences, statement
-// names and prices.
+// Costs turns stored costs into whole ones, with their occurrences and prices.
 func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cash.PlannedCost, error) {
 	ids := make([]int64, 0, len(rows))
 	for _, row := range rows {
@@ -30,10 +29,6 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 		return nil, err
 	}
 	payments, err := q.ListCostPayments(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	names, err := q.ListStatementNames(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -64,10 +59,8 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 		if row.EveryCount != nil && row.EveryUnit != nil {
 			cost.Every = &cash.Every{Count: int(*row.EveryCount), Unit: cash.Unit(*row.EveryUnit)}
 		}
-		for _, name := range names {
-			if name.PlannedCostID == row.ID {
-				cost.Statement = append(cost.Statement, name.Name)
-			}
+		if err := json.Unmarshal(row.StatementNames, &cost.Statement); err != nil {
+			return nil, fmt.Errorf("statement names of planned cost %d: %w", row.ID, err)
 		}
 		for _, u := range unlinked {
 			if u.PlannedCostID == row.ID {

@@ -536,6 +536,8 @@ type DeletePlannedCostPricesParams struct {
 	Keep []pgtype.Date `json:"keep"`
 }
 
+// The cost has just been written by its owner in this transaction. Prices that
+// stay keep the day they were added.
 func (q *Queries) DeletePlannedCostPrices(ctx context.Context, arg DeletePlannedCostPricesParams) error {
 	_, err := q.db.Exec(ctx, deletePlannedCostPrices, arg.ID, arg.Keep)
 	return err
@@ -552,22 +554,6 @@ type DeleteSalaryRatesParams struct {
 
 func (q *Queries) DeleteSalaryRates(ctx context.Context, arg DeleteSalaryRatesParams) error {
 	_, err := q.db.Exec(ctx, deleteSalaryRates, arg.IncomeSourceID, arg.Keep)
-	return err
-}
-
-const deleteStatementNames = `-- name: DeleteStatementNames :exec
-DELETE FROM planned_cost_statement_name WHERE planned_cost_id = $1::BIGINT AND NOT (name = ANY($2::VARCHAR[]))
-`
-
-type DeleteStatementNamesParams struct {
-	ID   int64    `json:"id"`
-	Keep []string `json:"keep"`
-}
-
-// The cost has just been written by its owner in this transaction. Names and
-// prices that stay keep the day they were added.
-func (q *Queries) DeleteStatementNames(ctx context.Context, arg DeleteStatementNamesParams) error {
-	_, err := q.db.Exec(ctx, deleteStatementNames, arg.ID, arg.Keep)
 	return err
 }
 
@@ -1780,19 +1766,20 @@ func (q *Queries) InsertIncomeSource(ctx context.Context, arg InsertIncomeSource
 }
 
 const insertPlannedCost = `-- name: InsertPlannedCost :one
-INSERT INTO planned_cost (user_id, name, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on,
+INSERT INTO planned_cost (user_id, name, statement_names, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on,
     category_id, household_id, paid_from_account_id, budget_month_offset, notes)
-VALUES ($1::BIGINT, $2::VARCHAR, $3::VARCHAR,
-    $4::BOOLEAN, $5::DATE, $6::INTEGER, $7::VARCHAR,
-    $8::BOOLEAN, $9::DATE, $10::DATE, $11::BIGINT,
-    $12::BIGINT, $13::BIGINT,
-    $14::SMALLINT, $15::TEXT)
-RETURNING id, user_id, name, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, save_due_on, save_spread_from, save_spread_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at
+VALUES ($1::BIGINT, $2::VARCHAR, $3::JSONB, $4::VARCHAR,
+    $5::BOOLEAN, $6::DATE, $7::INTEGER, $8::VARCHAR,
+    $9::BOOLEAN, $10::DATE, $11::DATE, $12::BIGINT,
+    $13::BIGINT, $14::BIGINT,
+    $15::SMALLINT, $16::TEXT)
+RETURNING id, user_id, name, statement_names, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, save_due_on, save_spread_from, save_spread_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at
 `
 
 type InsertPlannedCostParams struct {
 	UserID            int64       `json:"userId"`
 	Name              string      `json:"name"`
+	StatementNames    []byte      `json:"statementNames"`
 	Kind              string      `json:"kind"`
 	Varies            bool        `json:"varies"`
 	FirstDueOn        pgtype.Date `json:"firstDueOn"`
@@ -1812,6 +1799,7 @@ func (q *Queries) InsertPlannedCost(ctx context.Context, arg InsertPlannedCostPa
 	row := q.db.QueryRow(ctx, insertPlannedCost,
 		arg.UserID,
 		arg.Name,
+		arg.StatementNames,
 		arg.Kind,
 		arg.Varies,
 		arg.FirstDueOn,
@@ -1831,6 +1819,7 @@ func (q *Queries) InsertPlannedCost(ctx context.Context, arg InsertPlannedCostPa
 		&i.ID,
 		&i.UserID,
 		&i.Name,
+		&i.StatementNames,
 		&i.Kind,
 		&i.Varies,
 		&i.FirstDueOn,
@@ -2860,7 +2849,7 @@ func (q *Queries) ListPlannedCostPrices(ctx context.Context, ids []int64) ([]Pla
 }
 
 const listPlannedCosts = `-- name: ListPlannedCosts :many
-SELECT id, user_id, name, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, save_due_on, save_spread_from, save_spread_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost WHERE user_id = $1::BIGINT ORDER BY id
+SELECT id, user_id, name, statement_names, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, save_due_on, save_spread_from, save_spread_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost WHERE user_id = $1::BIGINT ORDER BY id
 `
 
 func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]PlannedCost, error) {
@@ -2876,6 +2865,7 @@ func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]Planned
 			&i.ID,
 			&i.UserID,
 			&i.Name,
+			&i.StatementNames,
 			&i.Kind,
 			&i.Varies,
 			&i.FirstDueOn,
@@ -2908,7 +2898,7 @@ func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]Planned
 }
 
 const listRepeatingCosts = `-- name: ListRepeatingCosts :many
-SELECT id, user_id, name, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, save_due_on, save_spread_from, save_spread_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost
+SELECT id, user_id, name, statement_names, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, save_due_on, save_spread_from, save_spread_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost
 WHERE every_count IS NOT NULL AND category_id IS NOT NULL
   AND (household_id = $1::BIGINT
        OR (household_id IS NULL AND user_id = $2::BIGINT))
@@ -2934,6 +2924,7 @@ func (q *Queries) ListRepeatingCosts(ctx context.Context, arg ListRepeatingCosts
 			&i.ID,
 			&i.UserID,
 			&i.Name,
+			&i.StatementNames,
 			&i.Kind,
 			&i.Varies,
 			&i.FirstDueOn,
@@ -2986,35 +2977,6 @@ func (q *Queries) ListSalaryRates(ctx context.Context, userID int64) ([]SalaryRa
 			&i.EffectiveOn,
 			&i.Annual,
 			&i.Note,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listStatementNames = `-- name: ListStatementNames :many
-SELECT planned_cost_id, name, created_at, updated_at FROM planned_cost_statement_name WHERE planned_cost_id = ANY($1::BIGINT[]) ORDER BY planned_cost_id, name
-`
-
-func (q *Queries) ListStatementNames(ctx context.Context, ids []int64) ([]PlannedCostStatementName, error) {
-	rows, err := q.db.Query(ctx, listStatementNames, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []PlannedCostStatementName
-	for rows.Next() {
-		var i PlannedCostStatementName
-		if err := rows.Scan(
-			&i.PlannedCostID,
-			&i.Name,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -3713,20 +3675,6 @@ func (q *Queries) SaveSalaryRate(ctx context.Context, arg SaveSalaryRateParams) 
 	return err
 }
 
-const saveStatementName = `-- name: SaveStatementName :exec
-INSERT INTO planned_cost_statement_name (planned_cost_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING
-`
-
-type SaveStatementNameParams struct {
-	PlannedCostID int64  `json:"plannedCostId"`
-	Name          string `json:"name"`
-}
-
-func (q *Queries) SaveStatementName(ctx context.Context, arg SaveStatementNameParams) error {
-	_, err := q.db.Exec(ctx, saveStatementName, arg.PlannedCostID, arg.Name)
-	return err
-}
-
 const saveUnlinked = `-- name: SaveUnlinked :exec
 INSERT INTO planned_cost_unlinked (planned_cost_id, transaction_id)
 SELECT c.id, $1::BIGINT FROM planned_cost c
@@ -4027,22 +3975,23 @@ func (q *Queries) UpdateMessageContents(ctx context.Context, arg UpdateMessageCo
 
 const updatePlannedCost = `-- name: UpdatePlannedCost :execrows
 UPDATE planned_cost
-SET name = $1::VARCHAR, kind = $2::VARCHAR,
-    varies = $3::BOOLEAN, first_due_on = $4::DATE,
-    every_count = $5::INTEGER, every_unit = $6::VARCHAR,
-    save_up = $7::BOOLEAN, ends_on = $8::DATE,
-    category_id = $9::BIGINT, household_id = $10::BIGINT,
-    paid_from_account_id = $11::BIGINT,
-    save_due_on = $12::DATE, save_from = $13::DATE,
-    save_spread_from = $14::DATE, save_spread_base = $15::NUMERIC,
-    save_paused_from = $16::DATE, save_paused_until = $17::DATE,
-    budget_month_offset = $18::SMALLINT,
-    notes = $19::TEXT, updated_at = CURRENT_TIMESTAMP
-WHERE id = $20::BIGINT AND user_id = $21::BIGINT
+SET name = $1::VARCHAR, statement_names = $2::JSONB, kind = $3::VARCHAR,
+    varies = $4::BOOLEAN, first_due_on = $5::DATE,
+    every_count = $6::INTEGER, every_unit = $7::VARCHAR,
+    save_up = $8::BOOLEAN, ends_on = $9::DATE,
+    category_id = $10::BIGINT, household_id = $11::BIGINT,
+    paid_from_account_id = $12::BIGINT,
+    save_due_on = $13::DATE, save_from = $14::DATE,
+    save_spread_from = $15::DATE, save_spread_base = $16::NUMERIC,
+    save_paused_from = $17::DATE, save_paused_until = $18::DATE,
+    budget_month_offset = $19::SMALLINT,
+    notes = $20::TEXT, updated_at = CURRENT_TIMESTAMP
+WHERE id = $21::BIGINT AND user_id = $22::BIGINT
 `
 
 type UpdatePlannedCostParams struct {
 	Name              string         `json:"name"`
+	StatementNames    []byte         `json:"statementNames"`
 	Kind              string         `json:"kind"`
 	Varies            bool           `json:"varies"`
 	FirstDueOn        pgtype.Date    `json:"firstDueOn"`
@@ -4068,6 +4017,7 @@ type UpdatePlannedCostParams struct {
 func (q *Queries) UpdatePlannedCost(ctx context.Context, arg UpdatePlannedCostParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updatePlannedCost,
 		arg.Name,
+		arg.StatementNames,
 		arg.Kind,
 		arg.Varies,
 		arg.FirstDueOn,

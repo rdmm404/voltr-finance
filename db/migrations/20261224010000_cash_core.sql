@@ -174,6 +174,7 @@ CREATE TABLE planned_cost (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id),
     name VARCHAR NOT NULL CHECK (name <> ''),
+    statement_names JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(statement_names) = 'array'), -- what statements call it, besides its name
     kind VARCHAR NOT NULL DEFAULT 'one_off' CHECK (kind IN ('one_off', 'bill', 'subscription')),
     varies BOOLEAN NOT NULL DEFAULT FALSE, -- the price is only about right
     first_due_on DATE NOT NULL,
@@ -205,15 +206,6 @@ CREATE TABLE planned_cost (
     CHECK ((save_paused_from IS NULL) = (save_paused_until IS NULL) AND save_paused_from < save_paused_until)
 );
 CREATE UNIQUE INDEX idx_planned_cost_open_name ON planned_cost(user_id, lower(name)) WHERE ends_on IS NULL;
-
--- What a repeating payment is called on statements, besides its own name.
-CREATE TABLE planned_cost_statement_name (
-    planned_cost_id BIGINT NOT NULL REFERENCES planned_cost(id) ON DELETE CASCADE,
-    name VARCHAR NOT NULL CHECK (name <> ''),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (planned_cost_id, name)
-);
 
 -- What a cost comes to from a day on. Every cost has one from first_due_on. A new
 -- price is a new row, so old months keep theirs.
@@ -286,7 +278,6 @@ DROP TABLE IF EXISTS planned_cost_unlinked;
 DROP TABLE IF EXISTS planned_cost_payment;
 DROP TABLE IF EXISTS planned_cost_occurrence;
 DROP TABLE IF EXISTS planned_cost_price;
-DROP TABLE IF EXISTS planned_cost_statement_name;
 DROP TABLE IF EXISTS planned_cost;
 DROP TABLE IF EXISTS paycheque;
 DROP TABLE IF EXISTS pay_deduction;

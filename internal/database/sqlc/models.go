@@ -220,6 +220,7 @@ type PlannedCost struct {
 	ID                int64              `json:"id"`
 	UserID            int64              `json:"userId"`
 	Name              string             `json:"name"`
+	StatementNames    []byte             `json:"statementNames"`
 	Kind              string             `json:"kind"`
 	Varies            bool               `json:"varies"`
 	FirstDueOn        pgtype.Date        `json:"firstDueOn"`
@@ -263,13 +264,6 @@ type PlannedCostPrice struct {
 	PlannedCostID int64              `json:"plannedCostId"`
 	StartsOn      pgtype.Date        `json:"startsOn"`
 	Amount        pgtype.Numeric     `json:"amount"`
-	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
-	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
-}
-
-type PlannedCostStatementName struct {
-	PlannedCostID int64              `json:"plannedCostId"`
-	Name          string             `json:"name"`
 	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
 }

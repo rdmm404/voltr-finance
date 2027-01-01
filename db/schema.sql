@@ -661,6 +661,7 @@ CREATE TABLE transactions.planned_cost (
     id bigint NOT NULL,
     user_id bigint NOT NULL,
     name character varying NOT NULL,
+    statement_names jsonb DEFAULT '[]'::jsonb NOT NULL,
     kind character varying DEFAULT 'one_off'::character varying NOT NULL,
     varies boolean DEFAULT false NOT NULL,
     first_due_on date NOT NULL,
@@ -697,7 +698,8 @@ CREATE TABLE transactions.planned_cost (
     CONSTRAINT planned_cost_save_paused_from_check CHECK ((EXTRACT(day FROM save_paused_from) = (1)::numeric)),
     CONSTRAINT planned_cost_save_paused_until_check CHECK ((EXTRACT(day FROM save_paused_until) = (1)::numeric)),
     CONSTRAINT planned_cost_save_spread_base_check CHECK ((save_spread_base >= (0)::numeric)),
-    CONSTRAINT planned_cost_save_spread_from_check CHECK ((EXTRACT(day FROM save_spread_from) = (1)::numeric))
+    CONSTRAINT planned_cost_save_spread_from_check CHECK ((EXTRACT(day FROM save_spread_from) = (1)::numeric)),
+    CONSTRAINT planned_cost_statement_names_check CHECK ((jsonb_typeof(statement_names) = 'array'::text))
 );
 
 
@@ -755,19 +757,6 @@ CREATE TABLE transactions.planned_cost_price (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT planned_cost_price_amount_check CHECK ((amount > (0)::numeric))
-);
-
-
---
--- Name: planned_cost_statement_name; Type: TABLE; Schema: transactions; Owner: -
---
-
-CREATE TABLE transactions.planned_cost_statement_name (
-    planned_cost_id bigint NOT NULL,
-    name character varying NOT NULL,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT planned_cost_statement_name_name_check CHECK (((name)::text <> ''::text))
 );
 
 
@@ -1250,14 +1239,6 @@ ALTER TABLE ONLY transactions.planned_cost
 
 ALTER TABLE ONLY transactions.planned_cost_price
     ADD CONSTRAINT planned_cost_price_pkey PRIMARY KEY (planned_cost_id, starts_on);
-
-
---
--- Name: planned_cost_statement_name planned_cost_statement_name_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.planned_cost_statement_name
-    ADD CONSTRAINT planned_cost_statement_name_pkey PRIMARY KEY (planned_cost_id, name);
 
 
 --
@@ -1858,14 +1839,6 @@ ALTER TABLE ONLY transactions.planned_cost_payment
 
 ALTER TABLE ONLY transactions.planned_cost_price
     ADD CONSTRAINT planned_cost_price_planned_cost_id_fkey FOREIGN KEY (planned_cost_id) REFERENCES transactions.planned_cost(id) ON DELETE CASCADE;
-
-
---
--- Name: planned_cost_statement_name planned_cost_statement_name_planned_cost_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.planned_cost_statement_name
-    ADD CONSTRAINT planned_cost_statement_name_planned_cost_id_fkey FOREIGN KEY (planned_cost_id) REFERENCES transactions.planned_cost(id) ON DELETE CASCADE;
 
 
 --

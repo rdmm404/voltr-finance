@@ -559,6 +559,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	if got := postpone(appcash.Postpone{Save: true, Spread: true}); got != (appcash.Saving{For: trip.FirstDueOn, From: nextMonth}) {
 		t.Fatalf("spread: %+v", got)
 	}
+	rejects("statement names that are not a list", `UPDATE planned_cost SET statement_names='"x"' WHERE id=$1`, trip.ID)
 	rejects("a wait without an end", `UPDATE planned_cost SET save_paused_from='2027-01-01' WHERE id=$1`, trip.ID)
 	rejects("a wait for no due date", `UPDATE planned_cost SET save_due_on=NULL WHERE id=$1`, trip.ID)
 	if got := postpone(appcash.Postpone{Save: true, Undo: true}); got != (appcash.Saving{}) {

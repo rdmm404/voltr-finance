@@ -749,9 +749,6 @@ SELECT * FROM planned_cost_occurrence WHERE planned_cost_id = ANY(sqlc.arg(ids):
 -- name: ListCostPayments :many
 SELECT * FROM planned_cost_payment WHERE planned_cost_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY planned_cost_id, due_on, transaction_id;
 
--- name: ListStatementNames :many
-SELECT * FROM planned_cost_statement_name WHERE planned_cost_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY planned_cost_id, name;
-
 -- name: ListUnlinked :many
 SELECT * FROM planned_cost_unlinked WHERE planned_cost_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY planned_cost_id, transaction_id;
 
@@ -935,9 +932,9 @@ WHERE s.id = p.income_source_id AND s.user_id = sqlc.arg(user_id)::BIGINT
   AND s.id = sqlc.arg(income_source_id)::BIGINT AND p.pay_on = sqlc.arg(pay_on)::DATE;
 
 -- name: InsertPlannedCost :one
-INSERT INTO planned_cost (user_id, name, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on,
+INSERT INTO planned_cost (user_id, name, statement_names, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on,
     category_id, household_id, paid_from_account_id, budget_month_offset, notes)
-VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(name)::VARCHAR, sqlc.arg(kind)::VARCHAR,
+VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(name)::VARCHAR, sqlc.arg(statement_names)::JSONB, sqlc.arg(kind)::VARCHAR,
     sqlc.arg(varies)::BOOLEAN, sqlc.arg(first_due_on)::DATE, sqlc.narg(every_count)::INTEGER, sqlc.narg(every_unit)::VARCHAR,
     sqlc.narg(save_up)::BOOLEAN, sqlc.narg(save_from)::DATE, sqlc.narg(ends_on)::DATE, sqlc.narg(category_id)::BIGINT,
     sqlc.narg(household_id)::BIGINT, sqlc.narg(paid_from_account_id)::BIGINT,
@@ -946,7 +943,7 @@ RETURNING *;
 
 -- name: UpdatePlannedCost :execrows
 UPDATE planned_cost
-SET name = sqlc.arg(name)::VARCHAR, kind = sqlc.arg(kind)::VARCHAR,
+SET name = sqlc.arg(name)::VARCHAR, statement_names = sqlc.arg(statement_names)::JSONB, kind = sqlc.arg(kind)::VARCHAR,
     varies = sqlc.arg(varies)::BOOLEAN, first_due_on = sqlc.arg(first_due_on)::DATE,
     every_count = sqlc.narg(every_count)::INTEGER, every_unit = sqlc.narg(every_unit)::VARCHAR,
     save_up = sqlc.narg(save_up)::BOOLEAN, ends_on = sqlc.narg(ends_on)::DATE,
@@ -959,14 +956,8 @@ SET name = sqlc.arg(name)::VARCHAR, kind = sqlc.arg(kind)::VARCHAR,
     notes = sqlc.arg(notes)::TEXT, updated_at = CURRENT_TIMESTAMP
 WHERE id = sqlc.arg(id)::BIGINT AND user_id = sqlc.arg(user_id)::BIGINT;
 
--- The cost has just been written by its owner in this transaction. Names and
--- prices that stay keep the day they were added.
--- name: DeleteStatementNames :exec
-DELETE FROM planned_cost_statement_name WHERE planned_cost_id = sqlc.arg(id)::BIGINT AND NOT (name = ANY(sqlc.arg(keep)::VARCHAR[]));
-
--- name: SaveStatementName :exec
-INSERT INTO planned_cost_statement_name (planned_cost_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING;
-
+-- The cost has just been written by its owner in this transaction. Prices that
+-- stay keep the day they were added.
 -- name: DeletePlannedCostPrices :exec
 DELETE FROM planned_cost_price WHERE planned_cost_id = sqlc.arg(id)::BIGINT AND NOT (starts_on = ANY(sqlc.arg(keep)::DATE[]));
 
