@@ -23,6 +23,7 @@ func (c *closing) Lock(context.Context, int64, appcash.Rows) error { return nil 
 func (c *closing) ListAccounts(context.Context, int64) ([]appcash.Account, error) {
 	return []appcash.Account{{ID: 1, Name: "old", Kind: appcash.Chequing}}, nil
 }
+func (c *closing) ListReadings(context.Context, int64) ([]appcash.Reading, error) { return nil, nil }
 func (c *closing) ListPlannedCosts(context.Context, int64) ([]appcash.PlannedCost, error) {
 	return c.costs, nil
 }
@@ -49,7 +50,7 @@ func TestAnAccountAnOpenCostNamesStaysOpen(t *testing.T) {
 		closes bool
 	}{"recurring": {recurring, false}, "unpaid": {once, false}, "ended and paid": {ended, true}, "paid once": {done, true}} {
 		repo := &closing{costs: []appcash.PlannedCost{c.cost}}
-		err := appcash.NewService(repo, now).CloseAccount(context.Background(), 1, appcash.Ref{ID: 1}, "")
+		_, err := appcash.NewService(repo, now).CloseAccount(context.Background(), 1, appcash.Ref{ID: 1}, "")
 		if repo.closed != c.closes || (err == nil) != c.closes {
 			t.Fatalf("%s: closed=%v err=%v", name, repo.closed, err)
 		}
@@ -118,21 +119,15 @@ func (withPocket) ListReadings(ctx context.Context, userID int64) ([]appcash.Rea
 	return append(readings, appcash.Reading{AccountID: 4, Kind: appcash.Opening, AsOf: appcash.Noon("2026-12-20")}), err
 }
 
-func TestATransactionNamesAPocketWhereThereAreAny(t *testing.T) {
+// The account alone is the money outside its pockets.
+func TestATransactionMayNameAPocket(t *testing.T) {
 	service, pot, trip := appcash.NewService(withPocket{}, time.Now), int64(3), int64(4)
-	check := func(account, unchanged *int64) error {
-		return service.CheckTransaction(context.Background(), 1, account, appcash.Noon("2026-12-22"), unchanged)
+	for _, account := range []*int64{&pot, &trip} {
+		if err := service.CheckTransaction(context.Background(), 1, account, appcash.Noon("2026-12-22"), nil); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := check(&pot, nil); err == nil || !strings.Contains(err.Error(), "pot has pockets, so say which one: trip") {
-		t.Fatalf("%v", err)
-	}
-	if err := check(&trip, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := check(&pot, &pot); err != nil { // logged there before it had any
-		t.Fatal(err)
-	}
-	if err := check(nil, nil); err == nil || strings.Contains(err.Error(), "pot") {
+	if err := service.CheckTransaction(context.Background(), 1, nil, appcash.Noon("2026-12-22"), nil); err == nil || strings.Contains(err.Error(), "trip") {
 		t.Fatalf("%v", err)
 	}
 }

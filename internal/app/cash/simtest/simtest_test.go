@@ -1,6 +1,9 @@
 package simtest
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // The simulator must agree with the proposal's worked example before it judges
 // anything.
@@ -26,7 +29,14 @@ func TestTruthOfABillSavedFor(t *testing.T) {
 	s := Scenario{Now: At(Day(2027, 3, 10), 20), Config: Config{Opened: At(Day(2027, 1, 5), 12),
 		Opening: map[string]int64{Chequing: 500000}, PayAnchor: Day(2027, 1, 1),
 		Costs: []Cost{{ID: 1, Cents: 60000, FirstDue: Day(2027, 7, 15), Every: 6, PaidFrom: Chequing}}}}
-	// January to June carry a sixth each: three so far.
+	// Nothing is in its pocket yet, so March to June carry a fourth each.
+	if f := s.Truth(); f.Saved != 15000 || f.Free != 485000 {
+		t.Fatalf("%+v", f)
+	}
+	// With a sixth in since January and since February, March holds another.
+	for _, month := range []time.Month{time.January, time.February} {
+		s.Events = append(s.Events, Event{Kind: PocketMove, At: At(Day(2027, month, 15), 12), Cost: 1, Cents: 10000, Due: Day(2027, month, 15)})
+	}
 	if f := s.Truth(); f.Saved != 30000 || f.Free != 470000 {
 		t.Fatalf("%+v", f)
 	}

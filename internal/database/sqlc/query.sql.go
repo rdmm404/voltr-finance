@@ -1569,10 +1569,10 @@ func (q *Queries) InsertAccountReading(ctx context.Context, arg InsertAccountRea
 }
 
 const insertAccountTransfer = `-- name: InsertAccountTransfer :one
-INSERT INTO account_transfer (user_id, from_account_id, to_account_id, amount, transferred_at, notes)
+INSERT INTO account_transfer (user_id, from_account_id, to_account_id, amount, transferred_at, paycheque_id, notes)
 VALUES ($1::BIGINT, $2::BIGINT, $3::BIGINT,
-    $4::NUMERIC, $5::TIMESTAMPTZ, $6::TEXT)
-RETURNING id, user_id, from_account_id, to_account_id, amount, transferred_at, notes, created_at, updated_at
+    $4::NUMERIC, $5::TIMESTAMPTZ, $6::BIGINT, $7::TEXT)
+RETURNING id, user_id, from_account_id, to_account_id, amount, transferred_at, paycheque_id, notes, created_at, updated_at
 `
 
 type InsertAccountTransferParams struct {
@@ -1581,6 +1581,7 @@ type InsertAccountTransferParams struct {
 	ToAccountID   int64              `json:"toAccountId"`
 	Amount        pgtype.Numeric     `json:"amount"`
 	TransferredAt pgtype.Timestamptz `json:"transferredAt"`
+	PaychequeID   *int64             `json:"paychequeId"`
 	Notes         string             `json:"notes"`
 }
 
@@ -1591,6 +1592,7 @@ func (q *Queries) InsertAccountTransfer(ctx context.Context, arg InsertAccountTr
 		arg.ToAccountID,
 		arg.Amount,
 		arg.TransferredAt,
+		arg.PaychequeID,
 		arg.Notes,
 	)
 	var i AccountTransfer
@@ -1601,6 +1603,7 @@ func (q *Queries) InsertAccountTransfer(ctx context.Context, arg InsertAccountTr
 		&i.ToAccountID,
 		&i.Amount,
 		&i.TransferredAt,
+		&i.PaychequeID,
 		&i.Notes,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -1766,20 +1769,20 @@ func (q *Queries) InsertIncomeSource(ctx context.Context, arg InsertIncomeSource
 }
 
 const insertPlannedCost = `-- name: InsertPlannedCost :one
-INSERT INTO planned_cost (user_id, name, statement_names, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on,
-    category_id, household_id, paid_from_account_id, budget_month_offset, notes)
-VALUES ($1::BIGINT, $2::VARCHAR, $3::JSONB, $4::VARCHAR,
+INSERT INTO planned_cost (user_id, name, statement_pattern, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on,
+    category_id, household_id, paid_from_account_id, pocket_id, budget_month_offset, notes)
+VALUES ($1::BIGINT, $2::VARCHAR, $3::VARCHAR, $4::VARCHAR,
     $5::BOOLEAN, $6::DATE, $7::INTEGER, $8::VARCHAR,
     $9::BOOLEAN, $10::DATE, $11::DATE, $12::BIGINT,
-    $13::BIGINT, $14::BIGINT,
-    $15::SMALLINT, $16::TEXT)
-RETURNING id, user_id, name, statement_names, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, save_due_on, save_spread_from, save_spread_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at
+    $13::BIGINT, $14::BIGINT, $15::BIGINT,
+    $16::SMALLINT, $17::TEXT)
+RETURNING id, user_id, name, statement_pattern, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on, category_id, household_id, paid_from_account_id, pocket_id, budget_month_offset, notes, created_at, updated_at
 `
 
 type InsertPlannedCostParams struct {
 	UserID            int64       `json:"userId"`
 	Name              string      `json:"name"`
-	StatementNames    []byte      `json:"statementNames"`
+	StatementPattern  *string     `json:"statementPattern"`
 	Kind              string      `json:"kind"`
 	Varies            bool        `json:"varies"`
 	FirstDueOn        pgtype.Date `json:"firstDueOn"`
@@ -1791,6 +1794,7 @@ type InsertPlannedCostParams struct {
 	CategoryID        *int64      `json:"categoryId"`
 	HouseholdID       *int64      `json:"householdId"`
 	PaidFromAccountID *int64      `json:"paidFromAccountId"`
+	PocketID          *int64      `json:"pocketId"`
 	BudgetMonthOffset int16       `json:"budgetMonthOffset"`
 	Notes             string      `json:"notes"`
 }
@@ -1799,7 +1803,7 @@ func (q *Queries) InsertPlannedCost(ctx context.Context, arg InsertPlannedCostPa
 	row := q.db.QueryRow(ctx, insertPlannedCost,
 		arg.UserID,
 		arg.Name,
-		arg.StatementNames,
+		arg.StatementPattern,
 		arg.Kind,
 		arg.Varies,
 		arg.FirstDueOn,
@@ -1811,6 +1815,7 @@ func (q *Queries) InsertPlannedCost(ctx context.Context, arg InsertPlannedCostPa
 		arg.CategoryID,
 		arg.HouseholdID,
 		arg.PaidFromAccountID,
+		arg.PocketID,
 		arg.BudgetMonthOffset,
 		arg.Notes,
 	)
@@ -1819,7 +1824,7 @@ func (q *Queries) InsertPlannedCost(ctx context.Context, arg InsertPlannedCostPa
 		&i.ID,
 		&i.UserID,
 		&i.Name,
-		&i.StatementNames,
+		&i.StatementPattern,
 		&i.Kind,
 		&i.Varies,
 		&i.FirstDueOn,
@@ -1827,15 +1832,11 @@ func (q *Queries) InsertPlannedCost(ctx context.Context, arg InsertPlannedCostPa
 		&i.EveryUnit,
 		&i.SaveUp,
 		&i.SaveFrom,
-		&i.SaveDueOn,
-		&i.SaveSpreadFrom,
-		&i.SaveSpreadBase,
-		&i.SavePausedFrom,
-		&i.SavePausedUntil,
 		&i.EndsOn,
 		&i.CategoryID,
 		&i.HouseholdID,
 		&i.PaidFromAccountID,
+		&i.PocketID,
 		&i.BudgetMonthOffset,
 		&i.Notes,
 		&i.CreatedAt,
@@ -1909,7 +1910,7 @@ func (q *Queries) ListAccountReadings(ctx context.Context, userID int64) ([]List
 }
 
 const listAccountTransfers = `-- name: ListAccountTransfers :many
-SELECT id, user_id, from_account_id, to_account_id, amount, transferred_at, notes, created_at, updated_at FROM account_transfer WHERE user_id = $1::BIGINT ORDER BY transferred_at DESC, id DESC
+SELECT id, user_id, from_account_id, to_account_id, amount, transferred_at, paycheque_id, notes, created_at, updated_at FROM account_transfer WHERE user_id = $1::BIGINT ORDER BY transferred_at DESC, id DESC
 `
 
 func (q *Queries) ListAccountTransfers(ctx context.Context, userID int64) ([]AccountTransfer, error) {
@@ -1928,6 +1929,7 @@ func (q *Queries) ListAccountTransfers(ctx context.Context, userID int64) ([]Acc
 			&i.ToAccountID,
 			&i.Amount,
 			&i.TransferredAt,
+			&i.PaychequeID,
 			&i.Notes,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -2849,7 +2851,7 @@ func (q *Queries) ListPlannedCostPrices(ctx context.Context, ids []int64) ([]Pla
 }
 
 const listPlannedCosts = `-- name: ListPlannedCosts :many
-SELECT id, user_id, name, statement_names, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, save_due_on, save_spread_from, save_spread_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost WHERE user_id = $1::BIGINT ORDER BY id
+SELECT id, user_id, name, statement_pattern, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on, category_id, household_id, paid_from_account_id, pocket_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost WHERE user_id = $1::BIGINT ORDER BY id
 `
 
 func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]PlannedCost, error) {
@@ -2865,7 +2867,7 @@ func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]Planned
 			&i.ID,
 			&i.UserID,
 			&i.Name,
-			&i.StatementNames,
+			&i.StatementPattern,
 			&i.Kind,
 			&i.Varies,
 			&i.FirstDueOn,
@@ -2873,15 +2875,11 @@ func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]Planned
 			&i.EveryUnit,
 			&i.SaveUp,
 			&i.SaveFrom,
-			&i.SaveDueOn,
-			&i.SaveSpreadFrom,
-			&i.SaveSpreadBase,
-			&i.SavePausedFrom,
-			&i.SavePausedUntil,
 			&i.EndsOn,
 			&i.CategoryID,
 			&i.HouseholdID,
 			&i.PaidFromAccountID,
+			&i.PocketID,
 			&i.BudgetMonthOffset,
 			&i.Notes,
 			&i.CreatedAt,
@@ -2898,7 +2896,7 @@ func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]Planned
 }
 
 const listRepeatingCosts = `-- name: ListRepeatingCosts :many
-SELECT id, user_id, name, statement_names, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, save_due_on, save_spread_from, save_spread_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost
+SELECT id, user_id, name, statement_pattern, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on, category_id, household_id, paid_from_account_id, pocket_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost
 WHERE every_count IS NOT NULL AND category_id IS NOT NULL
   AND (household_id = $1::BIGINT
        OR (household_id IS NULL AND user_id = $2::BIGINT))
@@ -2924,7 +2922,7 @@ func (q *Queries) ListRepeatingCosts(ctx context.Context, arg ListRepeatingCosts
 			&i.ID,
 			&i.UserID,
 			&i.Name,
-			&i.StatementNames,
+			&i.StatementPattern,
 			&i.Kind,
 			&i.Varies,
 			&i.FirstDueOn,
@@ -2932,15 +2930,11 @@ func (q *Queries) ListRepeatingCosts(ctx context.Context, arg ListRepeatingCosts
 			&i.EveryUnit,
 			&i.SaveUp,
 			&i.SaveFrom,
-			&i.SaveDueOn,
-			&i.SaveSpreadFrom,
-			&i.SaveSpreadBase,
-			&i.SavePausedFrom,
-			&i.SavePausedUntil,
 			&i.EndsOn,
 			&i.CategoryID,
 			&i.HouseholdID,
 			&i.PaidFromAccountID,
+			&i.PocketID,
 			&i.BudgetMonthOffset,
 			&i.Notes,
 			&i.CreatedAt,
@@ -3975,49 +3969,43 @@ func (q *Queries) UpdateMessageContents(ctx context.Context, arg UpdateMessageCo
 
 const updatePlannedCost = `-- name: UpdatePlannedCost :execrows
 UPDATE planned_cost
-SET name = $1::VARCHAR, statement_names = $2::JSONB, kind = $3::VARCHAR,
+SET name = $1::VARCHAR, statement_pattern = $2::VARCHAR, kind = $3::VARCHAR,
     varies = $4::BOOLEAN, first_due_on = $5::DATE,
     every_count = $6::INTEGER, every_unit = $7::VARCHAR,
     save_up = $8::BOOLEAN, ends_on = $9::DATE,
     category_id = $10::BIGINT, household_id = $11::BIGINT,
-    paid_from_account_id = $12::BIGINT,
-    save_due_on = $13::DATE, save_from = $14::DATE,
-    save_spread_from = $15::DATE, save_spread_base = $16::NUMERIC,
-    save_paused_from = $17::DATE, save_paused_until = $18::DATE,
-    budget_month_offset = $19::SMALLINT,
-    notes = $20::TEXT, updated_at = CURRENT_TIMESTAMP
-WHERE id = $21::BIGINT AND user_id = $22::BIGINT
+    paid_from_account_id = $12::BIGINT, pocket_id = $13::BIGINT,
+    save_from = $14::DATE,
+    budget_month_offset = $15::SMALLINT,
+    notes = $16::TEXT, updated_at = CURRENT_TIMESTAMP
+WHERE id = $17::BIGINT AND user_id = $18::BIGINT
 `
 
 type UpdatePlannedCostParams struct {
-	Name              string         `json:"name"`
-	StatementNames    []byte         `json:"statementNames"`
-	Kind              string         `json:"kind"`
-	Varies            bool           `json:"varies"`
-	FirstDueOn        pgtype.Date    `json:"firstDueOn"`
-	EveryCount        *int32         `json:"everyCount"`
-	EveryUnit         *string        `json:"everyUnit"`
-	SaveUp            *bool          `json:"saveUp"`
-	EndsOn            pgtype.Date    `json:"endsOn"`
-	CategoryID        *int64         `json:"categoryId"`
-	HouseholdID       *int64         `json:"householdId"`
-	PaidFromAccountID *int64         `json:"paidFromAccountId"`
-	SaveDueOn         pgtype.Date    `json:"saveDueOn"`
-	SaveFrom          pgtype.Date    `json:"saveFrom"`
-	SaveSpreadFrom    pgtype.Date    `json:"saveSpreadFrom"`
-	SaveSpreadBase    pgtype.Numeric `json:"saveSpreadBase"`
-	SavePausedFrom    pgtype.Date    `json:"savePausedFrom"`
-	SavePausedUntil   pgtype.Date    `json:"savePausedUntil"`
-	BudgetMonthOffset int16          `json:"budgetMonthOffset"`
-	Notes             string         `json:"notes"`
-	ID                int64          `json:"id"`
-	UserID            int64          `json:"userId"`
+	Name              string      `json:"name"`
+	StatementPattern  *string     `json:"statementPattern"`
+	Kind              string      `json:"kind"`
+	Varies            bool        `json:"varies"`
+	FirstDueOn        pgtype.Date `json:"firstDueOn"`
+	EveryCount        *int32      `json:"everyCount"`
+	EveryUnit         *string     `json:"everyUnit"`
+	SaveUp            *bool       `json:"saveUp"`
+	EndsOn            pgtype.Date `json:"endsOn"`
+	CategoryID        *int64      `json:"categoryId"`
+	HouseholdID       *int64      `json:"householdId"`
+	PaidFromAccountID *int64      `json:"paidFromAccountId"`
+	PocketID          *int64      `json:"pocketId"`
+	SaveFrom          pgtype.Date `json:"saveFrom"`
+	BudgetMonthOffset int16       `json:"budgetMonthOffset"`
+	Notes             string      `json:"notes"`
+	ID                int64       `json:"id"`
+	UserID            int64       `json:"userId"`
 }
 
 func (q *Queries) UpdatePlannedCost(ctx context.Context, arg UpdatePlannedCostParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updatePlannedCost,
 		arg.Name,
-		arg.StatementNames,
+		arg.StatementPattern,
 		arg.Kind,
 		arg.Varies,
 		arg.FirstDueOn,
@@ -4028,12 +4016,8 @@ func (q *Queries) UpdatePlannedCost(ctx context.Context, arg UpdatePlannedCostPa
 		arg.CategoryID,
 		arg.HouseholdID,
 		arg.PaidFromAccountID,
-		arg.SaveDueOn,
+		arg.PocketID,
 		arg.SaveFrom,
-		arg.SaveSpreadFrom,
-		arg.SaveSpreadBase,
-		arg.SavePausedFrom,
-		arg.SavePausedUntil,
 		arg.BudgetMonthOffset,
 		arg.Notes,
 		arg.ID,

@@ -71,8 +71,8 @@ func (c *Client) ListTransfers(ctx context.Context, userID int64, account string
 	return send[[]api.Transfer](ctx, c, http.MethodGet, api.CashTransfersPath, query, nil)
 }
 
-func (c *Client) CreateTransfer(ctx context.Context, input api.CreateTransferRequest) (api.Transfer, error) {
-	return send[api.Transfer](ctx, c, http.MethodPost, api.CashTransfersPath, nil, input)
+func (c *Client) CreateTransfer(ctx context.Context, input api.CreateTransferRequest) (api.AddedTransfer, error) {
+	return send[api.AddedTransfer](ctx, c, http.MethodPost, api.CashTransfersPath, nil, input)
 }
 
 func (c *Client) DeleteTransfer(ctx context.Context, input api.DeleteTransferRequest) (api.DeletedTransfer, error) {
@@ -179,10 +179,6 @@ func (c *Client) ListUpcomingCosts(ctx context.Context, userID int64, to string)
 		query.Set("to", to)
 	}
 	return send[[]api.Occurrence](ctx, c, http.MethodGet, api.CashCostUpcomingPath, query, nil)
-}
-
-func (c *Client) PostponeSaving(ctx context.Context, input api.PostponeRequest) (api.PostponedSaving, error) {
-	return send[api.PostponedSaving](ctx, c, http.MethodPost, api.CashCostPostponePath, nil, input)
 }
 
 func (c *Client) SkipOccurrence(ctx context.Context, input api.OccurrenceRequest) (api.Occurrence, error) {

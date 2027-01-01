@@ -194,6 +194,7 @@ func Generate(seed uint64) Scenario {
 		}
 	}
 	cfg.Pocket = g.chance(.5)
+	g.pockets()
 	return *s
 }
 
@@ -235,7 +236,7 @@ func (s *Scenario) spoil(fault string, r *rand.Rand) bool {
 	var fits []int
 	for i, e := range s.Events {
 		c := s.Cost(e.Cost)
-		if e.At.After(s.Now) || !e.At.After(s.Config.Opened) || e.Kind == BankCheck || !s.perfect(e) {
+		if e.At.After(s.Now) || !e.At.After(s.Config.Opened) || e.Kind == BankCheck || e.Kind == PocketMove || !s.perfect(e) {
 			continue
 		}
 		logged := e.Kind == Spend || e.Kind == CostPaid

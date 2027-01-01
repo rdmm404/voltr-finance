@@ -853,9 +853,9 @@ WHERE d.account_reading_id = r.id AND a.id = r.account_id
   AND r.id = sqlc.arg(id)::BIGINT AND a.user_id = sqlc.arg(user_id)::BIGINT;
 
 -- name: InsertAccountTransfer :one
-INSERT INTO account_transfer (user_id, from_account_id, to_account_id, amount, transferred_at, notes)
+INSERT INTO account_transfer (user_id, from_account_id, to_account_id, amount, transferred_at, paycheque_id, notes)
 VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(from_account_id)::BIGINT, sqlc.arg(to_account_id)::BIGINT,
-    sqlc.arg(amount)::NUMERIC, sqlc.arg(transferred_at)::TIMESTAMPTZ, sqlc.arg(notes)::TEXT)
+    sqlc.arg(amount)::NUMERIC, sqlc.arg(transferred_at)::TIMESTAMPTZ, sqlc.narg(paycheque_id)::BIGINT, sqlc.arg(notes)::TEXT)
 RETURNING *;
 
 -- name: DeleteAccountTransfer :execrows
@@ -932,26 +932,24 @@ WHERE s.id = p.income_source_id AND s.user_id = sqlc.arg(user_id)::BIGINT
   AND s.id = sqlc.arg(income_source_id)::BIGINT AND p.pay_on = sqlc.arg(pay_on)::DATE;
 
 -- name: InsertPlannedCost :one
-INSERT INTO planned_cost (user_id, name, statement_names, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on,
-    category_id, household_id, paid_from_account_id, budget_month_offset, notes)
-VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(name)::VARCHAR, sqlc.arg(statement_names)::JSONB, sqlc.arg(kind)::VARCHAR,
+INSERT INTO planned_cost (user_id, name, statement_pattern, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on,
+    category_id, household_id, paid_from_account_id, pocket_id, budget_month_offset, notes)
+VALUES (sqlc.arg(user_id)::BIGINT, sqlc.arg(name)::VARCHAR, sqlc.narg(statement_pattern)::VARCHAR, sqlc.arg(kind)::VARCHAR,
     sqlc.arg(varies)::BOOLEAN, sqlc.arg(first_due_on)::DATE, sqlc.narg(every_count)::INTEGER, sqlc.narg(every_unit)::VARCHAR,
     sqlc.narg(save_up)::BOOLEAN, sqlc.narg(save_from)::DATE, sqlc.narg(ends_on)::DATE, sqlc.narg(category_id)::BIGINT,
-    sqlc.narg(household_id)::BIGINT, sqlc.narg(paid_from_account_id)::BIGINT,
+    sqlc.narg(household_id)::BIGINT, sqlc.narg(paid_from_account_id)::BIGINT, sqlc.narg(pocket_id)::BIGINT,
     sqlc.arg(budget_month_offset)::SMALLINT, sqlc.arg(notes)::TEXT)
 RETURNING *;
 
 -- name: UpdatePlannedCost :execrows
 UPDATE planned_cost
-SET name = sqlc.arg(name)::VARCHAR, statement_names = sqlc.arg(statement_names)::JSONB, kind = sqlc.arg(kind)::VARCHAR,
+SET name = sqlc.arg(name)::VARCHAR, statement_pattern = sqlc.narg(statement_pattern)::VARCHAR, kind = sqlc.arg(kind)::VARCHAR,
     varies = sqlc.arg(varies)::BOOLEAN, first_due_on = sqlc.arg(first_due_on)::DATE,
     every_count = sqlc.narg(every_count)::INTEGER, every_unit = sqlc.narg(every_unit)::VARCHAR,
     save_up = sqlc.narg(save_up)::BOOLEAN, ends_on = sqlc.narg(ends_on)::DATE,
     category_id = sqlc.narg(category_id)::BIGINT, household_id = sqlc.narg(household_id)::BIGINT,
-    paid_from_account_id = sqlc.narg(paid_from_account_id)::BIGINT,
-    save_due_on = sqlc.narg(save_due_on)::DATE, save_from = sqlc.narg(save_from)::DATE,
-    save_spread_from = sqlc.narg(save_spread_from)::DATE, save_spread_base = sqlc.narg(save_spread_base)::NUMERIC,
-    save_paused_from = sqlc.narg(save_paused_from)::DATE, save_paused_until = sqlc.narg(save_paused_until)::DATE,
+    paid_from_account_id = sqlc.narg(paid_from_account_id)::BIGINT, pocket_id = sqlc.narg(pocket_id)::BIGINT,
+    save_from = sqlc.narg(save_from)::DATE,
     budget_month_offset = sqlc.arg(budget_month_offset)::SMALLINT,
     notes = sqlc.arg(notes)::TEXT, updated_at = CURRENT_TIMESTAMP
 WHERE id = sqlc.arg(id)::BIGINT AND user_id = sqlc.arg(user_id)::BIGINT;

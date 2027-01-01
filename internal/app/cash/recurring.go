@@ -2,8 +2,10 @@ package cash
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -21,16 +23,31 @@ func words(text string) string {
 	}), " ")
 }
 
-// calledIt reports whether a transaction carries one of a payment's names, as
-// whole words.
+// calledIt reports whether a transaction carries a payment's name, as whole
+// words, or fits its pattern.
 func calledIt(cost PlannedCost, t Transaction) bool {
-	text := " " + words(t.Description) + " "
-	for _, name := range append([]string{cost.Name}, cost.Statement...) {
-		if name = words(name); name != "" && strings.Contains(text, " "+name+" ") {
-			return true
-		}
+	if name := words(cost.Name); name != "" && strings.Contains(" "+words(t.Description)+" ", " "+name+" ") {
+		return true
 	}
-	return false
+	pattern, err := statementPattern(cost.Statement)
+	return err == nil && pattern != nil && pattern.MatchString(t.Description)
+}
+
+var patterns sync.Map // compiled, by their text
+
+// statementPattern reads what statements call a payment; empty is none.
+func statementPattern(text string) (*regexp.Regexp, error) {
+	if text == "" {
+		return nil, nil
+	}
+	if known, ok := patterns.Load(text); ok {
+		return known.(*regexp.Regexp), nil
+	}
+	pattern, err := regexp.Compile("(?i)" + text)
+	if err == nil {
+		patterns.Store(text, pattern)
+	}
+	return pattern, err
 }
 
 // named reports a transaction that carries a payment's name and that nobody said

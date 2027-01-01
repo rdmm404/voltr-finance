@@ -52,7 +52,6 @@ func TestCashMethods(t *testing.T) {
 		{http.MethodPost, "/v1/cash/costs/end", `{}`, func(c *Client) error { return drop(c.EndPlannedCost(ctx, api.EndPlannedCostRequest{})) }},
 		{http.MethodGet, "/v1/cash/costs/upcoming?userId=1", `[]`, func(c *Client) error { return drop(c.ListUpcomingCosts(ctx, 1, "")) }},
 		{http.MethodPost, "/v1/cash/costs/skip", `{}`, func(c *Client) error { return drop(c.SkipOccurrence(ctx, api.OccurrenceRequest{})) }},
-		{http.MethodPost, "/v1/cash/costs/postpone", `{}`, func(c *Client) error { return drop(c.PostponeSaving(ctx, api.PostponeRequest{})) }},
 		{http.MethodPost, "/v1/cash/costs/change", `{}`, func(c *Client) error { return drop(c.ChangeOccurrence(ctx, api.ChangeOccurrenceRequest{})) }},
 		{http.MethodPost, "/v1/cash/costs/link", `{}`, func(c *Client) error { return drop(c.LinkTransaction(ctx, api.LinkTransactionRequest{})) }},
 		{http.MethodPost, "/v1/cash/costs/unlink", `{}`, func(c *Client) error { return drop(c.UnlinkTransaction(ctx, api.UnlinkTransactionRequest{})) }},

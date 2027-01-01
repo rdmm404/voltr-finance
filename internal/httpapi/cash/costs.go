@@ -19,14 +19,19 @@ const maxAheadDays = 1100
 // labels names the accounts and categories costs refer to.
 type labels struct {
 	accounts   map[int64]string
+	closed     map[int64]bool
 	categories map[int64]string
 }
 
 func (h *Handler) labels(ctx context.Context, userID int64) (labels, error) {
-	result := labels{accounts: map[int64]string{}, categories: map[int64]string{}}
-	var err error
-	if result.accounts, err = h.accountNames(ctx, userID); err != nil {
+	result := labels{closed: map[int64]bool{}, categories: map[int64]string{}}
+	accounts, err := h.service.ListAccounts(ctx, userID)
+	if err != nil {
 		return result, err
+	}
+	result.accounts = appcash.Names(accounts)
+	for _, v := range accounts {
+		result.closed[v.ID] = v.ClosedOn != ""
 	}
 	categories, err := h.categories.List(ctx, true)
 	for _, v := range categories {
@@ -45,11 +50,19 @@ func (l labels) account(id *int64) string {
 	return l.accounts[*id]
 }
 
+// pocket names where a cost is saved up. That of a cost that is done is closed.
+func (l labels) pocket(id *int64) string {
+	if id == nil || l.closed[*id] {
+		return ""
+	}
+	return l.accounts[*id]
+}
+
 func (l labels) cost(item appcash.PlannedCost, today appcash.Date) api.PlannedCost {
 	result := api.PlannedCost{
 		ID: item.ID, Name: item.Name, Kind: string(item.Kind), Amount: money(item.PriceOn(max(today, item.FirstDueOn))),
 		Rough: item.Varies, FirstDueOn: string(item.FirstDueOn), EndsOn: string(item.EndsOn), HouseholdID: item.HouseholdID,
-		StatementNames: item.Statement, SaveUp: item.SaveUp, SaveFrom: month(item.SaveFrom),
+		StatementPattern: item.Statement, Pocket: l.pocket(item.PocketID), SaveUp: item.SaveUp, SaveFrom: month(item.SaveFrom),
 		FromAccount: l.account(item.PaidFromAccountID), BudgetMonthOffset: item.BudgetMonthOffset,
 		Notes: item.Notes,
 	}
@@ -221,7 +234,7 @@ func every(value *api.Every) *appcash.Every {
 func (h *Handler) createCost(ctx context.Context, body api.CreatePlannedCostRequest) (api.SavedCost, error) {
 	input := appcash.PlannedCostInput{
 		Name: body.Name, Kind: appcash.CostKind(body.Kind), Varies: body.Rough, Every: every(body.Every),
-		CategoryCode: body.Category, HouseholdID: body.HouseholdID, Statement: body.StatementNames, SaveUp: body.SaveUp,
+		CategoryCode: body.Category, HouseholdID: body.HouseholdID, Statement: body.StatementPattern, SaveUp: body.SaveUp,
 		AlreadyInBudget:   body.AlreadyInBudget,
 		BudgetMonthOffset: body.BudgetMonthOffset, Notes: body.Notes,
 	}
@@ -241,14 +254,19 @@ func (h *Handler) createCost(ctx context.Context, body api.CreatePlannedCostRequ
 	if body.FromAccount != "" {
 		input.PaidFrom = &appcash.Ref{Name: body.FromAccount}
 	}
+	if body.Pocket != "" {
+		input.Pocket = &appcash.Ref{Name: body.Pocket}
+	}
 	created, err := h.service.AddPlannedCost(ctx, body.UserID, input)
 	if err != nil {
-		if body.FromAccount != "" {
-			err = h.unknownAccount(ctx, body.UserID, err, body.FromAccount)
-		}
-		return api.SavedCost{}, err
+		return api.SavedCost{}, h.unknownAccount(ctx, body.UserID, err, given(body.FromAccount, body.Pocket)...)
 	}
 	return h.saved(ctx, body.UserID, created)
+}
+
+// given drops the names that were left out.
+func given(names ...string) []string {
+	return slices.DeleteFunc(names, func(name string) bool { return name == "" })
 }
 
 func (h *Handler) updateCost(w http.ResponseWriter, request *http.Request) {
@@ -333,8 +351,8 @@ func (h *Handler) costPatch(ctx context.Context, body api.UpdatePlannedCostReque
 		}
 		edit.SaveFrom = patch.Set(from)
 	}
-	if body.StatementNames != nil {
-		edit.Statement = patch.Set(*body.StatementNames)
+	if body.StatementPattern != nil {
+		edit.Statement = patch.Set(*body.StatementPattern)
 	}
 	if body.EndsOn != nil {
 		ends, err := date("endsOn", *body.EndsOn)
@@ -374,6 +392,13 @@ func (h *Handler) costPatch(ctx context.Context, body api.UpdatePlannedCostReque
 	if edit.PaidFrom, err = field(account, body.ClearFromAccount, "fromAccount"); err != nil {
 		return edit, err
 	}
+	var pocket *appcash.Ref
+	if body.Pocket != nil {
+		pocket = &appcash.Ref{Name: *body.Pocket}
+	}
+	if edit.Pocket, err = field(pocket, body.ClearPocket, "pocket"); err != nil {
+		return edit, err
+	}
 	if body.Notes != nil {
 		edit.Notes = patch.Set(*body.Notes)
 	}
@@ -395,10 +420,13 @@ func (h *Handler) editCost(ctx context.Context, body api.UpdatePlannedCostReques
 	}
 	item, err := h.service.EditPlannedCost(ctx, body.UserID, appcash.Ref{ID: cost.ID}, edit)
 	if err != nil {
-		if body.FromAccount != nil {
-			err = h.unknownAccount(ctx, body.UserID, err, *body.FromAccount)
+		var names []string
+		for _, name := range []*string{body.FromAccount, body.Pocket} {
+			if name != nil {
+				names = append(names, *name)
+			}
 		}
-		return api.SavedCost{}, err
+		return api.SavedCost{}, h.unknownAccount(ctx, body.UserID, err, names...)
 	}
 	return h.saved(ctx, body.UserID, item)
 }
@@ -495,8 +523,8 @@ func (h *Handler) changeCost(w http.ResponseWriter, request *http.Request) {
 	var result api.Occurrence
 	var amount *int64
 	movedTo, err := date("movedTo", body.MovedTo)
-	given := body.MovedTo != "" || body.Amount != nil
-	if err == nil && given == body.Reset {
+	changed := body.MovedTo != "" || body.Amount != nil
+	if err == nil && changed == body.Reset {
 		err = apperrors.Validation("give movedTo, amount or both, or reset alone")
 	}
 	if err == nil && body.Amount != nil {
@@ -608,39 +636,4 @@ func (h *Handler) suggestions(w http.ResponseWriter, request *http.Request) {
 		result = append(result, suggestion)
 	}
 	h.reply(w, request, http.StatusOK, result, err)
-}
-
-// ---- saving ahead ----
-
-func (h *Handler) postponeCost(w http.ResponseWriter, request *http.Request) {
-	var body api.PostponeRequest
-	if !h.body(w, request, &body, &body.UserID) {
-		return
-	}
-	result, err := h.postpone(request.Context(), body)
-	h.reply(w, request, http.StatusOK, result, err)
-}
-
-func (h *Handler) postpone(ctx context.Context, body api.PostponeRequest) (api.PostponedSaving, error) {
-	if err := h.requireMember(ctx, body.UserID, body.HouseholdIDs); err != nil {
-		return api.PostponedSaving{}, err
-	}
-	cost, err := h.resolveCost(ctx, body.UserID, body.Cost)
-	if err != nil {
-		return api.PostponedSaving{}, err
-	}
-	item, err := h.service.PostponeSaving(ctx, body.UserID, body.HouseholdIDs, appcash.Ref{ID: cost.ID}, appcash.Postpone{Spread: body.Spread, Undo: body.Undo, Save: body.Save})
-	if err != nil {
-		return api.PostponedSaving{}, err
-	}
-	side := func(s appcash.PostponedSide) api.PostponeSide {
-		return api.PostponeSide{
-			Target: money(s.TargetCents), HeldInChequing: money(s.HeldCents), NextTarget: money(s.NextCents), ShareAfter: money(s.ShareCents),
-			FreeToSpend: optionalMoney(s.FreeCents), NextMonthLeft: optionalMoney(s.LeftCents),
-		}
-	}
-	return api.PostponedSaving{
-		Cost: item.Cost.Name, DueOn: string(item.DueOn), Saved: item.Saved, NextMonth: month(item.Next),
-		Before: side(item.Before), After: side(item.After),
-	}, nil
 }

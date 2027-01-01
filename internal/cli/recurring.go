@@ -21,8 +21,6 @@ type RecurringCmd struct {
 	Link    CostLinkCmd         `cmd:"" help:"Say which transactions paid a due date. Only needed when they do not carry its name."`
 	Unlink  CostUnlinkCmd       `cmd:"" help:"Say that a transaction did not pay one, linked or recognised by its name."`
 	Undo    CostUndoCmd         `cmd:"" help:"Forget what was said about a due date."`
-
-	Postpone CostPostponeCmd `cmd:"" help:"Put off this month's share of money saved for one. Shows what it does; --yes does it."`
 }
 
 type RecurringListCmd struct {
@@ -65,19 +63,20 @@ func every(value string) (*api.Every, error) {
 type RecurringAddCmd struct {
 	userFlag
 	budgetFlags
-	Name            string   `arg:"" help:"Name, as it should be shown."`
-	Subscription    bool     `help:"It is a subscription. Default: a bill."`
-	Amount          string   `required:"" help:"Price."`
-	Rough           bool     `help:"The amount changes from one to the next, so this is only about right."`
-	Due             string   `required:"" placeholder:"YYYY-MM-DD" help:"The next or latest due date."`
-	Every           string   `default:"month" help:"How often: week, month, year, or a number of them like 2weeks or 3months."`
-	Until           string   `placeholder:"YYYY-MM-DD" help:"Nothing is due after this day."`
-	FromAccount     string   `help:"Account or card that pays it. Default: chequing."`
-	StatementName   []string `sep:"none" help:"What statements call it, when not its name; repeatable. A logged transaction with it marks the payment paid."`
-	SaveUp          *bool    `negatable:"" help:"Hold money back for it ahead of time, or not. Default: when due every 3 months or more and 100 or more, see 'cash settings'."`
-	SaveFrom        string   `placeholder:"YYYY-MM" help:"The month saving for it starts. Default: this one."`
-	AlreadyInBudget bool     `help:"Its budget line already includes it, so the line's total stays."`
-	Notes           string   `help:"Notes."`
+	Name             string `arg:"" help:"Name, as it should be shown."`
+	Subscription     bool   `help:"It is a subscription. Default: a bill."`
+	Amount           string `required:"" help:"Price."`
+	Rough            bool   `help:"The amount changes from one to the next, so this is only about right."`
+	Due              string `required:"" placeholder:"YYYY-MM-DD" help:"The next or latest due date."`
+	Every            string `default:"month" help:"How often: week, month, year, or a number of them like 2weeks or 3months."`
+	Until            string `placeholder:"YYYY-MM-DD" help:"Nothing is due after this day."`
+	FromAccount      string `help:"Account or card that pays it. Default: chequing."`
+	Pocket           string `help:"Pocket to save for it in, one in chequing or a savings account. Default: one of its own in chequing, when it is saved up for."`
+	StatementPattern string `placeholder:"REGEX" help:"What statements call it, when not its name: a regular expression like 'acme|telco .*mobile'. Case does not matter. A logged transaction it matches marks the payment paid."`
+	SaveUp           *bool  `negatable:"" help:"Save for it a share a month, or not. Default: when due every 3 months or more and 100 or more, see 'cash settings'."`
+	SaveFrom         string `placeholder:"YYYY-MM" help:"The month saving for it starts. Default: this one."`
+	AlreadyInBudget  bool   `help:"Its budget line already includes it, so the line's total stays."`
+	Notes            string `help:"Notes."`
 }
 
 func (c *RecurringAddCmd) Run(ctx *runContext) error {
@@ -99,7 +98,7 @@ func (c *RecurringAddCmd) Run(ctx *runContext) error {
 	cost, err := ctx.cash.CreatePlannedCost(ctx.Context, api.CreatePlannedCostRequest{
 		UserID: userID, Name: c.Name, Kind: kind, Amount: c.Amount, Rough: c.Rough, FirstDueOn: c.Due, Every: repeats, EndsOn: c.Until,
 		Category: c.Category, HouseholdID: c.HouseholdID, BudgetMonthOffset: c.offset(), FromAccount: c.FromAccount,
-		StatementNames: c.StatementName, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, AlreadyInBudget: c.AlreadyInBudget, Notes: c.Notes,
+		Pocket: c.Pocket, StatementPattern: c.StatementPattern, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, AlreadyInBudget: c.AlreadyInBudget, Notes: c.Notes,
 	})
 	return render(ctx, cost, err)
 }
@@ -107,14 +106,13 @@ func (c *RecurringAddCmd) Run(ctx *runContext) error {
 type RecurringEditCmd struct {
 	userFlag
 	costEdits
-	Payment          string   `arg:"" help:"Current name."`
-	Kind             *string  `help:"bill or subscription."`
-	Every            string   `help:"How often: week, month, year, or a number of them like 2weeks or 3months."`
-	StatementName    []string `sep:"none" xor:"names" help:"What statements call it; repeatable. Replaces the names there were."`
-	NoStatementNames bool     `xor:"names" help:"Match its own name only."`
-	SaveUpBySettings bool     `xor:"save" help:"Back to the settings for saving up."`
-	Until            *string  `xor:"until" placeholder:"YYYY-MM-DD" help:"Nothing is due after this day."`
-	NoEnd            bool     `xor:"until" help:"Remove its end date."`
+	Payment          string  `arg:"" help:"Current name."`
+	Kind             *string `help:"bill or subscription."`
+	Every            string  `help:"How often: week, month, year, or a number of them like 2weeks or 3months."`
+	StatementPattern *string `placeholder:"REGEX" help:"What statements call it, a regular expression. Empty matches its own name only."`
+	SaveUpBySettings bool    `xor:"save" help:"Back to the settings for saving up."`
+	Until            *string `xor:"until" placeholder:"YYYY-MM-DD" help:"Nothing is due after this day."`
+	NoEnd            bool    `xor:"until" help:"Remove its end date."`
 }
 
 func (c *RecurringEditCmd) Run(ctx *runContext) error {
@@ -123,15 +121,11 @@ func (c *RecurringEditCmd) Run(ctx *runContext) error {
 		return err
 	}
 	request := c.request(userID, c.Payment)
-	request.Kind, request.ClearSaveUp, request.EndsOn = c.Kind, c.SaveUpBySettings, c.Until
+	request.Kind, request.ClearSaveUp, request.EndsOn, request.StatementPattern = c.Kind, c.SaveUpBySettings, c.Until, c.StatementPattern
 	if c.Every != "" {
 		if request.Every, err = every(c.Every); err != nil {
 			return err
 		}
-	}
-	if len(c.StatementName) > 0 || c.NoStatementNames {
-		names := append([]string{}, c.StatementName...)
-		request.StatementNames = &names
 	}
 	if c.NoEnd {
 		none := ""

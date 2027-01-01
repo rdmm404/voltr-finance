@@ -100,9 +100,7 @@ func (h *Handler) names(ctx context.Context, userID int64, item appcash.Position
 		if err != nil {
 			return result, err
 		}
-		for _, v := range items {
-			result.accounts[v.ID] = v.Name
-		}
+		result.accounts = appcash.Names(items)
 	}
 	if needSources {
 		items, err := h.service.ListIncomeSources(ctx, userID)
@@ -159,14 +157,10 @@ func noticeMoney(cents int64) string {
 }
 
 func (n names) savedBill(item appcash.SavedBill) api.SavedBill {
-	result := api.SavedBill{
-		Name: item.Name, DueOn: string(item.DueOn), Amount: money(item.AmountCents), Target: money(item.TargetCents), Account: n.account(item.AccountID),
-		Saved: money(item.SavedCents), Counted: item.Counted, PausedUntil: month(item.PausedUntil),
+	return api.SavedBill{
+		Name: item.Name, DueOn: string(item.DueOn), Amount: money(item.AmountCents), Account: n.account(item.AccountID),
+		InChequing: item.InChequing, Saved: money(item.SavedCents), Held: money(item.HeldCents), Counted: item.Counted,
 	}
-	if item.AccountID != nil {
-		result.InAccount = money(item.AwayCents)
-	}
-	return result
 }
 
 // month is a day's YYYY-MM.
@@ -229,7 +223,12 @@ func position(item appcash.Position, n names) api.CashPosition {
 			result.Projection = projection
 		}
 	}
-	accounts := slices.SortedStableFunc(slices.Values(item.Accounts), func(a, b appcash.AccountState) int { return compareAccounts(a.Account, b.Account) })
+	plain := make([]appcash.Account, 0, len(item.Accounts))
+	for _, v := range item.Accounts {
+		plain = append(plain, v.Account)
+	}
+	compare := inOrder(plain)
+	accounts := slices.SortedStableFunc(slices.Values(item.Accounts), func(a, b appcash.AccountState) int { return compare(a.Account, b.Account) })
 	for _, v := range accounts {
 		result.Accounts = append(result.Accounts, accountStatus(v, item.Today))
 	}

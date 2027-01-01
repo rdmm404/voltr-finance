@@ -42,7 +42,7 @@ If a `difference` isn't zero, ask what's missing and log it. The difference clea
 
 ## Payday
 
-- It landed just now: `voltr-finance pay receive 2027-01-26 --amount 2004.10`. It's added to chequing.
+- It landed just now: `voltr-finance pay receive 2027-01-26 --amount 2004.10`. It's added to chequing, and what the month still saves for costs goes into their pockets.
 - It landed earlier: add the day, `--on 2027-01-26`.
 - Not yet: `voltr-finance pay waiting 2027-01-26`. It holds until the end of the day.
 - A raise: `voltr-finance pay salary set 63000 --from 2027-04-01`
@@ -53,9 +53,9 @@ A payday is a good moment to pass on `suggestedTransfers`. Once the owner has mo
 
 ```bash
 voltr-finance recurring add Music --subscription --amount 12.00 --due 2027-01-08 \
-  --category subscriptions --personal --from-account visa --statement-name "MUSIC CO" --already-in-budget
+  --category subscriptions --personal --from-account visa --statement-pattern 'music ?co' --already-in-budget
 voltr-finance recurring add "Home insurance" --amount 360.00 --due 2027-11-14 --every year \
-  --category insurance --household-id 1        # held back a part each month until November
+  --category insurance --household-id 1        # saved for in a pocket of its own
 voltr-finance recurring list --format text     # state, next date, cost per month and year
 voltr-finance recurring price Music 13.00 --from 2027-03-08
 voltr-finance recurring end Music --last 2027-04-08
@@ -79,17 +79,19 @@ When a one-off cost is paid, log the transaction and link it: `voltr-finance cos
 ## Saving for something
 
 ```bash
-voltr-finance accounts add "Trip pocket" --pocket-of savings
-voltr-finance costs add Trip --amount 3000.00 --due 2027-11-20 --from-account "Trip pocket"
-voltr-finance costs postpone Trip --format text          # what it would do
-voltr-finance costs postpone Trip --yes                  # or --spread --yes
+voltr-finance costs add Trip --amount 3000.00 --due 2027-11-20     # gets a pocket in chequing
+voltr-finance accounts add Laptop --pocket-of savings               # or one in savings
+voltr-finance costs add Laptop --amount 1200.00 --due 2027-12-01 --pocket savings/Laptop
+voltr-finance transfers add 150 --from Trip --to chequing --preview --format text
 ```
 
-- Once an account has pockets, every transaction, transfer and cost on it names a pocket. If the owner doesn't say which, for interest for example, ask.
+- Pockets in chequing fill by themselves when a pay is marked received. For one in savings, pass on `suggestedTransfers` and log the transfer once it's made.
+- Leave pockets out of transactions. Name one only when its money is spent on something other than its own cost.
 - Costs under 100 are only saved for with `--save-up`. `--save-from 2027-05` starts saving in May instead of now.
-- Without `--from-account` the money is held in chequing, and there is nothing to move.
 - "What is my chequing money for?": `chequingBreakdown` in `cash position`.
-- "Can I skip saving this month?": run `costs postpone` without `--yes`, show what next month would have left, and add `--yes` after the owner agrees.
+- "Can I skip saving this month?" or "only 50 this month": that's a transfer out of the pocket. Run it with `--preview`, show what next month would have left, and run it without after the owner agrees.
+- `pockets_short` in the warnings: the owner spent money that was kept for something. Say which pocket is short and by how much. Doing nothing is fine, because the next money in puts it back. Run its `fix` only if the owner gives that money up.
+- One bank transfer for two pockets: log it to the savings account, then one transfer from there to each pocket.
 
 ## Moving budget money
 

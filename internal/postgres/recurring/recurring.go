@@ -46,21 +46,15 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 		cost := cash.PlannedCost{
 			ID: row.ID, UserID: row.UserID, Name: row.Name, Kind: cash.CostKind(row.Kind), Varies: row.Varies,
 			FirstDueOn: postgres.Day(row.FirstDueOn), EndsOn: postgres.Day(row.EndsOn), SaveUp: row.SaveUp, SaveFrom: postgres.Day(row.SaveFrom),
-			CategoryID: row.CategoryID, HouseholdID: row.HouseholdID, PaidFromAccountID: row.PaidFromAccountID,
+			CategoryID: row.CategoryID, HouseholdID: row.HouseholdID, PaidFromAccountID: row.PaidFromAccountID, PocketID: row.PocketID,
 			BudgetMonthOffset: int(row.BudgetMonthOffset), Notes: row.Notes,
 			CreatedOn: cash.DateOf(row.CreatedAt.Time),
-			Saving: cash.Saving{
-				For: postgres.Day(row.SaveDueOn), From: postgres.Day(row.SaveSpreadFrom), PausedFrom: postgres.Day(row.SavePausedFrom), PausedUntil: postgres.Day(row.SavePausedUntil),
-			},
-		}
-		if base := m.Optional(row.SaveSpreadBase); base != nil {
-			cost.Saving.BaseCents = *base
 		}
 		if row.EveryCount != nil && row.EveryUnit != nil {
 			cost.Every = &cash.Every{Count: int(*row.EveryCount), Unit: cash.Unit(*row.EveryUnit)}
 		}
-		if err := json.Unmarshal(row.StatementNames, &cost.Statement); err != nil {
-			return nil, fmt.Errorf("statement names of planned cost %d: %w", row.ID, err)
+		if row.StatementPattern != nil {
+			cost.Statement = *row.StatementPattern
 		}
 		for _, u := range unlinked {
 			if u.PlannedCostID == row.ID {

@@ -161,7 +161,7 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 		wg.Go(func() {
 			_, added = service.AddAccount(ctx, userID, appcash.AccountInput{Name: "Pocket " + name, PocketOf: &appcash.Ref{Name: name}})
 		})
-		wg.Go(func() { closed = service.CloseAccount(ctx, userID, appcash.Ref{Name: name}, today) })
+		wg.Go(func() { _, closed = service.CloseAccount(ctx, userID, appcash.Ref{Name: name}, today) })
 		wg.Wait()
 		if (added == nil) == (closed == nil) {
 			t.Fatalf("round %d: adding a pocket: %v, closing its account: %v", i, added, closed)

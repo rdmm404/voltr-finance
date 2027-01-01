@@ -37,6 +37,9 @@ func accountStatus(item appcash.AccountState, today appcash.Date) api.AccountSta
 			rest := money(item.Balance.AmountCents - item.PocketCents)
 			result.NotAssigned = &rest
 		}
+		if item.ShortCents != 0 {
+			result.Short = optionalMoney(&item.ShortCents)
+		}
 	}
 	if item.LastCheck != nil {
 		last := reading(*item.LastCheck)
@@ -46,13 +49,11 @@ func accountStatus(item appcash.AccountState, today appcash.Date) api.AccountSta
 	return result
 }
 
-func findAccount(items []appcash.Account, name string) (appcash.Account, bool) {
-	for _, item := range items {
-		if strings.EqualFold(item.Name, strings.TrimSpace(name)) {
-			return item, true
-		}
-	}
-	return appcash.Account{}, false
+func findAccount(items []appcash.Account, name string) bool {
+	name = strings.TrimSpace(name)
+	return slices.ContainsFunc(items, func(item appcash.Account) bool {
+		return strings.EqualFold(item.Name, name) || strings.EqualFold(item.FullName(), name)
+	})
 }
 
 // unknownAccount replaces "account was not found" with the names that would work.
@@ -64,14 +65,14 @@ func (h *Handler) unknownAccount(ctx context.Context, userID int64, err error, n
 	if listErr != nil {
 		return err
 	}
-	known := make([]string, 0, len(items))
+	called, known := appcash.Names(items), make([]string, 0, len(items))
 	for _, item := range items {
 		if item.ClosedOn == "" {
-			known = append(known, item.Name)
+			known = append(known, called[item.ID])
 		}
 	}
 	for _, name := range names {
-		if _, ok := findAccount(items, name); !ok {
+		if !findAccount(items, name) {
 			return notFoundAmong("account", name, known)
 		}
 	}
@@ -91,21 +92,8 @@ func notFoundAmong(what, name string, known []string) error {
 // accounts lists accounts in the order they are shown.
 func (h *Handler) accounts(ctx context.Context, userID int64) ([]appcash.Account, error) {
 	items, err := h.service.ListAccounts(ctx, userID)
-	slices.SortStableFunc(items, compareAccounts)
+	slices.SortStableFunc(items, inOrder(items))
 	return items, err
-}
-
-// accountNamed reads an account back after a write.
-func (h *Handler) accountNamed(ctx context.Context, userID int64, name string) (api.Account, error) {
-	items, err := h.service.ListAccounts(ctx, userID)
-	if err != nil {
-		return api.Account{}, err
-	}
-	item, ok := findAccount(items, name)
-	if !ok {
-		return api.Account{}, apperrors.Internal(fmt.Errorf("account missing after write"))
-	}
-	return account(item), nil
 }
 
 func (h *Handler) listAccounts(w http.ResponseWriter, request *http.Request) {
@@ -210,17 +198,14 @@ func (h *Handler) closeAccount(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	ctx := request.Context()
-	var result api.Account
+	var item appcash.Account
 	on, err := date("closedOn", body.ClosedOn)
 	if err == nil {
-		err = h.service.CloseAccount(ctx, body.UserID, appcash.Ref{Name: body.Account}, on)
-		if err != nil {
+		if item, err = h.service.CloseAccount(ctx, body.UserID, appcash.Ref{Name: body.Account}, on); err != nil {
 			err = h.unknownAccount(ctx, body.UserID, err, body.Account)
-		} else {
-			result, err = h.accountNamed(ctx, body.UserID, body.Account)
 		}
 	}
-	h.reply(w, request, http.StatusOK, result, err)
+	h.reply(w, request, http.StatusOK, account(item), err)
 }
 
 // asOf is when a balance was read. A bare date is that day's noon, or now while
@@ -298,7 +283,7 @@ func (h *Handler) accountHistory(w http.ResponseWriter, request *http.Request) {
 		h.support.Fail(w, request, h.unknownAccount(ctx, userID, err, name))
 		return
 	}
-	result := api.AccountHistory{Account: account.Name, Readings: make([]api.AccountReading, 0, len(items))}
+	result := api.AccountHistory{Account: account.FullName(), Readings: make([]api.AccountReading, 0, len(items))}
 	for _, item := range items {
 		result.Readings = append(result.Readings, reading(item))
 	}
@@ -316,11 +301,7 @@ func transfer(item appcash.Transfer, accounts map[int64]string) api.Transfer {
 
 func (h *Handler) accountNames(ctx context.Context, userID int64) (map[int64]string, error) {
 	items, err := h.service.ListAccounts(ctx, userID)
-	names := make(map[int64]string, len(items))
-	for _, item := range items {
-		names[item.ID] = item.Name
-	}
-	return names, err
+	return appcash.Names(items), err
 }
 
 func (h *Handler) listTransfers(w http.ResponseWriter, request *http.Request) {
@@ -356,26 +337,45 @@ func (h *Handler) addTransfer(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	result, err := h.createTransfer(request.Context(), body)
-	h.reply(w, request, http.StatusCreated, result, err)
+	status := http.StatusCreated
+	if body.Preview {
+		status = http.StatusOK
+	}
+	h.reply(w, request, status, result, err)
 }
 
-func (h *Handler) createTransfer(ctx context.Context, body api.CreateTransferRequest) (api.Transfer, error) {
+func (h *Handler) createTransfer(ctx context.Context, body api.CreateTransferRequest) (api.AddedTransfer, error) {
+	if err := h.requireMember(ctx, body.UserID, body.HouseholdIDs); err != nil {
+		return api.AddedTransfer{}, err
+	}
 	cents, err := parseMoney("amount", body.Amount)
 	if err != nil {
-		return api.Transfer{}, err
+		return api.AddedTransfer{}, err
 	}
 	at, err := when(body.On, body.At)
 	if err != nil {
-		return api.Transfer{}, err
+		return api.AddedTransfer{}, err
 	}
 	item, err := h.service.AddTransfer(ctx, body.UserID, appcash.TransferInput{
 		From: appcash.Ref{Name: body.From}, To: appcash.Ref{Name: body.To}, AmountCents: cents, When: at, Notes: body.Notes,
+		HouseholdIDs: body.HouseholdIDs, Preview: body.Preview,
 	})
 	if err != nil {
-		return api.Transfer{}, h.unknownAccount(ctx, body.UserID, err, body.From, body.To)
+		return api.AddedTransfer{}, h.unknownAccount(ctx, body.UserID, err, body.From, body.To)
 	}
 	names, err := h.accountNames(ctx, body.UserID)
-	return transfer(item, names), err
+	result := api.AddedTransfer{Transfer: transfer(item.Transfer, names), Logged: item.Saved}
+	if e := item.Effect; e != nil {
+		result.Pocket = &api.PocketEffect{Name: names[e.PocketID], NextMonth: month(e.Next), Before: pocketSide(e.Before), After: pocketSide(e.After)}
+	}
+	return result, err
+}
+
+func pocketSide(s appcash.PocketSide) api.PocketSide {
+	return api.PocketSide{
+		In: money(s.InCents), Held: money(s.HeldCents), NextShare: money(s.ShareCents),
+		FreeToSpend: optionalMoney(s.FreeCents), NextMonthLeft: optionalMoney(s.LeftCents),
+	}
 }
 
 func (h *Handler) deleteTransfer(w http.ResponseWriter, request *http.Request) {

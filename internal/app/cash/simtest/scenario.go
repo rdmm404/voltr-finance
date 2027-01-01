@@ -152,6 +152,9 @@ const (
 	CostPaid  Kind = "cost paid"
 	Transfer  Kind = "transfer" // Account to To
 	BankCheck Kind = "bank check"
+	// PocketMove is money in or out of the pocket of a cost in chequing. Due is the
+	// pay that put it in, if one did.
+	PocketMove Kind = "pocket"
 )
 
 // Record is what was written down about an event.
@@ -278,6 +281,8 @@ func (e Event) String() string {
 		text = fmt.Sprintf("cost %d due %s paid: %s from %s", e.Cost, date(e.Due), dollars(e.Cents), e.Account)
 	case Transfer:
 		text = fmt.Sprintf("%s %s from %s to %s", e.Kind, dollars(e.Cents), e.Account, e.To)
+	case PocketMove:
+		text = fmt.Sprintf("pocket of cost %d %s, pay %s", e.Cost, dollars(e.Cents), date(e.Due))
 	case BankCheck:
 		return "bank check"
 	}

@@ -150,13 +150,13 @@ func TestRecurringPaymentsSayTheirState(t *testing.T) {
 		item("Insurance", 60000, 10000, 120000, every(6, appcash.Months)), item("Gone", 1, 1, 12, every(1, appcash.Months))
 	phone.State, phone.LastPaidOn, phone.NextDueOn = appcash.StatePaid, "2026-07-10", "2026-08-10"
 	water.State, water.DueOn, water.Varies = appcash.StateLate, "2026-07-05", true
-	insurance.State, insurance.NextDueOn, insurance.Saved = appcash.StateUpcoming, "2026-10-01", &appcash.SavedBill{TargetCents: 30000}
+	insurance.State, insurance.NextDueOn, insurance.Saved = appcash.StateUpcoming, "2026-10-01", &appcash.SavedBill{SavedCents: 30000, HeldCents: 5000}
 	gone.State = appcash.StateEnded
 	view := recurring([]appcash.RecurringItem{phone, water, insurance, gone}, "2026-07-14")
 	want := []RecurringRow{
 		{Name: "Phone", Amount: "$55.00", Every: "every month", Note: "next Aug 10, paid Jul 10"},
 		{Name: "Water", Amount: "about $90.00", Every: "every 3 months", State: "late since Jul 5", Problem: true},
-		{Name: "Insurance", Amount: "$600.00", Every: "every 6 months", Note: "next Oct 1, $300.00 saved"},
+		{Name: "Insurance", Amount: "$600.00", Every: "every 6 months", Note: "next Oct 1, $300.00 saved, $50.00 more this month"},
 	}
 	if view.Month != "$185.00" || view.Year != "$2,220.00" || !reflect.DeepEqual(view.Items, want) {
 		t.Fatalf("%+v", view)

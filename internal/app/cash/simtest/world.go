@@ -20,7 +20,7 @@ func (s Scenario) Balance(account string, t time.Time) int64 {
 		sign = -1
 	}
 	for _, e := range s.Events {
-		if e.At.After(t) || !e.At.After(s.Config.Opened) || e.Kind == BankCheck {
+		if e.At.After(t) || !e.At.After(s.Config.Opened) || e.Kind == BankCheck || e.Kind == PocketMove {
 			continue
 		}
 		if e.Kind == PayLands {
@@ -131,34 +131,19 @@ func (s Scenario) Truth() Figures {
 		owed, saved int64
 	}
 	later := map[int][]inLine{} // the part of that moved past the horizon
-	// What is put by for a cost by now, of all of it.
-	share := func(c Cost, next time.Time) int64 {
-		// A share a month from when the last was due, or from the start.
-		start := MonthStart(DayOf(s.Config.Opened))
-		if last := MonthStart(next).AddDate(0, -c.Every, 0); c.Repeats() && last.After(start) {
-			start = last
-		}
-		n, k := months(start, next), months(start, today)+1
-		if n <= 0 || k <= 0 {
-			return 0
-		}
-		return c.Cents * int64(min(n, k)) / int64(n)
-	}
-	var claims []held // on savings
+	always := far.AddDate(1, 0, 0)
 	for _, c := range s.Config.Costs {
-		saves := (c.Every >= 3 || !c.Repeats()) && c.Cents >= 100_00
 		if c.PaidFrom == Savings {
-			for _, due := range c.Dues(today.AddDate(2, 0, 0)) {
-				owed, on := s.owed(c, due), c.when(due)
-				switch {
-				case owed == 0 || c.skips(due):
-				case !on.After(horizon):
-					claims = append(claims, held{on, owed})
-				case saves:
-					claims = append(claims, held{on, share(c, on)})
-				}
-			}
 			continue
+		}
+		saved := map[time.Time]int64{}
+		if c.HasPocket() {
+			parts, spare := s.saving(c)
+			for _, p := range parts {
+				saved[p.due] = p.have + p.hold
+			}
+			holds = append(holds, held{always, spare})
+			f.Saved += spare
 		}
 		for _, due := range c.Dues(today.AddDate(2, 0, 0)) {
 			owed := s.owed(c, due)
@@ -166,13 +151,10 @@ func (s Scenario) Truth() Figures {
 				continue
 			}
 			on := c.when(due)
-			var cents int64
-			if saves && !on.Before(today) {
-				cents = share(c, on)
-				holds = append(holds, held{on, cents})
-				if on.After(horizon) {
-					f.Saved += cents
-				}
+			cents := saved[due]
+			holds = append(holds, held{on, cents})
+			if on.After(horizon) {
+				f.Saved += cents
 			}
 			if i := line(c.Category); i >= 0 && c.BudgetMonth(due).Equal(month) {
 				owing[i] += owed
@@ -192,23 +174,10 @@ func (s Scenario) Truth() Figures {
 			moves = append(moves, from)
 		}
 	}
-	// Savings pays its earliest cost first; what it is short of has to come from
-	// chequing, whatever the day.
-	slices.SortStableFunc(claims, func(a, b held) int { return a.due.Compare(b.due) })
-	there := s.Balance(Savings, s.Now)
-	for _, claim := range claims {
-		if claim.cents == 0 {
-			continue
-		}
-		if there < 0 { // what moves there fills that hole first
-			claim.cents -= there
-			there = 0
-		}
-		short := claim.cents - min(there, claim.cents)
-		there -= claim.cents - short
-		holds = append(holds, held{far.AddDate(1, 0, 0), short})
-		f.Saved += short
-	}
+	// What savings is short of has to come from chequing, whatever the day.
+	short := s.short()
+	holds = append(holds, held{always, short})
+	f.Saved += short
 
 	var toSpend int64
 	for i, l := range s.Config.Lines {

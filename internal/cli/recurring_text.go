@@ -42,9 +42,9 @@ func RenderRecurring(w io.Writer, payments api.RecurringPayments) error {
 			fmt.Fprintf(&out, ". Paid %s", shortDay(p.LastPaidOn))
 		}
 		if p.Saved != nil && !p.Saved.Counted {
-			fmt.Fprintf(&out, ". Saved for: %s of %s", p.Saved.Target, p.Saved.Amount)
-			if p.Saved.PausedUntil != "" {
-				out.WriteString(", postponed to " + p.Saved.PausedUntil)
+			fmt.Fprintf(&out, ". Saved %s of %s", p.Saved.Saved, p.Saved.Amount)
+			if p.Saved.Held != "0.00" {
+				fmt.Fprintf(&out, ", %s more this month", p.Saved.Held)
 			}
 		}
 		if p.NoBudgetLine {

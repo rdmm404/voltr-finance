@@ -3,7 +3,6 @@ package cash
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -327,14 +326,14 @@ func (r *Repository) SaveAdjustment(ctx context.Context, userID, readingID, cent
 func transferFrom(m *postgres.Money, row sqlc.AccountTransfer) appcash.Transfer {
 	return appcash.Transfer{
 		ID: row.ID, FromAccountID: row.FromAccountID, ToAccountID: row.ToAccountID, AmountCents: m.Cents(row.Amount),
-		At: row.TransferredAt.Time, Notes: row.Notes, RecordedAt: row.CreatedAt.Time,
+		At: row.TransferredAt.Time, Notes: row.Notes, RecordedAt: row.CreatedAt.Time, PaychequeID: row.PaychequeID,
 	}
 }
 
 func (r *Repository) InsertTransfer(ctx context.Context, userID int64, t appcash.Transfer) (appcash.Transfer, error) {
 	row, err := r.queries().InsertAccountTransfer(ctx, sqlc.InsertAccountTransferParams{
 		UserID: userID, FromAccountID: t.FromAccountID, ToAccountID: t.ToAccountID, Amount: postgres.Numeric(&t.AmountCents),
-		TransferredAt: postgres.Instant(&t.At), Notes: t.Notes,
+		TransferredAt: postgres.Instant(&t.At), PaychequeID: t.PaychequeID, Notes: t.Notes,
 	})
 	if err != nil {
 		return appcash.Transfer{}, mapError(err)
@@ -574,21 +573,20 @@ func every(cost appcash.PlannedCost) (count *int32, unit *string) {
 	return &n, &u
 }
 
-// statementNames is what statements call a cost, as a JSON list; none is an empty one.
-func statementNames(c appcash.PlannedCost) ([]byte, error) {
-	return json.Marshal(append([]string{}, c.Statement...))
+// pattern is what statements call a cost; none is NULL.
+func pattern(c appcash.PlannedCost) *string {
+	if c.Statement == "" {
+		return nil
+	}
+	return &c.Statement
 }
 
 func (r *Repository) InsertPlannedCost(ctx context.Context, userID int64, c appcash.PlannedCost) (appcash.PlannedCost, error) {
 	count, unit := every(c)
-	names, err := statementNames(c)
-	if err != nil {
-		return appcash.PlannedCost{}, err
-	}
 	row, err := r.queries().InsertPlannedCost(ctx, sqlc.InsertPlannedCostParams{
-		UserID: userID, Name: c.Name, StatementNames: names, Kind: string(c.Kind), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
+		UserID: userID, Name: c.Name, StatementPattern: pattern(c), Kind: string(c.Kind), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
 		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, SaveFrom: postgres.Date(c.SaveFrom), EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
-		PaidFromAccountID: c.PaidFromAccountID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
+		PaidFromAccountID: c.PaidFromAccountID, PocketID: c.PocketID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
 		Notes: c.Notes,
 	})
 	if err != nil {
@@ -600,20 +598,10 @@ func (r *Repository) InsertPlannedCost(ctx context.Context, userID int64, c appc
 
 func (r *Repository) UpdatePlannedCost(ctx context.Context, userID int64, c appcash.PlannedCost) error {
 	count, unit := every(c)
-	names, err := statementNames(c)
-	if err != nil {
-		return err
-	}
-	var base *int64
-	if c.Saving.From != "" {
-		base = &c.Saving.BaseCents
-	}
-	err = found(r.queries().UpdatePlannedCost(ctx, sqlc.UpdatePlannedCostParams{
-		ID: c.ID, UserID: userID, Name: c.Name, StatementNames: names, Kind: string(c.Kind), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
+	err := found(r.queries().UpdatePlannedCost(ctx, sqlc.UpdatePlannedCostParams{
+		ID: c.ID, UserID: userID, Name: c.Name, StatementPattern: pattern(c), Kind: string(c.Kind), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
 		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, SaveFrom: postgres.Date(c.SaveFrom), EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
-		PaidFromAccountID: c.PaidFromAccountID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
-		SaveDueOn: postgres.Date(c.Saving.For), SaveSpreadFrom: postgres.Date(c.Saving.From), SaveSpreadBase: postgres.Numeric(base),
-		SavePausedFrom: postgres.Date(c.Saving.PausedFrom), SavePausedUntil: postgres.Date(c.Saving.PausedUntil),
+		PaidFromAccountID: c.PaidFromAccountID, PocketID: c.PocketID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
 		Notes: c.Notes,
 	}))
 	if err != nil {

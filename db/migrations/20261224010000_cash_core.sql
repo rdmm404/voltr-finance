@@ -6,7 +6,7 @@ CREATE TABLE account (
     user_id BIGINT NOT NULL REFERENCES users(id),
     name VARCHAR NOT NULL CHECK (name <> ''),
     kind VARCHAR NOT NULL CHECK (kind IN ('chequing', 'card', 'savings', 'investment', 'pocket')),
-    parent_account_id BIGINT, -- the savings account a pocket is a part of
+    parent_account_id BIGINT, -- the chequing or savings account a pocket is a part of
     payment_day SMALLINT CHECK (payment_day BETWEEN 1 AND 31), -- 31 is the last day of any month
     closed_on DATE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -17,7 +17,9 @@ CREATE TABLE account (
     CHECK ((kind = 'pocket') = (parent_account_id IS NOT NULL)),
     CHECK (parent_account_id <> id)
 );
-CREATE UNIQUE INDEX idx_account_name ON account(user_id, lower(name));
+-- A pocket's name only has to differ from the others in its account.
+CREATE UNIQUE INDEX idx_account_open_name ON account(user_id, parent_account_id, lower(name)) NULLS NOT DISTINCT
+    WHERE closed_on IS NULL;
 CREATE UNIQUE INDEX idx_account_one_open_chequing ON account(user_id)
     WHERE kind = 'chequing' AND closed_on IS NULL;
 
@@ -55,23 +57,6 @@ CREATE TABLE account_adjustment (
     created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
-
--- Money between two of a user's own accounts. Paying a card is one.
-CREATE TABLE account_transfer (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id),
-    from_account_id BIGINT NOT NULL,
-    to_account_id BIGINT NOT NULL,
-    amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
-    transferred_at TIMESTAMPTZ NOT NULL, -- noon in Toronto when only the day is known
-    notes TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    FOREIGN KEY (user_id, from_account_id) REFERENCES account(user_id, id),
-    FOREIGN KEY (user_id, to_account_id) REFERENCES account(user_id, id),
-    CHECK (from_account_id <> to_account_id)
-);
-CREATE INDEX idx_account_transfer_user ON account_transfer(user_id, transferred_at DESC, id DESC);
 
 -- NULL on everything older than the accounts. Only the author's own account fits.
 ALTER TABLE transaction ADD COLUMN account_id BIGINT;
@@ -169,12 +154,31 @@ CREATE TABLE paycheque (
     CHECK (gross_amount IS NULL OR received_at IS NOT NULL)
 );
 
+-- Money between two of a user's own accounts. Paying a card is one, and so is
+-- putting money in a pocket or taking it out.
+CREATE TABLE account_transfer (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    from_account_id BIGINT NOT NULL,
+    to_account_id BIGINT NOT NULL,
+    amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+    transferred_at TIMESTAMPTZ NOT NULL, -- noon in Toronto when only the day is known
+    paycheque_id BIGINT REFERENCES paycheque(id) ON DELETE CASCADE, -- the pay whose arrival put this in a pocket; undoing the pay removes it
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    FOREIGN KEY (user_id, from_account_id) REFERENCES account(user_id, id),
+    FOREIGN KEY (user_id, to_account_id) REFERENCES account(user_id, id),
+    CHECK (from_account_id <> to_account_id)
+);
+CREATE INDEX idx_account_transfer_user ON account_transfer(user_id, transferred_at DESC, id DESC);
+
 -- A one-off cost, or a bill or subscription that repeats.
 CREATE TABLE planned_cost (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id),
     name VARCHAR NOT NULL CHECK (name <> ''),
-    statement_names JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(statement_names) = 'array'), -- what statements call it, besides its name
+    statement_pattern VARCHAR CHECK (statement_pattern <> ''), -- a regular expression for what statements call it, besides its name
     kind VARCHAR NOT NULL DEFAULT 'one_off' CHECK (kind IN ('one_off', 'bill', 'subscription')),
     varies BOOLEAN NOT NULL DEFAULT FALSE, -- the price is only about right
     first_due_on DATE NOT NULL,
@@ -182,28 +186,21 @@ CREATE TABLE planned_cost (
     every_unit VARCHAR CHECK (every_unit IN ('week', 'month', 'year')),
     save_up BOOLEAN, -- put money by for it ahead of time; NULL follows cash_settings
     save_from DATE CHECK (EXTRACT(DAY FROM save_from) = 1), -- the month that starts; NULL is when it was added
-    -- What was postponed of that. All are the first of a month.
-    save_due_on DATE, -- the due date that what follows is for
-    save_spread_from DATE CHECK (EXTRACT(DAY FROM save_spread_from) = 1), -- save_spread_base is put by until then, the rest evenly from then on
-    save_spread_base NUMERIC(12, 2) CHECK (save_spread_base >= 0),
-    save_paused_from DATE CHECK (EXTRACT(DAY FROM save_paused_from) = 1), -- nothing more is put by from here
-    save_paused_until DATE CHECK (EXTRACT(DAY FROM save_paused_until) = 1), -- until here, when it catches up
     ends_on DATE, -- before first_due_on cancels the cost
     category_id BIGINT REFERENCES category(id),
     household_id BIGINT REFERENCES household(id),
-    paid_from_account_id BIGINT, -- NULL is the open chequing account; money for the cost is put by here
+    paid_from_account_id BIGINT, -- NULL is the open chequing account
+    pocket_id BIGINT, -- where money for it is saved up; NULL when it is not
     budget_month_offset SMALLINT NOT NULL DEFAULT 0 CHECK (budget_month_offset IN (0, 1)),
     notes TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id, paid_from_account_id) REFERENCES account(user_id, id),
+    FOREIGN KEY (user_id, pocket_id) REFERENCES account(user_id, id),
     CHECK (category_id IS NOT NULL OR (household_id IS NULL AND budget_month_offset = 0)),
     CHECK ((kind = 'one_off') = (every_count IS NULL)),
     CHECK ((every_count IS NULL) = (every_unit IS NULL)),
-    CHECK (save_from IS NULL OR save_up IS NOT FALSE),
-    CHECK ((save_spread_from IS NULL) = (save_spread_base IS NULL)),
-    CHECK ((save_due_on IS NULL) = (save_spread_from IS NULL AND save_paused_from IS NULL)),
-    CHECK ((save_paused_from IS NULL) = (save_paused_until IS NULL) AND save_paused_from < save_paused_until)
+    CHECK (save_from IS NULL OR save_up IS NOT FALSE)
 );
 CREATE UNIQUE INDEX idx_planned_cost_open_name ON planned_cost(user_id, lower(name)) WHERE ends_on IS NULL;
 
@@ -279,6 +276,7 @@ DROP TABLE IF EXISTS planned_cost_payment;
 DROP TABLE IF EXISTS planned_cost_occurrence;
 DROP TABLE IF EXISTS planned_cost_price;
 DROP TABLE IF EXISTS planned_cost;
+DROP TABLE IF EXISTS account_transfer;
 DROP TABLE IF EXISTS paycheque;
 DROP TABLE IF EXISTS pay_deduction;
 DROP TABLE IF EXISTS match_tier;
@@ -287,7 +285,6 @@ DROP TABLE IF EXISTS payroll;
 DROP TABLE IF EXISTS income_source;
 DROP TABLE IF EXISTS transaction_checkpoint;
 ALTER TABLE transaction DROP COLUMN IF EXISTS account_id;
-DROP TABLE IF EXISTS account_transfer;
 DROP TABLE IF EXISTS account_adjustment;
 DROP TABLE IF EXISTS account_reading;
 DROP TABLE IF EXISTS account;

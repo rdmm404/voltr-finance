@@ -155,6 +155,10 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	_, err = service.EditAccount(ctx, userID, appcash.Ref{ID: card.ID}, appcash.AccountPatch{Name: patch.Set("Card")})
 	ok(err)
 	named := func(name string) appcash.Ref { return appcash.Ref{Name: name} }
+	closes := func(ref appcash.Ref) error {
+		_, err := service.CloseAccount(ctx, userID, ref, "")
+		return err
+	}
 
 	// Later spending has to say where it was; nothing goes before the opening.
 	kind(service.CheckTransaction(ctx, userID, nil, at("2026-12-18T17:00:00Z"), nil), apperrors.KindValidation)
@@ -269,7 +273,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 		return
 	}
 	rent := appcash.PlannedCostInput{
-		Name: "Rent", AmountCents: 200000, FirstDueOn: "2026-12-31", Every: monthly, Statement: []string{"Landlord", "landlord "},
+		Name: "Rent", AmountCents: 200000, FirstDueOn: "2026-12-31", Every: monthly, Statement: " landlord|rent co ",
 		CategoryCode: code, HouseholdID: &householdID, BudgetMonthOffset: 1, AlreadyInBudget: true,
 	}
 	_, err = service.AddPlannedCost(ctx, userID, rent)
@@ -351,7 +355,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	}
 	costs, err := service.ListPlannedCosts(ctx, userID)
 	ok(err)
-	if len(costs) != 2 || costs[0].PaidFromAccountID == nil || costs[1].PriceOn("2026-12-31") != 200000 || costs[1].PriceOn("2027-01-31") != 210000 || !slices.Equal(costs[1].Statement, []string{"Landlord"}) {
+	if len(costs) != 2 || costs[0].PaidFromAccountID == nil || costs[1].PriceOn("2026-12-31") != 200000 || costs[1].PriceOn("2027-01-31") != 210000 || costs[1].Statement != "landlord|rent co" {
 		t.Fatalf("costs=%+v", costs)
 	}
 	items, err := service.Recurring(ctx, userID, []int64{householdID})
@@ -447,8 +451,8 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 		t.Fatalf("pays after the job ends=%+v", got)
 	}
 	ok(service.ReceivePay(ctx, userID, job, "2026-12-24", 260000, nil, appcash.When{On: "2026-12-22"}))
-	kind(service.CloseAccount(ctx, userID, named("card"), ""), apperrors.KindConflict)
-	ok(service.CloseAccount(ctx, userID, appcash.Ref{Name: "buffer"}, ""))
+	kind(closes(named("card")), apperrors.KindConflict)
+	ok(closes(appcash.Ref{Name: "buffer"}))
 	accounts, err := service.ListAccounts(ctx, userID)
 	ok(err)
 	if len(accounts) != 3 {
@@ -538,35 +542,13 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	}
 	holds(500000, 60000)
 
-	// Saving for a cost can wait a month, and the change is kept only when asked.
 	trip, err := service.AddPlannedCost(ctx, userID, appcash.PlannedCostInput{Name: "Trip", AmountCents: 1000000, FirstDueOn: "2027-10-15", PaidFrom: &appcash.Ref{ID: pocket.ID}})
 	ok(err)
+	if trip.PocketID == nil || *trip.PocketID != pocket.ID || trip.PaidFromAccountID == nil || *trip.PaidFromAccountID != hisa.ID {
+		t.Fatalf("trip=%+v", trip)
+	}
 	// The database stamps rows with the real day, and saving starts from it.
 	exec(`UPDATE planned_cost SET created_at=$2 WHERE id=$1`, trip.ID, now)
-	postpone := func(change appcash.Postpone) appcash.Saving {
-		t.Helper()
-		_, err := service.PostponeSaving(ctx, userID, []int64{householdID}, appcash.Ref{ID: trip.ID}, change)
-		ok(err)
-		costs, err := service.ListPlannedCosts(ctx, userID)
-		ok(err)
-		return costs[slices.IndexFunc(costs, func(c appcash.PlannedCost) bool { return c.ID == trip.ID })].Saving
-	}
-	if got := postpone(appcash.Postpone{}); got != (appcash.Saving{}) {
-		t.Fatalf("a look saved %+v", got)
-	}
-	thisMonth, nextMonth := appcash.DateOf(now).MonthStart(), appcash.DateOf(now).AddMonths(1)
-	if got := postpone(appcash.Postpone{Save: true}); got != (appcash.Saving{For: trip.FirstDueOn, PausedFrom: thisMonth, PausedUntil: nextMonth}) {
-		t.Fatalf("postponed: %+v", got)
-	}
-	if got := postpone(appcash.Postpone{Save: true, Spread: true}); got != (appcash.Saving{For: trip.FirstDueOn, From: nextMonth}) {
-		t.Fatalf("spread: %+v", got)
-	}
-	rejects("statement names that are not a list", `UPDATE planned_cost SET statement_names='"x"' WHERE id=$1`, trip.ID)
-	rejects("a wait without an end", `UPDATE planned_cost SET save_paused_from='2027-01-01' WHERE id=$1`, trip.ID)
-	rejects("a wait for no due date", `UPDATE planned_cost SET save_due_on=NULL WHERE id=$1`, trip.ID)
-	if got := postpone(appcash.Postpone{Save: true, Undo: true}); got != (appcash.Saving{}) {
-		t.Fatalf("undone: %+v", got)
-	}
 	later, err := service.EditPlannedCost(ctx, userID, appcash.Ref{ID: trip.ID}, appcash.PlannedCostPatch{SaveFrom: patch.Set(appcash.Date("2027-04-20"))})
 	ok(err)
 	costs, err = service.ListPlannedCosts(ctx, userID)
@@ -575,17 +557,20 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 		t.Fatalf("saved from %s", later.SaveFrom)
 	}
 	rejects("a start for saving that is off", `UPDATE planned_cost SET save_up=FALSE WHERE id=$1`, trip.ID)
-	_, err = service.PostponeSaving(ctx, stranger, nil, appcash.Ref{ID: trip.ID}, appcash.Postpone{})
-	kind(err, apperrors.KindNotFound)
 
 	// Emptied and closed, a pocket leaves its account as it was.
-	kind(service.CloseAccount(ctx, userID, appcash.Ref{ID: hisa.ID}, ""), apperrors.KindConflict)
+	kind(closes(appcash.Ref{ID: hisa.ID}), apperrors.KindConflict)
 	_, err = service.AddTransfer(ctx, userID, appcash.TransferInput{From: named("trip pocket"), To: named("hisa"), AmountCents: 60000, When: appcash.When{On: "2026-12-22"}})
 	ok(err)
-	kind(service.CloseAccount(ctx, userID, appcash.Ref{ID: pocket.ID}, ""), apperrors.KindConflict) // the trip names it
+	kind(closes(appcash.Ref{ID: pocket.ID}), apperrors.KindConflict) // the trip names it
+	// Ending the cost closes its pocket.
 	_, err = service.EndPlannedCost(ctx, userID, appcash.Ref{ID: trip.ID}, "2026-12-01")
 	ok(err)
-	ok(service.CloseAccount(ctx, userID, appcash.Ref{ID: pocket.ID}, ""))
+	accounts, err = service.ListAccounts(ctx, userID)
+	ok(err)
+	if !slices.ContainsFunc(accounts, func(a appcash.Account) bool { return a.ID == pocket.ID && a.ClosedOn == "2026-12-22" }) {
+		t.Fatalf("accounts=%+v", accounts)
+	}
 	holds(500000, 0)
 
 	// The schema holds the invariants on its own.
@@ -594,6 +579,9 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	rejects("a pocket in someone else's account", `INSERT INTO account(user_id,name,kind,parent_account_id) VALUES($1,'theirs','pocket',$2)`, stranger, buffer.ID)
 	rejects("a gross before the pay came", `INSERT INTO paycheque(income_source_id,pay_on,origin,gross_amount) SELECT id,'2027-03-01','manual',1 FROM income_source WHERE user_id=$1 AND name='Office'`, userID)
 	rejects("savings from the middle of a month", `UPDATE payroll SET retirement_from='2026-06-02'`)
+	rejects("an empty pattern", `UPDATE planned_cost SET statement_pattern='' WHERE id=$1`, trip.ID)
+	rejects("saving in someone else's account", `INSERT INTO planned_cost(user_id,name,first_due_on,pocket_id) VALUES($1,'x','2027-01-01',$2)`, stranger, pocket.ID)
+	rejects("two accounts of one name", `INSERT INTO account(user_id,name,kind) VALUES($1,'hisa','savings')`, userID)
 	rejects("a balance update", `UPDATE account_reading SET amount=0`)
 	rejects("a second opening", `INSERT INTO account_reading(account_id,kind,amount,as_of) VALUES($1,'opening',1,now())`, chequing.ID)
 	rejects("a transfer to itself", `INSERT INTO account_transfer(user_id,from_account_id,to_account_id,amount,transferred_at) VALUES($1,$2,$2,1,'2026-12-20')`, userID, card.ID)

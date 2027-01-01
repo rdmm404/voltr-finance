@@ -130,7 +130,7 @@ func TestSavingForRareBills(t *testing.T) {
 	// December to May hold a sixth each, December's already.
 	p := insurance("2026-12-01").position("2026-12-22")
 	wantOK(t, p, 6290, 4690)
-	if len(p.SavedForBills) != 1 || p.SavedForBills[0].SavedCents != dollars(100) || p.SavedForBills[0].DueOn != "2027-06-10" {
+	if len(p.SavedForBills) != 1 || p.SavedForBills[0].HeldCents != dollars(100) || p.SavedForBills[0].DueOn != "2027-06-10" {
 		t.Fatalf("saved=%+v", p.SavedForBills)
 	}
 	for name, tc := range map[string]struct {
@@ -299,9 +299,9 @@ func TestSuggestionsSurviveMessyRecords(t *testing.T) {
 	}
 }
 
-func TestStatementNamesMatchWholeWords(t *testing.T) {
+func TestStatementPatterns(t *testing.T) {
 	cost := phone()
-	cost.Statement = []string{"TELCO*mobile"}
+	cost.Statement = `TELCO\W+mobile`
 	for text, want := range map[string]bool{"telco mobile 88": true, "PAYMENT: Phone": true, "telcomobile": false, "smartphone": false, "": false} {
 		if calledIt(cost, Transaction{Description: text}) != want {
 			t.Errorf("%q", text)

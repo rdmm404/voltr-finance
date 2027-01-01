@@ -42,7 +42,7 @@ type Account struct {
 	Kind       string `json:"kind"`
 	PaymentDay int    `json:"paymentDay,omitempty"` // cards; 31 is the last day of any month
 	ClosedOn   string `json:"closedOn,omitempty"`
-	PocketOf   string `json:"pocketOf,omitempty"` // the savings account a pocket is in
+	PocketOf   string `json:"pocketOf,omitempty"` // the chequing or savings account a pocket is in
 }
 
 // AccountStatus is an account as it stands. Its balance is worked out from the
@@ -53,6 +53,9 @@ type AccountStatus struct {
 	// NotAssigned is what an account with pockets holds outside them. Its balance
 	// holds both.
 	NotAssigned *string `json:"notAssigned,omitempty"`
+	// Short is what a pocket should hold on top of its balance: its account does
+	// not have it. The next money in puts it back.
+	Short *string `json:"short,omitempty"`
 	// LastCheck is the last thing the bank showed: the opening balance until
 	// there is a check.
 	LastCheck      *AccountReading `json:"lastCheck,omitempty"`
@@ -82,7 +85,7 @@ type CreateAccountRequest struct {
 	PaymentDay int        `json:"paymentDay,omitempty"` // cards; the last day of the month if absent
 	Balance    *string    `json:"balance,omitempty"`
 	AsOf       *time.Time `json:"asOf,omitempty"` // now if absent
-	// PocketOf adds a pocket of that savings account, empty and without a balance
+	// PocketOf adds a pocket of that chequing or savings account, empty and without a balance
 	// or a kind.
 	PocketOf string `json:"pocketOf,omitempty"`
 }
@@ -146,13 +149,41 @@ type Transfer struct {
 }
 
 type CreateTransferRequest struct {
-	UserID int64      `json:"userId"`
-	From   string     `json:"from"`
-	To     string     `json:"to"`
-	Amount string     `json:"amount"`
-	On     string     `json:"on,omitempty"`
-	At     *time.Time `json:"at,omitempty"`
-	Notes  string     `json:"notes,omitempty"`
+	UserID  int64      `json:"userId"`
+	From    string     `json:"from"`
+	To      string     `json:"to"`
+	Amount  string     `json:"amount"`
+	On      string     `json:"on,omitempty"`
+	At      *time.Time `json:"at,omitempty"`
+	Notes   string     `json:"notes,omitempty"`
+	Preview bool       `json:"preview,omitempty"` // only show what it would do
+	// HouseholdIDs are those whose budgets count next month.
+	HouseholdIDs []int64 `json:"householdIds,omitempty"`
+}
+
+// AddedTransfer is a transfer and, when a pocket is on one side of it, what it
+// does to that pocket. Logged is false for a preview.
+type AddedTransfer struct {
+	Transfer
+	Logged bool          `json:"logged"`
+	Pocket *PocketEffect `json:"pocket,omitempty"`
+}
+
+type PocketEffect struct {
+	Name      string     `json:"name"`
+	NextMonth string     `json:"nextMonth"` // YYYY-MM
+	Before    PocketSide `json:"before"`
+	After     PocketSide `json:"after"`
+}
+
+type PocketSide struct {
+	In        string `json:"in"`
+	Held      string `json:"held"`      // what chequing still holds back for it this month
+	NextShare string `json:"nextShare"` // what next month puts in
+	// FreeToSpend is null when the position needs an update, and NextMonthLeft
+	// when no pay is known for next month.
+	FreeToSpend   *string `json:"freeToSpend"`
+	NextMonthLeft *string `json:"nextMonthLeft"`
 }
 
 type DeleteTransferRequest struct {
@@ -336,18 +367,18 @@ type CashLimit struct {
 	From        string `json:"from"`
 }
 
-// SavedBill is money put by for a bill or a cost ahead of time: Target by now, of
-// which InAccount is in the account that pays it and Saved is held in chequing.
+// SavedBill is money saved up for a bill or a cost ahead of time. Saved is in
+// Account already, and chequing holds Held until the rest of this month's share
+// is there too.
 type SavedBill struct {
-	Name        string `json:"name"`
-	DueOn       string `json:"dueOn"`
-	Amount      string `json:"amount"` // left to pay of it
-	Target      string `json:"target"`
-	Account     string `json:"account,omitempty"` // absent is chequing
-	InAccount   string `json:"inAccount,omitempty"`
-	Saved       string `json:"saved"`
-	Counted     bool   `json:"counted"`               // the cost itself is subtracted in full
-	PausedUntil string `json:"pausedUntil,omitempty"` // YYYY-MM, when it was postponed
+	Name       string `json:"name"`
+	DueOn      string `json:"dueOn"`
+	Amount     string `json:"amount"`            // left to pay of it
+	Account    string `json:"account,omitempty"` // a pocket, or the savings account that pays it; absent is chequing
+	InChequing bool   `json:"inChequing"`        // Account is a part of chequing
+	Saved      string `json:"saved"`
+	Held       string `json:"held"`
+	Counted    bool   `json:"counted"` // the cost itself is subtracted in full
 }
 
 // ChequingUse is one part of the money in chequing. Kind is card, no_account,
@@ -528,23 +559,24 @@ type Price struct {
 
 // PlannedCost is a one-off cost, or a bill or subscription, which repeats.
 type PlannedCost struct {
-	ID                int64    `json:"id"`
-	Name              string   `json:"name"`
-	Kind              string   `json:"kind"`             // one_off, bill or subscription
-	Amount            string   `json:"amount"`           // today's price
-	Prices            []Price  `json:"prices,omitempty"` // every one it has had or will have, when there is more than one
-	Rough             bool     `json:"rough,omitempty"`  // the amount is only about right
-	FirstDueOn        string   `json:"firstDueOn"`
-	Every             *Every   `json:"every"` // null is a one-off
-	EndsOn            string   `json:"endsOn,omitempty"`
-	Category          string   `json:"category,omitempty"` // code
-	HouseholdID       *int64   `json:"householdId,omitempty"`
-	FromAccount       string   `json:"fromAccount,omitempty"` // absent is chequing
-	StatementNames    []string `json:"statementNames,omitempty"`
-	SaveUp            *bool    `json:"saveUp,omitempty"`   // absent follows the settings
-	SaveFrom          string   `json:"saveFrom,omitempty"` // YYYY-MM; absent is when it was added
-	BudgetMonthOffset int      `json:"budgetMonthOffset"`
-	Notes             string   `json:"notes,omitempty"`
+	ID                int64   `json:"id"`
+	Name              string  `json:"name"`
+	Kind              string  `json:"kind"`             // one_off, bill or subscription
+	Amount            string  `json:"amount"`           // today's price
+	Prices            []Price `json:"prices,omitempty"` // every one it has had or will have, when there is more than one
+	Rough             bool    `json:"rough,omitempty"`  // the amount is only about right
+	FirstDueOn        string  `json:"firstDueOn"`
+	Every             *Every  `json:"every"` // null is a one-off
+	EndsOn            string  `json:"endsOn,omitempty"`
+	Category          string  `json:"category,omitempty"` // code
+	HouseholdID       *int64  `json:"householdId,omitempty"`
+	FromAccount       string  `json:"fromAccount,omitempty"`      // absent is chequing
+	Pocket            string  `json:"pocket,omitempty"`           // where it is saved up
+	StatementPattern  string  `json:"statementPattern,omitempty"` // a regular expression for what statements call it
+	SaveUp            *bool   `json:"saveUp,omitempty"`           // absent follows the settings
+	SaveFrom          string  `json:"saveFrom,omitempty"`         // YYYY-MM; absent is when it was added
+	BudgetMonthOffset int     `json:"budgetMonthOffset"`
+	Notes             string  `json:"notes,omitempty"`
 }
 
 // SavedCost is a cost after a write, with the budget lines that followed it.
@@ -607,22 +639,23 @@ type SuggestedPayment struct {
 }
 
 type CreatePlannedCostRequest struct {
-	UserID            int64    `json:"userId"`
-	Name              string   `json:"name"`
-	Kind              string   `json:"kind,omitempty"` // one_off, or bill when it repeats
-	Amount            string   `json:"amount"`
-	Rough             bool     `json:"rough,omitempty"`
-	FirstDueOn        string   `json:"firstDueOn"`
-	Every             *Every   `json:"every,omitempty"`
-	EndsOn            string   `json:"endsOn,omitempty"`
-	Category          string   `json:"category,omitempty"`
-	HouseholdID       *int64   `json:"householdId,omitempty"`
-	FromAccount       string   `json:"fromAccount,omitempty"`
-	StatementNames    []string `json:"statementNames,omitempty"`
-	SaveUp            *bool    `json:"saveUp,omitempty"`
-	SaveFrom          string   `json:"saveFrom,omitempty"` // YYYY-MM
-	BudgetMonthOffset int      `json:"budgetMonthOffset,omitempty"`
-	Notes             string   `json:"notes,omitempty"`
+	UserID            int64  `json:"userId"`
+	Name              string `json:"name"`
+	Kind              string `json:"kind,omitempty"` // one_off, or bill when it repeats
+	Amount            string `json:"amount"`
+	Rough             bool   `json:"rough,omitempty"`
+	FirstDueOn        string `json:"firstDueOn"`
+	Every             *Every `json:"every,omitempty"`
+	EndsOn            string `json:"endsOn,omitempty"`
+	Category          string `json:"category,omitempty"`
+	HouseholdID       *int64 `json:"householdId,omitempty"`
+	FromAccount       string `json:"fromAccount,omitempty"`
+	Pocket            string `json:"pocket,omitempty"` // one of its own in chequing if absent
+	StatementPattern  string `json:"statementPattern,omitempty"`
+	SaveUp            *bool  `json:"saveUp,omitempty"`
+	SaveFrom          string `json:"saveFrom,omitempty"` // YYYY-MM
+	BudgetMonthOffset int    `json:"budgetMonthOffset,omitempty"`
+	Notes             string `json:"notes,omitempty"`
 	// AlreadyInBudget takes it out of the part of its line set by hand, so the
 	// line's total stays.
 	AlreadyInBudget bool `json:"alreadyInBudget,omitempty"`
@@ -636,24 +669,26 @@ type UpdatePlannedCostRequest struct {
 	Amount *string `json:"amount,omitempty"`
 	// PriceFrom is when a bill or subscription starts to cost Amount: the next
 	// unpaid date if absent. Earlier dates keep the old price.
-	PriceFrom         string    `json:"priceFrom,omitempty"`
-	Rough             *bool     `json:"rough,omitempty"`
-	FirstDueOn        *string   `json:"firstDueOn,omitempty"`
-	Every             *Every    `json:"every,omitempty"`
-	ClearEvery        bool      `json:"clearEvery,omitempty"`
-	Category          *string   `json:"category,omitempty"`
-	ClearCategory     bool      `json:"clearCategory,omitempty"` // also clears the household and budget month
-	HouseholdID       *int64    `json:"householdId,omitempty"`
-	ClearHouseholdID  bool      `json:"clearHouseholdId,omitempty"`
-	FromAccount       *string   `json:"fromAccount,omitempty"`
-	ClearFromAccount  bool      `json:"clearFromAccount,omitempty"`
-	StatementNames    *[]string `json:"statementNames,omitempty"` // replaces them all
-	SaveUp            *bool     `json:"saveUp,omitempty"`
-	ClearSaveUp       bool      `json:"clearSaveUp,omitempty"` // back to the settings
-	SaveFrom          *string   `json:"saveFrom,omitempty"`    // YYYY-MM; empty is when it was added
-	EndsOn            *string   `json:"endsOn,omitempty"`      // empty removes it
-	BudgetMonthOffset *int      `json:"budgetMonthOffset,omitempty"`
-	Notes             *string   `json:"notes,omitempty"`
+	PriceFrom         string  `json:"priceFrom,omitempty"`
+	Rough             *bool   `json:"rough,omitempty"`
+	FirstDueOn        *string `json:"firstDueOn,omitempty"`
+	Every             *Every  `json:"every,omitempty"`
+	ClearEvery        bool    `json:"clearEvery,omitempty"`
+	Category          *string `json:"category,omitempty"`
+	ClearCategory     bool    `json:"clearCategory,omitempty"` // also clears the household and budget month
+	HouseholdID       *int64  `json:"householdId,omitempty"`
+	ClearHouseholdID  bool    `json:"clearHouseholdId,omitempty"`
+	FromAccount       *string `json:"fromAccount,omitempty"`
+	ClearFromAccount  bool    `json:"clearFromAccount,omitempty"`
+	Pocket            *string `json:"pocket,omitempty"`
+	ClearPocket       bool    `json:"clearPocket,omitempty"`      // back to one of its own in chequing
+	StatementPattern  *string `json:"statementPattern,omitempty"` // empty removes it
+	SaveUp            *bool   `json:"saveUp,omitempty"`
+	ClearSaveUp       bool    `json:"clearSaveUp,omitempty"` // back to the settings
+	SaveFrom          *string `json:"saveFrom,omitempty"`    // YYYY-MM; empty is when it was added
+	EndsOn            *string `json:"endsOn,omitempty"`      // empty removes it
+	BudgetMonthOffset *int    `json:"budgetMonthOffset,omitempty"`
+	Notes             *string `json:"notes,omitempty"`
 }
 
 type EndPlannedCostRequest struct {
@@ -714,37 +749,4 @@ type UnlinkTransactionRequest struct {
 	Cost           string  `json:"cost"`
 	DueOn          string  `json:"dueOn"`
 	TransactionIDs []int64 `json:"transactionIds"`
-}
-
-// PostponeRequest puts off this month's share of money put by for a cost. Next
-// month catches up, or with Spread the months left share it. Nothing changes
-// without Save.
-type PostponeRequest struct {
-	UserID       int64   `json:"userId"`
-	Cost         string  `json:"cost"`
-	Spread       bool    `json:"spread,omitempty"`
-	Undo         bool    `json:"undo,omitempty"`
-	Save         bool    `json:"save,omitempty"`
-	HouseholdIDs []int64 `json:"householdIds,omitempty"` // whose budgets count next month
-}
-
-// PostponedSaving compares the plan with the change.
-type PostponedSaving struct {
-	Cost      string       `json:"cost"`
-	DueOn     string       `json:"dueOn"`
-	Saved     bool         `json:"saved"`
-	NextMonth string       `json:"nextMonth"` // YYYY-MM
-	Before    PostponeSide `json:"before"`
-	After     PostponeSide `json:"after"`
-}
-
-type PostponeSide struct {
-	Target         string `json:"target"`          // put by by the end of this month
-	HeldInChequing string `json:"heldInChequing"`  // the part of it that chequing holds
-	NextTarget     string `json:"nextMonthTarget"` // put by by the end of next month
-	ShareAfter     string `json:"monthlyAfterThat"`
-	// FreeToSpend is null when the position needs an update, and NextMonthLeft
-	// when no pay is known for next month.
-	FreeToSpend   *string `json:"freeToSpend"`
-	NextMonthLeft *string `json:"nextMonthLeft"`
 }

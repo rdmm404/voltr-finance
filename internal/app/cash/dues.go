@@ -98,8 +98,8 @@ func (c *calculation) listDues() []*due {
 			}
 			if account != nil {
 				d.payer = &account.Account
-				d.item.FromSavings = !account.spends()
 			}
+			d.item.FromSavings = c.away(cost)
 			dues = append(dues, d)
 		}
 	}

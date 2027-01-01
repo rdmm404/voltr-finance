@@ -26,8 +26,8 @@ const (
 //   - only transactions pay a cost: those a person linked, and for a bill or
 //     subscription those of its name, amount and date. Any other likely match
 //     only asks;
-//   - money for a cost ahead of time is put by where the cost is paid from. What
-//     is not there yet is held in chequing;
+//   - money for a cost ahead of time is saved up in a pocket. What is not there
+//     yet is held in chequing;
 //   - money is subtracted once. A budget line holds a cost planned in it, so only
 //     the uncovered rest is a planned cost.
 func Calculate(snapshot Snapshot, now time.Time) Position {
@@ -44,8 +44,8 @@ func (c *calculation) run() {
 	c.budgetLines()
 	c.pay()
 	c.costs()
-	c.pocketless()
 	c.unassigned()
+	c.shortfalls()
 	c.savings()
 	c.results()
 }
@@ -62,6 +62,13 @@ type calculation struct {
 	dues  []*due
 	pays  map[int64]*due    // the cost each transaction pays, for those that do
 	moves map[int64][]entry // by account
+
+	flows    map[int64][]flow  // by pocket
+	recorded map[int64]int64   // what each pocket should hold
+	covering map[int64][]int64 // the pockets of an account, in the order they cover it
+	short    map[int64]int64   // what chequing has to put back in a savings account
+	saved    []*pot            // what is saved up for this month
+	loose    []ChequingUse     // what pockets of chequing hold for nothing that is due
 
 	months    map[int64]Date // the budget month of each transaction linked to a cost
 	elsewhere map[int64]bool // the transactions linked to someone else's cost
@@ -128,10 +135,6 @@ func (c *calculation) accounts() {
 		hasChequing = hasChequing || a.Kind == Chequing
 		if a.Kind == Pocket {
 			// Its money is in its account.
-			if a.Balance != nil && a.Balance.AmountCents < 0 {
-				about.Code, about.AmountCents = CodePocketOverdrawn, -a.Balance.AmountCents
-				c.warn(about, "%s more left %s than was in it: move that much into it", money(-a.Balance.AmountCents), a.Name)
-			}
 			continue
 		}
 		if a.Balance == nil {
@@ -148,11 +151,6 @@ func (c *calculation) accounts() {
 			c.p.Totals.CardsCents += a.Balance.AmountCents
 		default:
 			c.p.Totals.SavingsCents += a.Balance.AmountCents
-		}
-		if rest := a.unassigned(); a.PocketCents > 0 && rest < 0 {
-			about.Code, about.AmountCents = CodePocketsOver, -rest
-			c.warn(about, "the pockets of %s hold %s more than it does: move some back out of them", a.Name, money(-rest))
-			about.AmountCents = 0
 		}
 		day := DateOf(a.LastCheck.AsOf)
 		about.Date, about.Days = day, DaysBetween(day, c.today)
@@ -325,9 +323,14 @@ func (c *calculation) budgetMonth(t Transaction) Date {
 }
 
 // ownedBy follows the budget report: a household's spending, or personal spending
-// of the user. What savings paid for did not use up a line.
+// of the user. What savings or a pocket paid for did not use up a line, unless it
+// is a cost paid from its own pocket.
 func (c *calculation) ownedBy(t Transaction, household *int64) bool {
-	if a := c.account(t.AccountID); a != nil && !a.spends() {
+	pocket, bank := c.holder(t.AccountID)
+	if bank != nil && !bank.spends() {
+		return false
+	}
+	if d := c.pays[t.ID]; pocket != nil && (d == nil || d.cost.PocketID == nil || *d.cost.PocketID != pocket.ID) {
 		return false
 	}
 	if d := c.pays[t.ID]; d != nil && d.item.FromSavings && t.AccountID == nil {
@@ -336,13 +339,11 @@ func (c *calculation) ownedBy(t Transaction, household *int64) bool {
 	return sameID(t.HouseholdID, household) && (household != nil || t.AuthorID == c.in.UserID)
 }
 
-// fromSavings is the part of a month's line for bills that a savings account or
-// pocket pays. That money is there, or held until it is.
+// fromSavings is the part of a month's line for bills whose money is in savings. That money is there, or held until it is.
 func (c *calculation) fromSavings(month Date, l *line) int64 {
 	var total int64
 	for _, cost := range c.in.Costs {
-		payer := c.account(cost.PaidFromAccountID)
-		if !cost.Repeats() || payer == nil || payer.spends() || cost.CategoryID == nil || !sameID(cost.HouseholdID, l.HouseholdID) || !slices.Contains(l.categories, *cost.CategoryID) {
+		if !cost.Repeats() || !c.away(cost) || cost.CategoryID == nil || !sameID(cost.HouseholdID, l.HouseholdID) || !slices.Contains(l.categories, *cost.CategoryID) {
 			continue
 		}
 		for _, o := range occurrences(cost, month.MonthEnd()) {
@@ -519,10 +520,7 @@ func (c *calculation) results() {
 			}
 			continue
 		}
-		held := t.CushionCents
-		for _, bill := range c.p.SavedForBills {
-			held += bill.heldOn(day.Date)
-		}
+		held := t.CushionCents + c.heldOn(day.Date)
 		if spare := day.BalanceCents - held; limit.LowestOn == "" || spare < limit.LowestCents {
 			limit.LowestCents, limit.LowestOn = spare, day.Date
 		}

@@ -23,11 +23,11 @@ type Service interface {
 	Accounts(context.Context, int64) ([]appcash.AccountState, error)
 	AddAccount(context.Context, int64, appcash.AccountInput) (appcash.Account, error)
 	EditAccount(context.Context, int64, appcash.Ref, appcash.AccountPatch) (appcash.Account, error)
-	CloseAccount(context.Context, int64, appcash.Ref, appcash.Date) error
+	CloseAccount(context.Context, int64, appcash.Ref, appcash.Date) (appcash.Account, error)
 	CheckAccounts(context.Context, int64, []appcash.ReadingInput, appcash.When, string) ([]appcash.CheckResult, error)
 	AcceptDifference(context.Context, int64, appcash.Ref, string, bool) (appcash.AccountState, error)
 	ListReadings(context.Context, int64, appcash.Ref) (appcash.Account, []appcash.Reading, error)
-	AddTransfer(context.Context, int64, appcash.TransferInput) (appcash.Transfer, error)
+	AddTransfer(context.Context, int64, appcash.TransferInput) (appcash.Moved, error)
 	ListTransfers(context.Context, int64, *appcash.Ref) ([]appcash.Transfer, error)
 	DeleteTransfer(context.Context, int64, int64) error
 	ListIncomeSources(context.Context, int64) ([]appcash.IncomeSource, error)
@@ -58,7 +58,6 @@ type Service interface {
 	LinkTransactions(context.Context, int64, appcash.Ref, appcash.Date, appcash.Link) error
 	UnlinkTransactions(context.Context, int64, appcash.Ref, appcash.Date, []int64) error
 	UndoOccurrence(context.Context, int64, appcash.Ref, appcash.Date) error
-	PostponeSaving(context.Context, int64, []int64, appcash.Ref, appcash.Postpone) (appcash.Postponed, error)
 }
 
 // Categories resolves the codes planned costs are written and shown with.
@@ -123,7 +122,6 @@ func (h *Handler) Register(router *httpapi.Router) {
 	router.HandleFunc(http.MethodPost, api.CashCostLinkPath, h.linkCost)
 	router.HandleFunc(http.MethodPost, api.CashCostUnlinkPath, h.unlinkCost)
 	router.HandleFunc(http.MethodPost, api.CashCostUndoPath, h.undoCost)
-	router.HandleFunc(http.MethodPost, api.CashCostPostponePath, h.postponeCost)
 }
 
 // reply writes the value, or the error if there is one.

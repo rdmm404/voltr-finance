@@ -67,9 +67,9 @@ func TestCashCommandsSendWhatWasAsked(t *testing.T) {
 		"transfer list":   {args: []string{"transfers", "list", "--account", "visa"}, response: `[]`, method: "GET", uri: "/v1/cash/transfers?account=visa&userId=1"},
 		"transfer delete": {args: []string{"transfers", "delete", "4"}, response: `{}`, method: "POST", uri: "/v1/cash/transfers/delete", body: `{"userId":1,"id":4}`},
 		"recurring add": {
-			args:     []string{"recurring", "add", "Phone", "--subscription", "--amount", "55", "--due", "2026-03-15", "--every", "month", "--category", "phone", "--personal", "--from-account", "visa", "--statement-name", "TELCO", "--already-in-budget"},
+			args:     []string{"recurring", "add", "Phone", "--subscription", "--amount", "55", "--due", "2026-03-15", "--every", "month", "--category", "phone", "--personal", "--from-account", "visa", "--statement-pattern", "telco|mobile co", "--already-in-budget"},
 			response: `{}`, method: "POST", uri: "/v1/cash/costs",
-			body: `{"userId":1,"name":"Phone","kind":"subscription","amount":"55","firstDueOn":"2026-03-15","every":{"count":1,"unit":"month"},"category":"phone","fromAccount":"visa","statementNames":["TELCO"],"alreadyInBudget":true}`,
+			body: `{"userId":1,"name":"Phone","kind":"subscription","amount":"55","firstDueOn":"2026-03-15","every":{"count":1,"unit":"month"},"category":"phone","fromAccount":"visa","statementPattern":"telco|mobile co","alreadyInBudget":true}`,
 		},
 		"recurring rough": {
 			args:     []string{"recurring", "add", "Hydro", "--amount", "90", "--rough", "--due", "2026-03-15", "--every", "3 months", "--no-save-up"},
@@ -119,8 +119,9 @@ func TestCashCommandsSendWhatWasAsked(t *testing.T) {
 		"cost change":        {args: []string{"costs", "change", "rent", "2026-04-01", "--to", "2026-04-03"}, response: `{}`, method: "POST", uri: "/v1/cash/costs/change", body: `{"userId":1,"cost":"rent","dueOn":"2026-04-01","movedTo":"2026-04-03"}`},
 		"cost add":           {args: []string{"costs", "add", "Bike tax", "--amount", "90", "--due", "2026-04-01", "--rough"}, response: `{}`, method: "POST", uri: "/v1/cash/costs", body: `{"userId":1,"name":"Bike tax","kind":"one_off","amount":"90","rough":true,"firstDueOn":"2026-04-01"}`},
 		"cost from a pocket": {args: []string{"costs", "add", "Trip", "--amount", "3000", "--due", "2026-11-20", "--from-account", "Big trip", "--no-save-up"}, response: `{}`, method: "POST", uri: "/v1/cash/costs", body: `{"userId":1,"name":"Trip","kind":"one_off","amount":"3000","firstDueOn":"2026-11-20","fromAccount":"Big trip","saveUp":false}`},
-		"postpone":           {args: []string{"costs", "postpone", "Trip", "--household-id", "2"}, response: `{}`, method: "POST", uri: "/v1/cash/costs/postpone", body: `{"userId":1,"cost":"Trip","householdIds":[2]}`},
-		"postpone a bill":    {args: []string{"recurring", "postpone", "Insurance", "--spread", "--yes"}, response: `{}`, method: "POST", uri: "/v1/cash/costs/postpone", body: `{"userId":1,"cost":"Insurance","spread":true,"save":true}`},
+		"saved in a pocket":  {args: []string{"costs", "add", "Trip", "--amount", "3000", "--due", "2026-11-20", "--pocket", "savings/trip"}, response: `{}`, method: "POST", uri: "/v1/cash/costs", body: `{"userId":1,"name":"Trip","kind":"one_off","amount":"3000","firstDueOn":"2026-11-20","pocket":"savings/trip"}`},
+		"own pocket":         {args: []string{"recurring", "edit", "Insurance", "--own-pocket", "--statement-pattern", ""}, response: `{}`, method: "PATCH", uri: "/v1/cash/costs", body: `{"userId":1,"cost":"Insurance","clearPocket":true,"statementPattern":""}`},
+		"transfer preview":   {args: []string{"transfers", "add", "70", "--from", "Insurance", "--to", "chequing", "--preview", "--household-id", "2"}, response: `{}`, method: "POST", uri: "/v1/cash/transfers", body: `{"userId":1,"from":"Insurance","to":"chequing","amount":"70","preview":true,"householdIds":[2]}`},
 		"pocket":             {args: []string{"accounts", "add", "Big trip", "--pocket-of", "Savings"}, response: `{}`, method: "POST", uri: "/v1/cash/accounts", body: `{"userId":1,"name":"Big trip","kind":"","pocketOf":"Savings"}`},
 		"cost edit":          {args: []string{"costs", "edit", "rent", "--next-month-budget=false"}, response: `{}`, method: "PATCH", uri: "/v1/cash/costs", body: `{"userId":1,"cost":"rent","budgetMonthOffset":0}`},
 	} {

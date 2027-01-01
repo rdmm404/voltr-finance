@@ -118,43 +118,7 @@ func findAccount(ctx context.Context, repo Repository, userID int64, ref Ref) (A
 	if err != nil {
 		return Account{}, err
 	}
-	for _, a := range items {
-		if (ref.ID != 0 && a.ID == ref.ID) || (ref.ID == 0 && strings.EqualFold(a.Name, strings.TrimSpace(ref.Name))) {
-			return a, nil
-		}
-	}
-	return Account{}, notFound("account")
-}
-
-// payingAccount finds an account that can still pay something.
-func payingAccount(ctx context.Context, repo Repository, userID int64, ref Ref) (Account, error) {
-	account, err := findAccount(ctx, repo, userID, ref)
-	if err != nil {
-		return account, err
-	}
-	if account.ClosedOn != "" {
-		return account, apperrors.Validation(account.Name + " is closed")
-	}
-	accounts, err := repo.ListAccounts(ctx, userID)
-	if err != nil {
-		return account, err
-	}
-	return account, pocketNeeded(account, accounts)
-}
-
-// pocketNeeded refuses an account that has open pockets: what goes in or out of
-// it has to name one of them, so that the pockets stay true.
-func pocketNeeded(account Account, accounts []Account) error {
-	var names []string
-	for _, a := range accounts {
-		if a.ClosedOn == "" && a.ParentID != nil && *a.ParentID == account.ID {
-			names = append(names, a.Name)
-		}
-	}
-	if len(names) == 0 {
-		return nil
-	}
-	return apperrors.Validation(account.Name + " has pockets, so say which one: " + strings.Join(names, ", "))
+	return ref.match(items)
 }
 
 // AccountInput is a new account. An investment has no opening balance: its
@@ -165,7 +129,7 @@ type AccountInput struct {
 	PaymentDay   int // cards; the last day of the month when zero
 	OpeningCents *int64
 	OpenedAt     When
-	// PocketOf makes it a pocket of that savings account. It starts empty.
+	// PocketOf makes it a pocket of that account. It starts empty.
 	PocketOf *Ref
 }
 
@@ -181,7 +145,7 @@ func (s *Service) AddAccount(ctx context.Context, userID int64, input AccountInp
 	case !slices.Contains([]AccountKind{Chequing, Card, Savings, Investment, Pocket}, input.Kind):
 		return Account{}, apperrors.Validation("account kind is chequing, card, savings, investment or pocket")
 	case (input.Kind == Pocket) != (input.PocketOf != nil):
-		return Account{}, apperrors.Validation("a pocket, and nothing else, is in a savings account: say which one")
+		return Account{}, apperrors.Validation("a pocket, and nothing else, is in another account: say which one")
 	case input.Kind == Pocket && input.OpeningCents != nil:
 		return Account{}, apperrors.Validation("a pocket starts empty: add it, then move money into it with a transfer")
 	}
@@ -192,41 +156,45 @@ func (s *Service) AddAccount(ctx context.Context, userID int64, input AccountInp
 	if err := validPaymentDay(account); err != nil {
 		return Account{}, err
 	}
-	err = s.changing(ctx, userID, AccountRows, func(repo Repository) error {
+	err = s.moving(ctx, userID, func(repo Repository) error {
 		items, err := repo.ListAccounts(ctx, userID)
 		if err != nil {
 			return err
 		}
-		for _, a := range items {
-			if strings.EqualFold(a.Name, name) {
-				return conflict("an account with that name already exists")
+		if input.PocketOf == nil {
+			if err := freeName(account, items); err != nil {
+				return err
 			}
+		}
+		for _, a := range items {
 			if account.Kind == Chequing && a.Kind == Chequing && a.ClosedOn == "" {
 				return conflict("close the current chequing account first")
 			}
 		}
 		if input.PocketOf != nil {
-			return s.addPocket(ctx, repo, userID, *input.PocketOf, &account)
+			return s.addPocket(ctx, repo, userID, *input.PocketOf, items, &account)
 		}
 		if account, err = repo.InsertAccount(ctx, userID, account); err != nil || input.OpeningCents == nil {
 			return err
 		}
-		_, err = s.read(ctx, repo, userID, []ReadingInput{{Account: Ref{ID: account.ID}, AmountCents: *input.OpeningCents}}, input.OpenedAt, "manual")
-		return err
+		if _, err = s.read(ctx, repo, userID, []ReadingInput{{Account: Ref{ID: account.ID}, AmountCents: *input.OpeningCents}}, input.OpenedAt, "manual"); err != nil {
+			return err
+		}
+		return s.arrange(ctx, repo, userID, 0)
 	})
 	return account, err
 }
 
 // addPocket opens a pocket, empty, when its account was opened, so that anything
 // logged there since may be moved into it.
-func (s *Service) addPocket(ctx context.Context, repo Repository, userID int64, in Ref, pocket *Account) error {
-	parent, err := findAccount(ctx, repo, userID, in)
+func (s *Service) addPocket(ctx context.Context, repo Repository, userID int64, in Ref, accounts []Account, pocket *Account) error {
+	parent, err := in.match(accounts)
 	if err != nil {
 		return err
 	}
 	switch {
-	case parent.Kind != Savings:
-		return apperrors.Validation("only a savings account has pockets, and " + parent.Name + " is not one")
+	case parent.Kind != Savings && parent.Kind != Chequing:
+		return apperrors.Validation("only chequing and savings accounts have pockets, and " + parent.Name + " is neither")
 	case parent.ClosedOn != "":
 		return apperrors.Validation(parent.Name + " is closed")
 	}
@@ -239,6 +207,9 @@ func (s *Service) addPocket(ctx context.Context, repo Repository, userID int64, 
 		return apperrors.Validation("record the opening balance of " + parent.Name + " first")
 	}
 	pocket.ParentID = &parent.ID
+	if err := freeName(*pocket, accounts); err != nil {
+		return err
+	}
 	if *pocket, err = repo.InsertAccount(ctx, userID, *pocket); err != nil {
 		return err
 	}
@@ -265,13 +236,22 @@ func (s *Service) EditAccount(ctx context.Context, userID int64, ref Ref, edit A
 	var account Account
 	err := s.changing(ctx, userID, AccountRows, func(repo Repository) error {
 		var err error
-		if account, err = findAccount(ctx, repo, userID, ref); err != nil {
+		accounts, err := repo.ListAccounts(ctx, userID)
+		if err != nil {
+			return err
+		}
+		if account, err = ref.match(accounts); err != nil {
 			return err
 		}
 		apply(edit.Name, &account.Name)
 		apply(edit.PaymentDay, &account.PaymentDay)
 		if account.Name, err = cleanName(account.Name); err != nil {
 			return err
+		}
+		if edit.Name.Present() {
+			if err := freeName(account, accounts); err != nil {
+				return err
+			}
 		}
 		if err := validPaymentDay(account); err != nil {
 			return err
@@ -315,29 +295,33 @@ func (s *Service) Accounts(ctx context.Context, userID int64) ([]AccountState, e
 }
 
 // CloseAccount stops an account counting from the given day (today if empty). It
-// cannot take a debt with it.
-func (s *Service) CloseAccount(ctx context.Context, userID int64, ref Ref, on Date) error {
+// cannot take a debt with it. The pockets costs have in chequing close with it:
+// the next chequing account gets its own.
+func (s *Service) CloseAccount(ctx context.Context, userID int64, ref Ref, on Date) (Account, error) {
 	if on == "" {
 		on = s.today()
 	}
 	if !on.Valid() || on > s.today() {
-		return apperrors.Validation("the closing date must not be in the future")
+		return Account{}, apperrors.Validation("the closing date must not be in the future")
 	}
-	return s.changing(ctx, userID, AccountRows, func(repo Repository) error {
-		account, err := findAccount(ctx, repo, userID, ref)
+	var account Account
+	err := s.moving(ctx, userID, func(repo Repository) error {
+		var err error
+		account, err = findAccount(ctx, repo, userID, ref)
 		if err != nil {
 			return err
 		}
-		snapshot, err := s.shared(ctx, repo, userID)
+		c, err := s.standing(ctx, repo, userID, s.now())
 		if err != nil {
 			return err
 		}
-		Settle(&snapshot, s.now())
+		snapshot := c.in
+		snapshot.Accounts = c.p.Accounts
 		for _, a := range snapshot.Accounts {
 			if a.ID != account.ID || a.Balance == nil {
 				continue
 			}
-			switch owed := a.Balance.AmountCents; {
+			switch owed := a.Balance.AmountCents + a.ShortCents; {
 			case a.Kind == Card && owed > 0:
 				return conflict(a.Name + " still owes " + money(owed) + ": log its last payment as a transfer first")
 			case a.Kind == Pocket && owed != 0:
@@ -346,28 +330,40 @@ func (s *Service) CloseAccount(ctx context.Context, userID int64, ref Ref, on Da
 				return conflict(a.Name + " is overdrawn by " + money(-owed) + ": log what covers it first")
 			}
 		}
+		saving := func(id int64) (names []string) {
+			for _, cost := range snapshot.Costs {
+				if cost.PocketID != nil && *cost.PocketID == id && c.savesUp(cost) {
+					names = append(names, cost.Name)
+				}
+			}
+			return names
+		}
 		var pockets []string
 		for _, a := range snapshot.Accounts {
-			if a.ParentID != nil && *a.ParentID == account.ID {
+			if a.ParentID == nil || *a.ParentID != account.ID {
+				continue
+			}
+			if account.Kind != Chequing || len(saving(a.ID)) == 0 {
 				pockets = append(pockets, a.Name)
+				continue
+			}
+			if err := s.empty(ctx, repo, userID, a.Account, c.recorded[a.ID], account.Name+" closed"); err != nil {
+				return err
+			}
+			a.Account.ClosedOn = on
+			if err := repo.UpdateAccount(ctx, userID, a.Account); err != nil {
+				return err
 			}
 		}
 		if len(pockets) > 0 {
 			return conflict("close the pockets of " + account.Name + " first: " + strings.Join(pockets, ", "))
 		}
+		if names := saving(account.ID); len(names) > 0 {
+			return conflict("money for " + strings.Join(names, ", ") + " is saved up in " + account.Name + ": give it another pocket with --pocket, or stop saving for it with --no-save-up")
+		}
 		// A cost still to be paid from it would be left naming nothing.
-		if err := repo.Lock(ctx, userID, PlannedCostRows); err != nil {
-			return err
-		}
-		costs, err := repo.ListPlannedCosts(ctx, userID)
-		if err != nil {
-			return err
-		}
-		snapshot.Costs = costs
-		c := newCalculation(snapshot, s.now())
-		c.match()
 		var named []string
-		for _, cost := range costs {
+		for _, cost := range snapshot.Costs {
 			if cost.PaidFromAccountID != nil && *cost.PaidFromAccountID == account.ID && c.stillOpen(cost) {
 				named = append(named, cost.Name)
 			}
@@ -379,6 +375,7 @@ func (s *Service) CloseAccount(ctx context.Context, userID int64, ref Ref, on Da
 		account.ClosedOn = on
 		return repo.UpdateAccount(ctx, userID, account)
 	})
+	return account, err
 }
 
 // stillOpen reports a cost with a due date that is not paid or skipped.
@@ -414,10 +411,12 @@ type CheckResult struct {
 // with what is logged and change nothing. An investment just takes the value.
 func (s *Service) CheckAccounts(ctx context.Context, userID int64, readings []ReadingInput, when When, source string) ([]CheckResult, error) {
 	var out []CheckResult
-	err := s.changing(ctx, userID, AccountRows, func(repo Repository) error {
+	err := s.moving(ctx, userID, func(repo Repository) error {
 		var err error
-		out, err = s.read(ctx, repo, userID, readings, when, source)
-		return err
+		if out, err = s.read(ctx, repo, userID, readings, when, source); err != nil {
+			return err
+		}
+		return s.arrange(ctx, repo, userID, 0)
 	})
 	return out, err
 }
@@ -557,9 +556,8 @@ func (s *Service) ListReadings(ctx context.Context, userID int64, ref Ref) (Acco
 
 // CheckTransaction says whether a transaction may be written: spending after the
 // last of the author's accounts was opened has to name one, and nothing on an account may
-// come before its opening. An account with pockets needs one of them named.
-// unchanged is the account it already names, which may have been closed or given
-// pockets since.
+// come before its opening. An account means the money outside its pockets.
+// unchanged is the account it already names, which may have been closed since.
 func (s *Service) CheckTransaction(ctx context.Context, authorID int64, accountID *int64, at time.Time, unchanged *int64) error {
 	accounts, err := s.repo.ListAccounts(ctx, authorID)
 	if err != nil {
@@ -583,7 +581,7 @@ func (s *Service) CheckTransaction(ctx context.Context, authorID int64, accountI
 		last := Date("")
 		for _, a := range accounts {
 			if r := opened(a.ID); r != nil && a.ClosedOn == "" && a.Kind != Investment {
-				if pocketNeeded(a, accounts) == nil {
+				if a.Kind != Pocket {
 					names = append(names, a.Name)
 				}
 				if a.spends() {
@@ -605,11 +603,6 @@ func (s *Service) CheckTransaction(ctx context.Context, authorID int64, accountI
 	account := accounts[i]
 	if sameID(accountID, unchanged) && account.ClosedOn != "" {
 		return nil
-	}
-	if !sameID(accountID, unchanged) {
-		if err := pocketNeeded(account, accounts); err != nil {
-			return err
-		}
 	}
 	return onAccount(account, opened(account.ID), day, exact)
 }
@@ -638,7 +631,7 @@ func (s *Service) ResolveAccount(ctx context.Context, userID int64, ref Ref) (Ac
 		if items, listErr := s.repo.ListAccounts(ctx, userID); listErr == nil {
 			for _, a := range items {
 				if a.ClosedOn == "" {
-					names = append(names, a.Name)
+					names = append(names, a.FullName())
 				}
 			}
 		}
@@ -656,31 +649,64 @@ type TransferInput struct {
 	AmountCents int64
 	When        When
 	Notes       string
+	// HouseholdIDs are those whose budgets count for what a move does to a pocket.
+	HouseholdIDs []int64
+	Preview      bool // only look at what it would do
 }
 
-// AddTransfer logs money moved between two of the user's accounts.
-func (s *Service) AddTransfer(ctx context.Context, userID int64, input TransferInput) (Transfer, error) {
-	var out Transfer
+// Moved is a transfer, and what it does to a pocket in chequing or savings that
+// money came out of or went into.
+type Moved struct {
+	Transfer
+	Saved  bool          `json:"saved"`
+	Effect *PocketEffect `json:"pocket,omitempty"`
+}
+
+// AddTransfer logs money moved between two of the user's accounts, or shows what
+// that would do.
+func (s *Service) AddTransfer(ctx context.Context, userID int64, input TransferInput) (Moved, error) {
+	var out Moved
 	err := s.changing(ctx, userID, AccountRows, func(repo Repository) error {
-		var err error
-		out, err = s.transfer(ctx, repo, userID, input)
+		transfer, sides, err := s.transfer(ctx, repo, userID, input)
+		if err != nil {
+			return err
+		}
+		out.Transfer, out.Saved = transfer, !input.Preview
+		for _, side := range sides {
+			// Out of a pocket says more than into one.
+			if side.Kind != Pocket || out.Effect != nil {
+				continue
+			}
+			before, err := repo.Load(ctx, userID, input.HouseholdIDs, s.now())
+			if err != nil {
+				return err
+			}
+			after := before
+			after.Accounts = slices.Clone(before.Accounts)
+			after.Transfers = append([]Transfer{transfer}, before.Transfers...)
+			out.Effect = s.effect(before, after, side)
+		}
+		if input.Preview {
+			return nil
+		}
+		out.Transfer, err = repo.InsertTransfer(ctx, userID, transfer)
 		return err
 	})
 	return out, err
 }
 
-func (s *Service) transfer(ctx context.Context, repo Repository, userID int64, input TransferInput) (Transfer, error) {
+func (s *Service) transfer(ctx context.Context, repo Repository, userID int64, input TransferInput) (Transfer, []Account, error) {
 	at, err := s.mark(input.When)
 	if err != nil {
-		return Transfer{}, err
+		return Transfer{}, nil, err
 	}
 	on, exact := moment(at)
 	if input.AmountCents <= 0 {
-		return Transfer{}, apperrors.Validation("the amount must be positive")
+		return Transfer{}, nil, apperrors.Validation("the amount must be positive")
 	}
 	readings, err := repo.ListReadings(ctx, userID)
 	if err != nil {
-		return Transfer{}, err
+		return Transfer{}, nil, err
 	}
 	out := Transfer{AmountCents: input.AmountCents, At: at, Notes: strings.TrimSpace(input.Notes)}
 	var sides []Account
@@ -690,7 +716,7 @@ func (s *Service) transfer(ctx context.Context, repo Repository, userID int64, i
 	}{{input.From, &out.FromAccountID}, {input.To, &out.ToAccountID}} {
 		account, err := findAccount(ctx, repo, userID, side.ref)
 		if err != nil {
-			return Transfer{}, err
+			return Transfer{}, nil, err
 		}
 		*side.id = account.ID
 		sides = append(sides, account)
@@ -704,30 +730,17 @@ func (s *Service) transfer(ctx context.Context, repo Repository, userID int64, i
 		}
 		if opening != nil {
 			if after, tie := follows(*opening, on, exact); !after && !tie {
-				return Transfer{}, apperrors.Validation(account.Name + " starts from its balance of " + string(DateOf(opening.AsOf)) + ", which already holds this transfer")
+				return Transfer{}, nil, apperrors.Validation(account.Name + " starts from its balance of " + string(DateOf(opening.AsOf)) + ", which already holds this transfer")
 			}
 		}
 		if err := onAccount(account, opening, on, exact); err != nil {
-			return Transfer{}, err
+			return Transfer{}, nil, err
 		}
 	}
 	if out.FromAccountID == out.ToAccountID {
-		return Transfer{}, apperrors.Validation("a transfer needs two different accounts")
+		return Transfer{}, nil, apperrors.Validation("a transfer needs two different accounts")
 	}
-	accounts, err := repo.ListAccounts(ctx, userID)
-	if err != nil {
-		return Transfer{}, err
-	}
-	for i, account := range sides {
-		// Between an account and its own pocket is how money gets assigned.
-		if other := sides[1-i]; other.ParentID != nil && *other.ParentID == account.ID {
-			continue
-		}
-		if err := pocketNeeded(account, accounts); err != nil {
-			return Transfer{}, err
-		}
-	}
-	return repo.InsertTransfer(ctx, userID, out)
+	return out, sides, nil
 }
 
 // ListTransfers returns the newest first, for one account if ref is set.
@@ -786,8 +799,11 @@ func (s *Service) SaveSettings(ctx context.Context, userID int64, settings Setti
 // ones both last.
 func (s *Service) ChangeSettings(ctx context.Context, userID int64, change func(*Settings)) (Settings, error) {
 	var settings Settings
-	err := s.changing(ctx, userID, SettingsRows, func(repo Repository) error {
-		var err error
+	err := s.moving(ctx, userID, func(repo Repository) error {
+		err := repo.Lock(ctx, userID, SettingsRows)
+		if err != nil {
+			return err
+		}
 		if settings, err = repo.GetSettings(ctx, userID); err != nil {
 			return err
 		}
@@ -795,7 +811,10 @@ func (s *Service) ChangeSettings(ctx context.Context, userID int64, change func(
 		if err := validSettings(settings); err != nil {
 			return err
 		}
-		return repo.SaveSettings(ctx, userID, settings)
+		if err := repo.SaveSettings(ctx, userID, settings); err != nil {
+			return err
+		}
+		return s.arrange(ctx, repo, userID, 0)
 	})
 	return settings, err
 }
@@ -1077,7 +1096,7 @@ func touchPay(source IncomeSource, payOn Date) (Payday, error) {
 }
 
 func (s *Service) editPay(ctx context.Context, userID int64, ref Ref, payOn Date, edit func(*Payday)) error {
-	return s.changing(ctx, userID, IncomeSourceRows, func(repo Repository) error {
+	return s.moving(ctx, userID, func(repo Repository) error {
 		source, err := findSource(ctx, repo, userID, ref)
 		if err != nil {
 			return err
@@ -1086,7 +1105,13 @@ func (s *Service) editPay(ctx context.Context, userID int64, ref Ref, payOn Date
 		if err != nil {
 			return err
 		}
+		received := pay.ReceivedAt != nil
 		edit(&pay)
+		if received && pay.ReceivedAt == nil {
+			if err := unfill(ctx, repo, userID, pay.ID); err != nil {
+				return err
+			}
+		}
 		// A row that no longer says anything goes back to being derived.
 		if pay.Origin == OriginManual && untouched(pay.Paycheque) && pay.ExpectedCents == nil {
 			if pay.ID == 0 {
@@ -1094,11 +1119,22 @@ func (s *Service) editPay(ctx context.Context, userID int64, ref Ref, payOn Date
 			}
 			return repo.DeletePaycheque(ctx, userID, source.ID, pay.PayOn)
 		}
-		return repo.SavePaycheque(ctx, userID, source.ID, pay.Paycheque)
+		if err := repo.SavePaycheque(ctx, userID, source.ID, pay.Paycheque); err != nil || pay.ReceivedAt == nil {
+			return err
+		}
+		if err := s.arrange(ctx, repo, userID, 0); err != nil {
+			return err
+		}
+		if source, err = findSource(ctx, repo, userID, Ref{ID: source.ID}); err != nil {
+			return err
+		}
+		i := slices.IndexFunc(source.Paycheques, func(p Paycheque) bool { return p.PayOn == pay.PayOn })
+		return s.fill(ctx, repo, userID, &source.Paycheques[i])
 	})
 }
 
-// ReceivePay records that a pay landed. PayOn names the payday it was for. The
+// ReceivePay records that a pay landed, and puts what the month still saves up
+// out of it in the pockets of chequing. PayOn names the payday it was for. The
 // gross it had stays with it: the one given, else the salary's of that day.
 func (s *Service) ReceivePay(ctx context.Context, userID int64, ref Ref, payOn Date, amountCents int64, grossCents *int64, when When) error {
 	at, err := s.mark(when)
@@ -1121,6 +1157,7 @@ func (s *Service) ReceivePay(ctx context.Context, userID int64, ref Ref, payOn D
 	})
 }
 
+// UndoReceivePay forgets that a pay landed, with what it put in the pockets.
 func (s *Service) UndoReceivePay(ctx context.Context, userID int64, ref Ref, payOn Date) error {
 	return s.editPay(ctx, userID, ref, payOn, func(p *Payday) {
 		p.ReceivedAt, p.ReceivedCents, p.GrossCents = nil, nil, nil
@@ -1159,7 +1196,8 @@ type PlannedCostInput struct {
 	CategoryCode      string
 	HouseholdID       *int64
 	PaidFrom          *Ref // chequing when absent
-	Statement         []string
+	Pocket            *Ref // where it is saved up; one of its own in chequing when absent
+	Statement         string
 	SaveUp            *bool
 	SaveFrom          Date // any day of the month saving starts in
 	BudgetMonthOffset int
@@ -1183,7 +1221,8 @@ type PlannedCostPatch struct {
 	CategoryID        patch.Field[int64]
 	HouseholdID       patch.Field[int64]
 	PaidFrom          patch.Field[Ref]
-	Statement         patch.Field[[]string]
+	Pocket            patch.Field[Ref]
+	Statement         patch.Field[string]
 	SaveUp            patch.Field[bool]
 	SaveFrom          patch.Field[Date]
 	BudgetMonthOffset patch.Field[int]
@@ -1200,8 +1239,8 @@ func validCost(ctx context.Context, repo Repository, userID int64, cost PlannedC
 		return apperrors.Validation("a payment repeats every 1 to 120 weeks, months or years")
 	case (cost.Kind == OneOff) != (cost.Every == nil):
 		return apperrors.Validation("a bill or subscription repeats, and a one-off cost does not")
-	case cost.Every == nil && len(cost.Statement) > 0:
-		return apperrors.Validation("statement names are for bills and subscriptions")
+	case cost.Every == nil && cost.Statement != "":
+		return apperrors.Validation("a statement pattern is for bills and subscriptions")
 	case cost.EndsOn != "" && (!cost.EndsOn.Valid() || cost.EndsOn < cost.FirstDueOn):
 		return apperrors.Validation("the end date must not be before the first due date")
 	case cost.SaveFrom != "" && !cost.SaveFrom.Valid():
@@ -1214,6 +1253,18 @@ func validCost(ctx context.Context, repo Repository, userID int64, cost PlannedC
 		return apperrors.Validation("the budget month offset is 0 or 1")
 	case cost.CategoryID == nil && (cost.HouseholdID != nil || cost.BudgetMonthOffset != 0):
 		return apperrors.Validation("a household or budget month needs a category")
+	}
+	if pattern, err := statementPattern(cost.Statement); err != nil {
+		return apperrors.Validation("the statement pattern is not a regular expression: " + err.Error())
+	} else if pattern != nil && pattern.MatchString("") {
+		return apperrors.Validation("the statement pattern fits anything: make it say more")
+	}
+	accounts, err := repo.ListAccounts(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if err := validPocket(cost, accounts); err != nil {
+		return err
 	}
 	if cost.HouseholdID != nil {
 		member, err := repo.IsHouseholdMember(ctx, userID, *cost.HouseholdID)
@@ -1242,18 +1293,6 @@ func monthOf(day Date) Date {
 		return day
 	}
 	return day.MonthStart()
-}
-
-// statementNames drops blanks and repeats.
-func statementNames(names []string) []string {
-	var out []string
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if words(name) != "" && !slices.ContainsFunc(out, func(x string) bool { return words(x) == words(name) }) {
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 func (s *Service) ListPlannedCosts(ctx context.Context, userID int64) ([]PlannedCost, error) {
@@ -1295,7 +1334,7 @@ func (s *Service) AddPlannedCost(ctx context.Context, userID int64, input Planne
 	}
 	cost := PlannedCost{
 		Name: name, Kind: input.Kind, AmountCents: input.AmountCents, Varies: input.Varies, FirstDueOn: input.FirstDueOn, Every: input.Every,
-		EndsOn: input.EndsOn, CategoryID: input.CategoryID, HouseholdID: input.HouseholdID, Statement: statementNames(input.Statement),
+		EndsOn: input.EndsOn, CategoryID: input.CategoryID, HouseholdID: input.HouseholdID, Statement: strings.TrimSpace(input.Statement),
 		SaveUp: input.SaveUp, SaveFrom: monthOf(input.SaveFrom), BudgetMonthOffset: input.BudgetMonthOffset, Notes: input.Notes, CreatedOn: s.today(),
 	}
 	if cost.Kind == "" {
@@ -1309,7 +1348,7 @@ func (s *Service) AddPlannedCost(ctx context.Context, userID int64, input Planne
 		return SavedCost{}, apperrors.Validation("start a repeating payment from its next or latest due date")
 	}
 	var out SavedCost
-	err = s.atomically(ctx, func(repo Repository) error {
+	err = s.moving(ctx, userID, func(repo Repository) error {
 		if input.CategoryID != nil || input.CategoryCode != "" {
 			id, err := repo.ResolveCategory(ctx, input.CategoryID, input.CategoryCode)
 			if err != nil {
@@ -1317,15 +1356,15 @@ func (s *Service) AddPlannedCost(ctx context.Context, userID int64, input Planne
 			}
 			cost.CategoryID = &id
 		}
-		if err := validCost(ctx, repo, userID, cost); err != nil {
+		accounts, err := repo.ListAccounts(ctx, userID)
+		if err != nil {
 			return err
 		}
-		if input.PaidFrom != nil {
-			account, err := payingAccount(ctx, repo, userID, *input.PaidFrom)
-			if err != nil {
-				return err
-			}
-			cost.PaidFromAccountID = &account.ID
+		if err := keepIn(accounts, &cost, input.Pocket, input.PaidFrom); err != nil {
+			return err
+		}
+		if err := validCost(ctx, repo, userID, cost); err != nil {
+			return err
 		}
 		if input.AlreadyInBudget {
 			if out.Notes, err = s.alreadyInBudget(cost); err != nil {
@@ -1335,7 +1374,9 @@ func (s *Service) AddPlannedCost(ctx context.Context, userID int64, input Planne
 		if cost, err = repo.InsertPlannedCost(ctx, userID, cost); err != nil {
 			return err
 		}
-		out.PlannedCost = cost
+		if out.PlannedCost, err = s.rearranged(ctx, repo, userID, cost.ID, cost.ID); err != nil {
+			return err
+		}
 		sync := BudgetSync{From: s.today().MonthStart(), Reason: "added " + cost.Name}
 		if input.AlreadyInBudget {
 			sync.AlreadyIn = cost.ID
@@ -1385,14 +1426,15 @@ func optional[T any](field patch.Field[T], target **T) {
 
 func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, edit PlannedCostPatch) (SavedCost, error) {
 	var out SavedCost
-	err := s.changing(ctx, userID, PlannedCostRows, func(repo Repository) error {
+	err := s.moving(ctx, userID, func(repo Repository) error {
 		cost, err := findCost(ctx, repo, userID, ref)
 		if err != nil {
 			return err
 		}
 		before := cost
-		if edit.FirstDueOn.Present() || edit.Every.Present() {
-			cost.Saving = Saving{}
+		stood, err := s.standing(ctx, repo, userID, s.now())
+		if err != nil {
+			return err
 		}
 		// Moving the dates would orphan what was marked and revive past ones as unpaid.
 		if (edit.FirstDueOn.Present() || edit.Every.Present()) && len(cost.Occurrences) > 0 {
@@ -1407,20 +1449,19 @@ func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, ed
 		optional(edit.SaveUp, &cost.SaveUp)
 		if edit.SaveFrom.Present() {
 			apply(edit.SaveFrom, &cost.SaveFrom)
-			cost.SaveFrom, cost.Saving = monthOf(cost.SaveFrom), Saving{}
+			cost.SaveFrom = monthOf(cost.SaveFrom)
 		} else if cost.SaveUp != nil && !*cost.SaveUp {
 			cost.SaveFrom = ""
+		}
+		if edit.SaveUp.Present() && cost.SaveUp != nil && !*cost.SaveUp && !edit.Pocket.Present() {
+			cost.PocketID = nil
 		}
 		optional(edit.CategoryID, &cost.CategoryID)
 		optional(edit.HouseholdID, &cost.HouseholdID)
 		apply(edit.BudgetMonthOffset, &cost.BudgetMonthOffset)
 		apply(edit.Notes, &cost.Notes)
-		if edit.Statement.Present() {
-			cost.Statement = nil
-			if names := edit.Statement.Value(); names != nil {
-				cost.Statement = statementNames(*names)
-			}
-		}
+		apply(edit.Statement, &cost.Statement)
+		cost.Statement = strings.TrimSpace(cost.Statement)
 		if edit.Every.Present() && !edit.Kind.Present() {
 			switch {
 			case cost.Every == nil:
@@ -1452,15 +1493,21 @@ func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, ed
 				return err
 			}
 		}
+		accounts, err := repo.ListAccounts(ctx, userID)
+		if err != nil {
+			return err
+		}
 		if edit.PaidFrom.Present() {
 			cost.PaidFromAccountID = nil
-			if ref := edit.PaidFrom.Value(); ref != nil {
-				account, err := payingAccount(ctx, repo, userID, *ref)
-				if err != nil {
-					return err
-				}
-				cost.PaidFromAccountID = &account.ID
-			}
+		}
+		if edit.Pocket.Present() {
+			cost.PocketID = nil // back to one of its own
+		}
+		if err := keepIn(accounts, &cost, edit.Pocket.Value(), edit.PaidFrom.Value()); err != nil {
+			return err
+		}
+		if edit.PaidFrom.Present() && !edit.Pocket.Present() && validPocket(cost, accounts) != nil {
+			cost.PocketID = nil // it is saved up where it is paid from now
 		}
 		if err := validCost(ctx, repo, userID, cost); err != nil {
 			return err
@@ -1468,7 +1515,13 @@ func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, ed
 		if err := repo.UpdatePlannedCost(ctx, userID, cost); err != nil {
 			return err
 		}
-		out.PlannedCost, out.Budgets = cost, []LineChange{}
+		if err := s.follow(ctx, repo, userID, before, cost, accounts, stood); err != nil {
+			return err
+		}
+		if out.PlannedCost, err = s.rearranged(ctx, repo, userID, cost.ID, cost.ID); err != nil {
+			return err
+		}
+		out.Budgets = []LineChange{}
 		if !before.Repeats() && !cost.Repeats() {
 			return nil
 		}
@@ -1527,7 +1580,7 @@ func (s *Service) EndPlannedCost(ctx context.Context, userID int64, ref Ref, end
 		return SavedCost{}, apperrors.Validation("the end date is required")
 	}
 	var out SavedCost
-	err := s.changing(ctx, userID, PlannedCostRows, func(repo Repository) error {
+	err := s.moving(ctx, userID, func(repo Repository) error {
 		cost, err := findCost(ctx, repo, userID, ref)
 		if err != nil {
 			return err
@@ -1536,7 +1589,9 @@ func (s *Service) EndPlannedCost(ctx context.Context, userID int64, ref Ref, end
 		if err := repo.UpdatePlannedCost(ctx, userID, cost); err != nil {
 			return err
 		}
-		out.PlannedCost = cost
+		if out.PlannedCost, err = s.rearranged(ctx, repo, userID, cost.ID, 0); err != nil {
+			return err
+		}
 		return s.sync(ctx, repo, userID, cost, BudgetSync{From: s.today().MonthStart(), Reason: "ended " + cost.Name}, &out.Budgets)
 	})
 	return out, err
@@ -1572,7 +1627,7 @@ func (s *Service) Suggestions(ctx context.Context, userID int64) ([]Suggestion, 
 // ---- occurrences ----
 
 func (s *Service) editOccurrence(ctx context.Context, userID int64, ref Ref, dueOn Date, edit func(Repository, PlannedCost, *Occurrence) error) error {
-	return s.changing(ctx, userID, PlannedCostRows, func(repo Repository) error {
+	return s.moving(ctx, userID, func(repo Repository) error {
 		cost, err := findCost(ctx, repo, userID, ref)
 		if err != nil {
 			return err
@@ -1594,6 +1649,9 @@ func (s *Service) editOccurrence(ctx context.Context, userID int64, ref Ref, due
 			err = repo.SaveOccurrence(ctx, userID, cost.ID, occurrence)
 		}
 		if err != nil {
+			return err
+		}
+		if err := s.arrange(ctx, repo, userID, 0); err != nil {
 			return err
 		}
 		// Skipping one payment, or changing its amount, changes its month's budget.

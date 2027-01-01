@@ -90,6 +90,15 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 		out.Accounts = append(out.Accounts, a)
 	}
 
+	for _, c := range cfg.Costs {
+		if c.HasPocket() {
+			id := int64(100 + c.ID)
+			out.Accounts = append(out.Accounts, cash.AccountState{
+				Account:  cash.Account{ID: id, Name: c.Name, Kind: cash.Pocket, ParentID: ptr(int64(1)), Parent: simtest.Chequing},
+				Readings: []cash.Reading{{ID: 1<<31 + id, AccountID: id, Kind: cash.Opening, AsOf: cfg.Opened, RecordedAt: cfg.Opened}},
+			})
+		}
+	}
 	accountIDs := accountIDs
 	if cfg.Pocket {
 		const pocketID = 5
@@ -134,6 +143,15 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 		case simtest.PayLands:
 			p := pay(e.Due)
 			p.ReceivedAt, p.ReceivedCents = ptr(written(e)), &cents
+		case simtest.PocketMove:
+			t := cash.Transfer{ID: int64(e.ID), FromAccountID: 1, ToAccountID: int64(100 + e.Cost), AmountCents: cents, At: written(e), RecordedAt: e.Rec.At}
+			if cents < 0 {
+				t.FromAccountID, t.ToAccountID, t.AmountCents = t.ToAccountID, t.FromAccountID, -cents
+			}
+			if !e.Due.IsZero() {
+				t.PaychequeID = ptr(int64(1))
+			}
+			out.Transfers = append(out.Transfers, t)
 		case simtest.Transfer:
 			if e.At.After(cfg.Opened) {
 				out.Transfers = append(out.Transfers, cash.Transfer{ID: int64(e.ID), FromAccountID: accountIDs[e.Account], ToAccountID: accountIDs[e.To],
@@ -187,7 +205,13 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 			cost.Kind, cost.Every = cash.Bill, &cash.Every{Count: c.Weeks, Unit: cash.Weeks}
 		}
 		if c.PaidFrom != simtest.Chequing {
-			cost.PaidFromAccountID = ptr(accountIDs[c.PaidFrom])
+			cost.PaidFromAccountID = ptr(int64(map[string]int64{simtest.CardA: 2, simtest.CardB: 3, simtest.Savings: 4}[c.PaidFrom]))
+			if c.PaidFrom == simtest.Savings && cfg.Pocket {
+				cost.PocketID = ptr(accountIDs[simtest.Savings])
+			}
+		}
+		if c.HasPocket() {
+			cost.PocketID = ptr(int64(100 + c.ID))
 		}
 		touch := func(due time.Time, o cash.Occurrence) {
 			o.DueOn = day(due)
@@ -340,6 +364,19 @@ func explained(s simtest.Scenario) string {
 		// of the line may leave chequing later than the purchase did.
 		if n.Code == cash.CodeDifference && p.Limit.By == cash.LowestPoint {
 			later += max(n.AmountCents, -n.AmountCents)
+		}
+		// Money put in the pocket of a one-off after it was paid is taken to be for
+		// it, while nobody has linked the payment.
+		if n.Code == cash.CodeOverdueCost && p.Limit.By == cash.LowestPoint {
+			paid := false
+			for _, e := range s.Happened() {
+				if int64(e.Cost) == n.PlannedCostID {
+					paid = paid || (e.Kind == simtest.CostPaid && e.Rec.Unmarked)
+					if paid && e.Kind == simtest.PocketMove {
+						later += max(e.Cents, 0)
+					}
+				}
+			}
 		}
 		for _, cost := range p.Costs {
 			if n.Code == cash.CodeMayBePaid && n.PlannedCostID == cost.PlannedCostID && n.Date == cost.DueOn {

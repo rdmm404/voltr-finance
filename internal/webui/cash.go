@@ -147,7 +147,10 @@ func recurring(items []appcash.RecurringItem, today appcash.Date) *RecurringView
 			notes = append(notes, "paid "+shortDate(item.LastPaidOn, today))
 		}
 		if item.Saved != nil && !item.Saved.Counted {
-			notes = append(notes, formatCAD(item.Saved.TargetCents)+" saved")
+			notes = append(notes, formatCAD(item.Saved.SavedCents)+" saved")
+			if item.Saved.HeldCents > 0 {
+				notes = append(notes, formatCAD(item.Saved.HeldCents)+" more this month")
+			}
 		}
 		if item.NoBudgetLine {
 			notes = append(notes, "in no budget line")
@@ -208,7 +211,10 @@ func mapCash(p appcash.Position) CashView {
 	}
 	for _, t := range p.Transfers {
 		why := "for " + strings.Join(t.Costs, ", ")
-		if t.Back {
+		switch {
+		case len(t.Costs) == 0:
+			why = "which holds less than its pockets should"
+		case t.Back:
 			why = "since chequing or a card paid " + strings.Join(t.Costs, ", ")
 		}
 		view.Moves = append(view.Moves, "Move "+formatCAD(t.AmountCents)+" from "+t.From+" to "+t.To+", "+why)

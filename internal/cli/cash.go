@@ -21,7 +21,7 @@ type cashClient interface {
 	GetAccountHistory(context.Context, int64, string) (api.AccountHistory, error)
 
 	ListTransfers(context.Context, int64, string) ([]api.Transfer, error)
-	CreateTransfer(context.Context, api.CreateTransferRequest) (api.Transfer, error)
+	CreateTransfer(context.Context, api.CreateTransferRequest) (api.AddedTransfer, error)
 	DeleteTransfer(context.Context, api.DeleteTransferRequest) (api.DeletedTransfer, error)
 
 	ListPaySources(context.Context, int64) ([]api.PaySource, error)
@@ -47,7 +47,6 @@ type cashClient interface {
 	LinkTransaction(context.Context, api.LinkTransactionRequest) (api.Occurrence, error)
 	UnlinkTransaction(context.Context, api.UnlinkTransactionRequest) (api.Occurrence, error)
 	UndoOccurrence(context.Context, api.OccurrenceRequest) (api.Occurrence, error)
-	PostponeSaving(context.Context, api.PostponeRequest) (api.PostponedSaving, error)
 
 	ListRecurring(context.Context, int64, []int64) (api.RecurringPayments, error)
 	SuggestRecurring(context.Context, int64) ([]api.SuggestedPayment, error)

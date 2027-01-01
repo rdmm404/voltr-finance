@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -177,27 +178,59 @@ func TestWarningsCarryTheCommandThatSettlesThem(t *testing.T) {
 	}
 }
 
-func TestPostponedText(t *testing.T) {
-	was, now, left, short := "500.00", "800.00", "200.00", "-100.00"
-	result := api.PostponedSaving{
-		Cost: "Trip", DueOn: "2026-11-20", NextMonth: "2026-04",
-		Before: api.PostponeSide{Target: "900.00", NextTarget: "1200.00", ShareAfter: "300.00", FreeToSpend: &was, NextMonthLeft: &left},
-		After:  api.PostponeSide{Target: "600.00", NextTarget: "1200.00", ShareAfter: "300.00", FreeToSpend: &now, NextMonthLeft: &short},
+func TestTransferText(t *testing.T) {
+	was, now, left, short := "500.00", "570.00", "20.00", "-3.33"
+	result := api.AddedTransfer{
+		Transfer: api.Transfer{From: "Insurance", To: "Chequing", Amount: "70.00"},
+		Pocket: &api.PocketEffect{
+			Name: "Insurance", NextMonth: "2026-04",
+			Before: api.PocketSide{In: "240.00", Held: "0.00", NextShare: "120.00", FreeToSpend: &was, NextMonthLeft: &left},
+			After:  api.PocketSide{In: "170.00", Held: "0.00", NextShare: "143.33", FreeToSpend: &now, NextMonthLeft: &short},
+		},
 	}
 	var out bytes.Buffer
-	if err := RenderPostponed(&out, result); err != nil {
+	if err := RenderTransfer(&out, result); err != nil {
 		t.Fatal(err)
 	}
-	want := `Would change saving for Trip, due Fri Nov 20:
-Saved for it this month: 600.00, was 900.00
-Saved for it by the end of April: 1200.00
-Each month after that: 300.00
-Free to spend now: 800.00, was 500.00
-Left over in April, after its budgets, costs and saving: -100.00, was 200.00
-! April does not have the money for this: it comes up 100.00 short.
-Nothing is changed yet. Add --yes to do it.
+	want := `Would move 70.00 from Insurance to Chequing
+In Insurance: 170.00, was 240.00
+Goes in next, in April: 143.33, was 120.00
+Free to spend now: 570.00, was 500.00
+Left over in April, after its budgets, costs and saving: -3.33, was 20.00
+! April does not have the money for this: it comes up 3.33 short.
+Nothing is logged yet. Run it without --preview to log it.
 `
 	if out.String() != want {
 		t.Fatalf("%s", out.String())
+	}
+}
+
+func TestOverspendingCanBeAcceptedFromEachPocket(t *testing.T) {
+	zero, trip, tax := "0.00", "40.00", "25.00"
+	pocket := func(id int64, name, of string, short *string) api.AccountStatus {
+		return api.AccountStatus{Account: api.Account{ID: id, Name: name, Kind: "pocket", PocketOf: of}, Short: short}
+	}
+	position := api.CashPosition{
+		Status: api.CashStatusOK, Today: "2026-12-22", UnbudgetedCash: &zero, FreeToSpend: &zero, Totals: &api.CashTotals{},
+		Accounts: []api.AccountStatus{
+			{Account: api.Account{ID: 1, Name: "main", Kind: "chequing"}},
+			pocket(2, "Trip", "main", &trip), pocket(3, "Car tax", "main", &tax), pocket(4, "trip", "savings", nil), pocket(5, "Bike", "main", nil),
+		},
+		Warnings: []api.CashNotice{{Code: "pockets_short", Account: "main", Amount: "65.00"}, {Code: "pocket_gave_too_much", Account: "main/Trip", Amount: "12.00"}},
+	}
+	addFixes(&position, PositionText{UserID: 1})
+	var runs []string
+	for _, warning := range position.Warnings {
+		for _, fix := range warning.Fix {
+			runs = append(runs, fix.Run)
+		}
+	}
+	want := []string{
+		"voltr-finance transfers add 40.00 --from main/Trip --to main --notes overspent",
+		"voltr-finance transfers add 25.00 --from 'Car tax' --to main --notes overspent",
+		"voltr-finance transfers add 12.00 --from main --to main/Trip",
+	}
+	if !slices.Equal(runs, want) {
+		t.Fatalf("%q", runs)
 	}
 }

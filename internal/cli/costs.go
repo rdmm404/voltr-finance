@@ -17,7 +17,6 @@ type CostsCmd struct {
 	Link     CostLinkCmd     `cmd:"" help:"Say which transactions paid a due date. They may be several parts."`
 	Unlink   CostUnlinkCmd   `cmd:"" help:"Say that a transaction did not pay a cost, linked or recognised."`
 	Undo     CostUndoCmd     `cmd:"" help:"Forget what was said about a due date."`
-	Postpone CostPostponeCmd `cmd:"" help:"Put off this month's share of money saved for a cost. Shows what it does; --yes does it."`
 }
 
 type CostListCmd struct{ userFlag }
@@ -69,7 +68,8 @@ type CostAddCmd struct {
 	Name        string `arg:"" help:"Cost name."`
 	Amount      string `required:"" help:"Amount."`
 	Due         string `required:"" placeholder:"YYYY-MM-DD" help:"Due date."`
-	FromAccount string `help:"Account that will pay it, where money for it is saved. A savings account or pocket works. Default: chequing."`
+	FromAccount string `help:"Account that will pay it. Default: chequing."`
+	Pocket      string `help:"Pocket to save for it in, one in chequing or a savings account. Default: one of its own in chequing."`
 	SaveUp      *bool  `negatable:"" help:"Save for it a share a month, or not. Default: from 100 up, see 'cash settings'."`
 	SaveFrom    string `placeholder:"YYYY-MM" help:"The month saving for it starts. Default: this one."`
 	Rough       bool   `help:"The amount is only about right."`
@@ -87,7 +87,7 @@ func (c *CostAddCmd) Run(ctx *runContext) error {
 	cost, err := ctx.cash.CreatePlannedCost(ctx.Context, api.CreatePlannedCostRequest{
 		UserID: userID, Name: c.Name, Kind: "one_off", Amount: c.Amount, Rough: c.Rough, FirstDueOn: c.Due,
 		Category: c.Category, HouseholdID: c.HouseholdID, BudgetMonthOffset: c.offset(),
-		FromAccount: c.FromAccount, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, Notes: c.Notes,
+		FromAccount: c.FromAccount, Pocket: c.Pocket, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, Notes: c.Notes,
 	})
 	return render(ctx, cost, err)
 }
@@ -103,6 +103,8 @@ type costEdits struct {
 	NextMonthBudget *bool   `help:"Whether it belongs to the next month's budget (=true or =false)."`
 	FromAccount     *string `xor:"account" help:"Account that usually pays it."`
 	FromChequing    bool    `xor:"account" help:"Back to paying from chequing."`
+	Pocket          *string `xor:"pocket" help:"Pocket to save for it in."`
+	OwnPocket       bool    `xor:"pocket" help:"Back to a pocket of its own in chequing."`
 	SaveUp          *bool   `xor:"save" negatable:"" help:"Save for it a share a month ahead of time, or not."`
 	SaveFrom        *string `placeholder:"YYYY-MM" help:"The month saving for it starts. Empty is when it was added."`
 	Rough           *bool   `negatable:"" help:"Whether the amount is only about right."`
@@ -113,7 +115,7 @@ func (e costEdits) request(userID int64, cost string) api.UpdatePlannedCostReque
 	request := api.UpdatePlannedCostRequest{
 		UserID: userID, Cost: cost, Name: e.Name, FirstDueOn: e.Due, Category: e.Category, ClearCategory: e.NoCategory,
 		HouseholdID: e.HouseholdID, ClearHouseholdID: e.Personal, FromAccount: e.FromAccount, ClearFromAccount: e.FromChequing,
-		SaveUp: e.SaveUp, SaveFrom: e.SaveFrom, Rough: e.Rough, Notes: e.Notes,
+		Pocket: e.Pocket, ClearPocket: e.OwnPocket, SaveUp: e.SaveUp, SaveFrom: e.SaveFrom, Rough: e.Rough, Notes: e.Notes,
 	}
 	if e.NextMonthBudget != nil {
 		offset := 0
@@ -262,32 +264,4 @@ func (c *CostUndoCmd) Run(ctx *runContext) error {
 	}
 	item, err := ctx.cash.UndoOccurrence(ctx.Context, api.OccurrenceRequest{UserID: userID, Cost: c.Cost, DueOn: c.DueOn})
 	return render(ctx, item, err)
-}
-
-type CostPostponeCmd struct {
-	userFlag
-	Cost        string  `arg:"" help:"Cost name."`
-	Spread      bool    `xor:"how" help:"Share it over the months that are left. Default: next month catches up."`
-	Undo        bool    `xor:"how" help:"Back to the plan."`
-	Yes         bool    `help:"Do it. Without this, only show what it would do."`
-	HouseholdID []int64 `placeholder:"INT-64" help:"Household budgets that count next month; repeatable. Default: VOLTR_HOUSEHOLD_ID, else defaults.householdIds."`
-	Format      string  `enum:"json,text" default:"json" help:"json or text."`
-}
-
-func (c *CostPostponeCmd) Run(ctx *runContext) error {
-	userID, err := ctx.user(c.userFlag)
-	if err != nil {
-		return err
-	}
-	households, err := ctx.householdIDs(c.HouseholdID)
-	if err != nil {
-		return err
-	}
-	result, err := ctx.cash.PostponeSaving(ctx.Context, api.PostponeRequest{
-		UserID: userID, Cost: c.Cost, Spread: c.Spread, Undo: c.Undo, Save: c.Yes, HouseholdIDs: households,
-	})
-	if err != nil || c.Format == "json" {
-		return render(ctx, result, err)
-	}
-	return RenderPostponed(ctx.stdout, result)
 }

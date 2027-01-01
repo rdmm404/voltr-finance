@@ -32,7 +32,7 @@ func (p Position) Direction(warning Notice) string {
 			case a.ID != warning.AccountID:
 			case !a.spends():
 				// Less in savings than logged may leave a cost short.
-				if warning.AmountCents < 0 && slices.ContainsFunc(p.SavedForBills, func(b SavedBill) bool { return b.AwayCents > 0 && p.within(*b.AccountID, a.ID) }) {
+				if warning.AmountCents < 0 && slices.ContainsFunc(p.SavedForBills, func(b SavedBill) bool { return !b.InChequing && b.SavedCents > 0 && p.within(*b.AccountID, a.ID) }) {
 					return "high"
 				}
 			case (a.Kind == Card) == (warning.AmountCents > 0):

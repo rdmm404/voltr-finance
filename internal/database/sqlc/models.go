@@ -45,6 +45,7 @@ type AccountTransfer struct {
 	ToAccountID   int64              `json:"toAccountId"`
 	Amount        pgtype.Numeric     `json:"amount"`
 	TransferredAt pgtype.Timestamptz `json:"transferredAt"`
+	PaychequeID   *int64             `json:"paychequeId"`
 	Notes         string             `json:"notes"`
 	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
@@ -220,7 +221,7 @@ type PlannedCost struct {
 	ID                int64              `json:"id"`
 	UserID            int64              `json:"userId"`
 	Name              string             `json:"name"`
-	StatementNames    []byte             `json:"statementNames"`
+	StatementPattern  *string            `json:"statementPattern"`
 	Kind              string             `json:"kind"`
 	Varies            bool               `json:"varies"`
 	FirstDueOn        pgtype.Date        `json:"firstDueOn"`
@@ -228,15 +229,11 @@ type PlannedCost struct {
 	EveryUnit         *string            `json:"everyUnit"`
 	SaveUp            *bool              `json:"saveUp"`
 	SaveFrom          pgtype.Date        `json:"saveFrom"`
-	SaveDueOn         pgtype.Date        `json:"saveDueOn"`
-	SaveSpreadFrom    pgtype.Date        `json:"saveSpreadFrom"`
-	SaveSpreadBase    pgtype.Numeric     `json:"saveSpreadBase"`
-	SavePausedFrom    pgtype.Date        `json:"savePausedFrom"`
-	SavePausedUntil   pgtype.Date        `json:"savePausedUntil"`
 	EndsOn            pgtype.Date        `json:"endsOn"`
 	CategoryID        *int64             `json:"categoryId"`
 	HouseholdID       *int64             `json:"householdId"`
 	PaidFromAccountID *int64             `json:"paidFromAccountId"`
+	PocketID          *int64             `json:"pocketId"`
 	BudgetMonthOffset int16              `json:"budgetMonthOffset"`
 	Notes             string             `json:"notes"`
 	CreatedAt         pgtype.Timestamptz `json:"createdAt"`

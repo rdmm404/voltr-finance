@@ -143,6 +143,7 @@ CREATE TABLE transactions.account_transfer (
     to_account_id bigint NOT NULL,
     amount numeric(12,2) NOT NULL,
     transferred_at timestamp with time zone NOT NULL,
+    paycheque_id bigint,
     notes text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
@@ -661,7 +662,7 @@ CREATE TABLE transactions.planned_cost (
     id bigint NOT NULL,
     user_id bigint NOT NULL,
     name character varying NOT NULL,
-    statement_names jsonb DEFAULT '[]'::jsonb NOT NULL,
+    statement_pattern character varying,
     kind character varying DEFAULT 'one_off'::character varying NOT NULL,
     varies boolean DEFAULT false NOT NULL,
     first_due_on date NOT NULL,
@@ -669,15 +670,11 @@ CREATE TABLE transactions.planned_cost (
     every_unit character varying,
     save_up boolean,
     save_from date,
-    save_due_on date,
-    save_spread_from date,
-    save_spread_base numeric(12,2),
-    save_paused_from date,
-    save_paused_until date,
     ends_on date,
     category_id bigint,
     household_id bigint,
     paid_from_account_id bigint,
+    pocket_id bigint,
     budget_month_offset smallint DEFAULT 0 NOT NULL,
     notes text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
@@ -687,19 +684,12 @@ CREATE TABLE transactions.planned_cost (
     CONSTRAINT planned_cost_check1 CHECK ((((kind)::text = 'one_off'::text) = (every_count IS NULL))),
     CONSTRAINT planned_cost_check2 CHECK (((every_count IS NULL) = (every_unit IS NULL))),
     CONSTRAINT planned_cost_check3 CHECK (((save_from IS NULL) OR (save_up IS NOT FALSE))),
-    CONSTRAINT planned_cost_check4 CHECK (((save_spread_from IS NULL) = (save_spread_base IS NULL))),
-    CONSTRAINT planned_cost_check5 CHECK (((save_due_on IS NULL) = ((save_spread_from IS NULL) AND (save_paused_from IS NULL)))),
-    CONSTRAINT planned_cost_check6 CHECK ((((save_paused_from IS NULL) = (save_paused_until IS NULL)) AND (save_paused_from < save_paused_until))),
     CONSTRAINT planned_cost_every_count_check CHECK (((every_count >= 1) AND (every_count <= 120))),
     CONSTRAINT planned_cost_every_unit_check CHECK (((every_unit)::text = ANY ((ARRAY['week'::character varying, 'month'::character varying, 'year'::character varying])::text[]))),
     CONSTRAINT planned_cost_kind_check CHECK (((kind)::text = ANY ((ARRAY['one_off'::character varying, 'bill'::character varying, 'subscription'::character varying])::text[]))),
     CONSTRAINT planned_cost_name_check CHECK (((name)::text <> ''::text)),
     CONSTRAINT planned_cost_save_from_check CHECK ((EXTRACT(day FROM save_from) = (1)::numeric)),
-    CONSTRAINT planned_cost_save_paused_from_check CHECK ((EXTRACT(day FROM save_paused_from) = (1)::numeric)),
-    CONSTRAINT planned_cost_save_paused_until_check CHECK ((EXTRACT(day FROM save_paused_until) = (1)::numeric)),
-    CONSTRAINT planned_cost_save_spread_base_check CHECK ((save_spread_base >= (0)::numeric)),
-    CONSTRAINT planned_cost_save_spread_from_check CHECK ((EXTRACT(day FROM save_spread_from) = (1)::numeric)),
-    CONSTRAINT planned_cost_statement_names_check CHECK ((jsonb_typeof(statement_names) = 'array'::text))
+    CONSTRAINT planned_cost_statement_pattern_check CHECK (((statement_pattern)::text <> ''::text))
 );
 
 
@@ -1306,17 +1296,17 @@ ALTER TABLE ONLY transactions.users
 
 
 --
--- Name: idx_account_name; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE UNIQUE INDEX idx_account_name ON transactions.account USING btree (user_id, lower((name)::text));
-
-
---
 -- Name: idx_account_one_open_chequing; Type: INDEX; Schema: transactions; Owner: -
 --
 
 CREATE UNIQUE INDEX idx_account_one_open_chequing ON transactions.account USING btree (user_id) WHERE (((kind)::text = 'chequing'::text) AND (closed_on IS NULL));
+
+
+--
+-- Name: idx_account_open_name; Type: INDEX; Schema: transactions; Owner: -
+--
+
+CREATE UNIQUE INDEX idx_account_open_name ON transactions.account USING btree (user_id, parent_account_id, lower((name)::text)) NULLS NOT DISTINCT WHERE (closed_on IS NULL);
 
 
 --
@@ -1602,6 +1592,14 @@ ALTER TABLE ONLY transactions.account_reading
 
 
 --
+-- Name: account_transfer account_transfer_paycheque_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.account_transfer
+    ADD CONSTRAINT account_transfer_paycheque_id_fkey FOREIGN KEY (paycheque_id) REFERENCES transactions.paycheque(id) ON DELETE CASCADE;
+
+
+--
 -- Name: account_transfer account_transfer_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1871,6 +1869,14 @@ ALTER TABLE ONLY transactions.planned_cost
 
 ALTER TABLE ONLY transactions.planned_cost
     ADD CONSTRAINT planned_cost_user_id_paid_from_account_id_fkey FOREIGN KEY (user_id, paid_from_account_id) REFERENCES transactions.account(user_id, id);
+
+
+--
+-- Name: planned_cost planned_cost_user_id_pocket_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
+--
+
+ALTER TABLE ONLY transactions.planned_cost
+    ADD CONSTRAINT planned_cost_user_id_pocket_id_fkey FOREIGN KEY (user_id, pocket_id) REFERENCES transactions.account(user_id, id);
 
 
 --

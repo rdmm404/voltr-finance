@@ -482,12 +482,12 @@ A warning leaves the figures in place. Those that a command can settle carry a
   still held.
 - `partly_paid`: some of a payment is in and the rest is still held. Link the
   rest, or `link --close` if nothing more is coming.
-- `pockets_hold_too_much`: more is assigned to pockets than their account holds.
-  Costs count only on what the account has.
-- `pocket_not_chosen`: a cost is paid from an account that has pockets. Say which
-  pocket pays it.
-- `pocket_overdrawn`: more left a pocket than was in it. The rest of its account
-  is short by that much.
+- `pockets_short`: an account has less than its pockets should hold, after
+  overspending for example. Free to spend is below zero by that much. The next
+  money in puts it back; `fix` has the commands that take it out of a pocket for
+  good instead.
+- `pocket_gave_too_much`: a pocket gave money up for overspending that was
+  corrected since. `fix` moves it back.
 - `overdue_cost`, `pay_waiting`, `pay_may_have_landed`, `taken_as_in_opening`,
   `same_day_as_opening`, `savings_check_due`: the message says what is uncertain.
 
@@ -525,24 +525,40 @@ taken as of now.
 money or is overdrawn, while a payment still to come names it, or while it has
 open pockets. A closed account cannot be given to a cost to be paid from.
 
-A pocket is a part of a savings account kept for something. It starts empty, and
-money goes in and out with `transfers`, from its own account or any other. The
-bank does not know pockets: `accounts check` compares the whole account, pockets
+A pocket is a part of chequing or of a savings account kept for something. Costs
+that are saved for get one by themselves, see Saving ahead, and `--pocket-of` adds
+one by hand. It starts empty, and money goes in and out with `transfers`. The bank
+does not know pockets: `accounts check` compares the whole account, pockets
 included, and refuses a pocket. `balance` of the account includes them, and
-`notAssigned` is the rest. A pocket has to be empty before it can be closed.
+`notAssigned` is the rest. Nothing has to name a pocket: what names the account
+uses the money outside them. A pocket added by hand has to be empty before it can
+be closed, and an account cannot close with pockets like that open.
 
-Once an account has an open pocket, whatever goes in or out has to name a pocket:
-transactions (interest too), transfers, and the account that pays a cost. Only
-transfers between the account and its own pockets may name the account, to assign
-what is in `notAssigned`. What was there before stays there until it is moved.
+A pocket's name has to be free in its own account only, so chequing and savings
+may both have a Trip. Then say which: `Chequing/Trip` or `Buffer/Trip`. Account
+names have no slash.
+
+When an account has less than its pockets should hold, they cover for it: first
+those without a due date, then the ones due last. `balance` is what is there now
+and `short` what has to come back. None of this is logged, so correcting the
+spending undoes it.
 
 ### transfers
 
 ```bash
 $VOLTR transfers add 300 --from Chequing --to "TD Visa" --on 2026-05-31
+$VOLTR transfers add 70 --from "Home insurance" --to Chequing --preview --format text
 $VOLTR transfers list --account "TD Visa"
 $VOLTR transfers delete 12
 ```
+
+With a pocket on either side, the result's `pocket` has what is in it, what goes
+in next month, free to spend and what next month has left after its pay, budgets,
+costs and saving, `before` and `after`. A negative figure there means next month
+cannot take it. `--preview` shows this and logs nothing.
+
+One bank transfer for several pockets is logged as it happened, and then divided:
+500 from Chequing to Buffer, then 200 and 300 from Buffer to its pockets.
 
 Money between the user's own accounts. Paying a card is a transfer, never a
 transaction, so it is not counted as spending twice.
@@ -603,14 +619,14 @@ or a mark, means the day alone.
 $VOLTR recurring suggest
 $VOLTR recurring add Music --subscription --amount 12.00 --due 2026-05-08 \
   --category subscriptions --personal --from-account "TD Visa" \
-  --statement-name "MUSIC CO" --already-in-budget
+  --statement-pattern 'music ?co' --already-in-budget
 $VOLTR recurring add Rent --amount 1500.00 --due 2026-05-31 \
   --category rent --household-id 1 --next-month-budget
 $VOLTR recurring add "Home insurance" --amount 360.00 --due 2026-11-14 --every year \
   --category insurance --household-id 1
 $VOLTR recurring list --format text
 $VOLTR recurring price Music 13.00 --from 2026-07-08
-$VOLTR recurring edit Music --statement-name "MUSIC CO" --statement-name "MUSICCO"
+$VOLTR recurring edit Music --statement-pattern 'music ?co|mscinc'      # '' removes it
 $VOLTR recurring end Music --last 2026-08-08
 $VOLTR recurring link Rent 2026-05-31 --transaction-id 101 --transaction-id 102
 $VOLTR recurring link Rent 2026-05-31 --close
@@ -618,7 +634,6 @@ $VOLTR recurring unlink Rent 2026-05-31 --transaction-id 102
 $VOLTR recurring skip Rent 2026-06-30
 $VOLTR recurring change Rent 2026-07-31 --to 2026-08-02 --amount 1600.00   # or --reset
 $VOLTR recurring undo Rent 2026-05-31
-$VOLTR recurring postpone "Home insurance"          # see Saving ahead
 ```
 
 Bills and subscriptions: anything that repeats. `--every` is `week`, `month`
@@ -638,8 +653,8 @@ what they cost per month and year:
 - `unknown`: past due, and transactions are not entered that far.
 - `ended`: past its end date.
 
-Only transactions pay a bill. One that carries its name or a `--statement-name` as
-whole words, within 20% of the amount and 5 days of the date, is recognised.
+Only transactions pay a bill. One that carries its name as whole words, or matches
+`--statement-pattern`, a regular expression that ignores case, within 20% of the amount and 5 days of the date, is recognised.
 Smaller ones with the name and the bill's category count as parts. Anything else
 is linked by hand: `recurring link` takes any number of transactions, from the
 user or anyone in the household, and each transaction pays one bill. `--close`
@@ -677,11 +692,8 @@ $VOLTR costs list
 $VOLTR costs upcoming --to 2026-09-30
 $VOLTR costs link "Festival pass" 2026-09-01 --transaction-id 101
 $VOLTR costs change "Festival pass" 2026-09-01 --to 2026-09-05   # or --reset
-$VOLTR costs add Trip --amount 3000.00 --due 2026-11-20 --from-account "Trip pocket"
+$VOLTR costs add Trip --amount 3000.00 --due 2026-11-20 --pocket Buffer/Trip
 $VOLTR costs add Laptop --amount 1200.00 --due 2026-12-01 --save-from 2026-08
-$VOLTR costs postpone Trip --format text
-$VOLTR costs postpone Trip --spread --yes
-$VOLTR costs postpone Trip --undo --yes
 ```
 
 One-off costs. `link`, `unlink`, `skip` and `undo` work as they do for `recurring`. A cost
@@ -696,10 +708,10 @@ about right.
 
 ### Saving ahead
 
-A one-off cost, and a bill that comes rarely, is saved for a share a month: from
-the month it was added, or the one the bill is due in before that, until the month
-before it is due. A cost due the next month is saved for whole. `savedForBills`
-has the `target` for today and where it is.
+A one-off cost, and a bill that comes rarely, is saved for in a pocket, a share a
+month: from the month it was added, or the one the bill was last due in, until the
+month before it is due. The share is what is still missing over the months left.
+A one-off due in the month it is added needs no pocket.
 
 By default that is for amounts of 100 or more, and for bills due every 3 months or
 less often. `cash settings set` changes both. `--save-up` and `--no-save-up` decide
@@ -707,22 +719,34 @@ it for one cost or bill. `--save-from 2026-08` starts saving in that month inste
 so nothing is held before it, and saves for a small one too. What is not saved for
 is counted once it is due within the horizon.
 
-Where the money is depends on what pays the cost:
+Each gets a pocket of its own in chequing, with the cost's name:
 
-- Chequing or a card: chequing holds it, and nobody has to move anything. Free to
-  spend is lower by the target.
-- A savings account or a pocket (`--from-account`): what is in it counts first,
-  for the earliest cost when several share it. Chequing holds only the rest, until
-  it is moved. What it pays by the horizon has to be there in full, saved for or
-  not. `suggestedTransfers` says how much, never more than chequing can
-  spare before the next pay.
+- `pay receive` puts this month's shares in, soonest due first, as far as the money
+  outside the pockets goes. A later pay that month finishes it, and `pay undo`
+  takes it out again. Until a share is in its pocket, chequing holds it back.
+- Paying the cost from chequing or a card empties the pocket by that much. Nothing
+  has to be moved.
+- Taking money out after that settles the month, and the months left share what is
+  missing. To save 50 instead of 120, move 70 out; to skip the month, all of it; to
+  save more, move more in. In the last month before it is due, what is missing is
+  held back whatever is taken out.
+- Once the cost is paid and does not repeat, or has ended, what is left goes back
+  to the account and the pocket closes, at the next change to a cost, a pay or an
+  account.
 
-`postpone` puts off this month's share, and next month catches up. `--spread`
-shares what is missing over the months left instead. Without `--yes` it changes
-nothing: it shows the targets, free to spend, and what next month has left after
-its pay, budgets, costs and saving. A negative figure there means the month cannot
-take it. The last month before the due date cannot be postponed. `--undo` goes
-back to the plan. A change is for one due date: the next one is saved for as planned.
+`--pocket` names another pocket: one that several costs share, filled for the
+earliest first, or one in a savings account. `edit --own-pocket` goes back. Voltr
+cannot move money into savings, so there the share is held in chequing until a
+transfer is logged, and `suggestedTransfers` says how much, never more than chequing
+can spare before the next pay. What is moved in a month counts as its share. When
+chequing or a card paid the cost, a transfer back is suggested.
+
+A cost that savings pays (`--from-account`) needs no pocket: what the account holds
+outside its pockets counts for it. What it pays by the horizon has to be there in
+full, saved for or not.
+
+`savedForBills` has what is `saved` for each, where (`account`), and what chequing
+still holds back (`held`).
 
 A bill that savings pays can be in a budget line too. Its part of the line is not
 held back again, and does not count as left to spend.

@@ -160,7 +160,10 @@ func writeTransfers(out *strings.Builder, position api.CashPosition, options Pos
 			out.WriteString("\nWorth moving:\n")
 		}
 		why := "for " + strings.Join(t.Costs, ", ")
-		if t.Back {
+		switch {
+		case len(t.Costs) == 0:
+			why = "it holds less than its pockets should"
+		case t.Back:
 			why = "chequing or a card paid " + strings.Join(t.Costs, ", ")
 		}
 		fmt.Fprintf(out, "%s from %s to %s (%s)\n  Once it is moved, run: %s\n", t.Amount, t.From, t.To, why, transferCommand(t, options))
@@ -203,9 +206,19 @@ func writeNextPay(out *strings.Builder, position api.CashPosition) {
 	fmt.Fprintf(out, "Next pay: %s, %s (not counted)\n", day, next.Amount)
 }
 
+// pocketName is the plain name, or savings/trip when there is another trip.
+func pocketName(account api.AccountStatus, accounts []api.AccountStatus) string {
+	for _, a := range accounts {
+		if a.ID != account.ID && strings.EqualFold(a.Name, account.Name) {
+			return account.PocketOf + "/" + account.Name
+		}
+	}
+	return account.Name
+}
+
 // quote makes a name safe to paste into a shell command.
 func quote(value string) string {
-	safe := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("-_.", r) }
+	safe := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("-_./", r) }
 	if value != "" && !strings.ContainsFunc(value, func(r rune) bool { return !safe(r) }) {
 		return value
 	}
@@ -273,12 +286,21 @@ func advice(position api.CashPosition, notices []api.CashNotice, options Positio
 				{"something was not logged", "Log what is missing. The difference goes away by itself.", ""},
 				{"nobody knows what it was", "To count it without an explanation, run: ", command("accounts accept %s --reason WHY", quote(or(reason.Account, "NAME")))},
 			}
-		case "pocket_overdrawn":
-			steps = []step{{"", "Run: ", command("transfers add %s --from ACCOUNT --to %s", or(reason.Amount, "AMOUNT"), quote(or(reason.Account, "POCKET")))}}
-		case "pocket_not_chosen":
-			steps = []step{{"", "Run: ", command("%s edit %s --from-account POCKET", group(reason.Cost), quote(or(reason.Cost, "NAME")))}}
-		case "pockets_hold_too_much":
-			steps = []step{{"", "Run: ", command("transfers add AMOUNT --from POCKET --to %s", quote(or(reason.Account, "NAME")))}}
+		case "pockets_short":
+			steps = []step{{"the next money in puts it back", "Do nothing, and the next money in puts it back.", ""}}
+			for _, a := range position.Accounts {
+				if a.Short != nil && a.PocketOf == reason.Account {
+					pocket := pocketName(a, position.Accounts)
+					steps = append(steps, step{"to accept the overspending and take it out of " + pocket, "To take it out of " + pocket + " for good, run: ",
+						command("transfers add %s --from %s --to %s --notes overspent", *a.Short, quote(pocket), quote(reason.Account))})
+				}
+			}
+		case "pocket_gave_too_much":
+			for _, a := range position.Accounts {
+				if pocket := pocketName(a, position.Accounts); a.PocketOf != "" && pocket == reason.Account {
+					steps = []step{{"", "Run: ", command("transfers add %s --from %s --to %s", or(reason.Amount, "AMOUNT"), quote(a.PocketOf), quote(pocket))}}
+				}
+			}
 		case "transactions_without_account", "taken_as_in_opening":
 			steps = []step{{"", "For each one under unassigned in the JSON form, run: ", "voltr-finance transactions update --id ID --account NAME"}}
 		case "card_payment_not_logged":
@@ -389,18 +411,14 @@ func writeNeedsUpdate(out *strings.Builder, position api.CashPosition, options P
 	}
 }
 
-// RenderPostponed writes what postponing does, and how to do it.
-func RenderPostponed(w io.Writer, p api.PostponedSaving) error {
+// RenderTransfer writes what a transfer did, or would do, to a pocket.
+func RenderTransfer(w io.Writer, t api.AddedTransfer) error {
 	var out strings.Builder
-	verb := "Would change"
-	if p.Saved {
-		verb = "Changed"
+	verb := "Would move"
+	if t.Logged {
+		verb = "Moved"
 	}
-	month := p.NextMonth
-	if day, err := time.Parse("2006-01", month); err == nil {
-		month = day.Format("January")
-	}
-	fmt.Fprintf(&out, "%s saving for %s, due %s:\n", verb, p.Cost, shortDay(p.DueOn))
+	fmt.Fprintf(&out, "%s %s from %s to %s\n", verb, t.Amount, t.From, t.To)
 	line := func(label, before, after string) {
 		if before == after {
 			fmt.Fprintf(&out, "%s: %s\n", label, after)
@@ -408,23 +426,30 @@ func RenderPostponed(w io.Writer, p api.PostponedSaving) error {
 			fmt.Fprintf(&out, "%s: %s, was %s\n", label, after, before)
 		}
 	}
-	line("Saved for it this month", p.Before.Target, p.After.Target)
-	line("Saved for it by the end of "+month, p.Before.NextTarget, p.After.NextTarget)
-	line("Each month after that", p.Before.ShareAfter, p.After.ShareAfter)
-	if p.Before.FreeToSpend != nil && p.After.FreeToSpend != nil {
-		line("Free to spend now", *p.Before.FreeToSpend, *p.After.FreeToSpend)
-	}
-	switch left := p.After.NextMonthLeft; {
-	case left == nil:
-		fmt.Fprintf(&out, "No pay is known for %s, so whether it fits is unknown.\n", month)
-	default:
-		line("Left over in "+month+", after its budgets, costs and saving", *p.Before.NextMonthLeft, *left)
-		if strings.HasPrefix(*left, "-") {
-			fmt.Fprintf(&out, "! %s does not have the money for this: it comes up %s short.\n", month, strings.TrimPrefix(*left, "-"))
+	if p := t.Pocket; p != nil {
+		month := p.NextMonth
+		if day, err := time.Parse("2006-01", month); err == nil {
+			month = day.Format("January")
+		}
+		line("In "+p.Name, p.Before.In, p.After.In)
+		if p.Before.Held != "0.00" || p.After.Held != "0.00" {
+			line("Still held for it in chequing this month", p.Before.Held, p.After.Held)
+		}
+		line("Goes in next, in "+month, p.Before.NextShare, p.After.NextShare)
+		if p.Before.FreeToSpend != nil && p.After.FreeToSpend != nil {
+			line("Free to spend now", *p.Before.FreeToSpend, *p.After.FreeToSpend)
+		}
+		if before, after := p.Before.NextMonthLeft, p.After.NextMonthLeft; before == nil || after == nil {
+			fmt.Fprintf(&out, "No pay is known for %s, so whether it fits is unknown.\n", month)
+		} else {
+			line("Left over in "+month+", after its budgets, costs and saving", *before, *after)
+			if short, negative := strings.CutPrefix(*after, "-"); negative {
+				fmt.Fprintf(&out, "! %s does not have the money for this: it comes up %s short.\n", month, short)
+			}
 		}
 	}
-	if !p.Saved {
-		out.WriteString("Nothing is changed yet. Add --yes to do it.\n")
+	if !t.Logged {
+		out.WriteString("Nothing is logged yet. Run it without --preview to log it.\n")
 	}
 	_, err := io.WriteString(w, out.String())
 	return err
