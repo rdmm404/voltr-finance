@@ -6,6 +6,7 @@ package recurring
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 
 	"rdmm404/voltr-finance/internal/app/budgets"
@@ -48,7 +49,7 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 	var m postgres.Money
 	for _, row := range rows {
 		cost := cash.PlannedCost{
-			ID: row.ID, UserID: row.UserID, Name: row.Name, Kind: cash.CostKind(row.Kind), AmountCents: m.Cents(row.Amount), Varies: row.Varies,
+			ID: row.ID, UserID: row.UserID, Name: row.Name, Kind: cash.CostKind(row.Kind), Varies: row.Varies,
 			FirstDueOn: postgres.Day(row.FirstDueOn), EndsOn: postgres.Day(row.EndsOn), SaveUp: row.SaveUp, SaveFrom: postgres.Day(row.SaveFrom),
 			CategoryID: row.CategoryID, HouseholdID: row.HouseholdID, PaidFromAccountID: row.PaidFromAccountID,
 			BudgetMonthOffset: int(row.BudgetMonthOffset), Notes: row.Notes,
@@ -78,6 +79,10 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 				cost.Prices = append(cost.Prices, cash.Price{StartsOn: postgres.Day(price.StartsOn), AmountCents: m.Cents(price.Amount)})
 			}
 		}
+		if len(cost.Prices) == 0 {
+			return nil, fmt.Errorf("planned cost %d has no price", row.ID)
+		}
+		cost.AmountCents, cost.Prices = cost.Prices[0].AmountCents, cost.Prices[1:]
 		for _, o := range occurrences {
 			if o.PlannedCostID != row.ID {
 				continue

@@ -576,7 +576,7 @@ func every(cost appcash.PlannedCost) (count *int32, unit *string) {
 func (r *Repository) InsertPlannedCost(ctx context.Context, userID int64, c appcash.PlannedCost) (appcash.PlannedCost, error) {
 	count, unit := every(c)
 	row, err := r.queries().InsertPlannedCost(ctx, sqlc.InsertPlannedCostParams{
-		UserID: userID, Name: c.Name, Kind: string(c.Kind), Amount: postgres.Numeric(&c.AmountCents), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
+		UserID: userID, Name: c.Name, Kind: string(c.Kind), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
 		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, SaveFrom: postgres.Date(c.SaveFrom), EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
 		PaidFromAccountID: c.PaidFromAccountID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
 		Notes: c.Notes,
@@ -595,7 +595,7 @@ func (r *Repository) UpdatePlannedCost(ctx context.Context, userID int64, c appc
 		base = &c.Saving.BaseCents
 	}
 	err := found(r.queries().UpdatePlannedCost(ctx, sqlc.UpdatePlannedCostParams{
-		ID: c.ID, UserID: userID, Name: c.Name, Kind: string(c.Kind), Amount: postgres.Numeric(&c.AmountCents), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
+		ID: c.ID, UserID: userID, Name: c.Name, Kind: string(c.Kind), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
 		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, SaveFrom: postgres.Date(c.SaveFrom), EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
 		PaidFromAccountID: c.PaidFromAccountID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
 		SaveDueOn: postgres.Date(c.Saving.For), SaveSpreadFrom: postgres.Date(c.Saving.From), SaveSpreadBase: postgres.Numeric(base),
@@ -608,12 +608,14 @@ func (r *Repository) UpdatePlannedCost(ctx context.Context, userID int64, c appc
 	return r.saveParts(ctx, c)
 }
 
-// saveParts replaces a cost's statement names and later prices.
+// saveParts replaces a cost's statement names and prices. The first price is
+// stored from the first due date.
 func (r *Repository) saveParts(ctx context.Context, c appcash.PlannedCost) error {
 	q := r.queries()
 	names := append([]string{}, c.Statement...)
-	starts := make([]pgtype.Date, 0, len(c.Prices))
-	for _, price := range c.Prices {
+	prices := append([]appcash.Price{{StartsOn: c.FirstDueOn, AmountCents: c.AmountCents}}, c.Prices...)
+	starts := make([]pgtype.Date, 0, len(prices))
+	for _, price := range prices {
 		starts = append(starts, postgres.Date(price.StartsOn))
 	}
 	err := errors.Join(
@@ -628,7 +630,7 @@ func (r *Repository) saveParts(ctx context.Context, c appcash.PlannedCost) error
 			return mapError(err)
 		}
 	}
-	for i, price := range c.Prices {
+	for i, price := range prices {
 		if err := q.SavePlannedCostPrice(ctx, sqlc.SavePlannedCostPriceParams{PlannedCostID: c.ID, StartsOn: starts[i], Amount: postgres.Numeric(&price.AmountCents)}); err != nil {
 			return mapError(err)
 		}

@@ -1429,6 +1429,11 @@ func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, ed
 				cost.Kind = Bill
 			}
 		}
+		if edit.FirstDueOn.Present() {
+			// The first price is the one on the first due date; only later ones stay listed.
+			cost.AmountCents = cost.PriceOn(cost.FirstDueOn)
+			cost.Prices = slices.DeleteFunc(slices.Clone(cost.Prices), func(p Price) bool { return p.StartsOn <= cost.FirstDueOn })
+		}
 		if before.Repeats() && !cost.Repeats() {
 			cost.AmountCents, cost.Prices = before.PriceOn(s.today()), nil
 		}

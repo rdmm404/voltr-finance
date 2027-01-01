@@ -221,7 +221,6 @@ type PlannedCost struct {
 	UserID            int64              `json:"userId"`
 	Name              string             `json:"name"`
 	Kind              string             `json:"kind"`
-	Amount            pgtype.Numeric     `json:"amount"`
 	Varies            bool               `json:"varies"`
 	FirstDueOn        pgtype.Date        `json:"firstDueOn"`
 	EveryCount        *int32             `json:"everyCount"`

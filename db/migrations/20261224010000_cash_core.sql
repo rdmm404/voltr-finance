@@ -175,8 +175,7 @@ CREATE TABLE planned_cost (
     user_id BIGINT NOT NULL REFERENCES users(id),
     name VARCHAR NOT NULL CHECK (name <> ''),
     kind VARCHAR NOT NULL DEFAULT 'one_off' CHECK (kind IN ('one_off', 'bill', 'subscription')),
-    amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0), -- until the first planned_cost_price
-    varies BOOLEAN NOT NULL DEFAULT FALSE, -- the amount is only about right
+    varies BOOLEAN NOT NULL DEFAULT FALSE, -- the price is only about right
     first_due_on DATE NOT NULL,
     every_count INTEGER CHECK (every_count BETWEEN 1 AND 120),
     every_unit VARCHAR CHECK (every_unit IN ('week', 'month', 'year')),
@@ -216,7 +215,8 @@ CREATE TABLE planned_cost_statement_name (
     PRIMARY KEY (planned_cost_id, name)
 );
 
--- Later prices. Earlier due dates keep the price they had.
+-- What a cost comes to from a day on. Every cost has one from first_due_on. A new
+-- price is a new row, so old months keep theirs.
 CREATE TABLE planned_cost_price (
     planned_cost_id BIGINT NOT NULL REFERENCES planned_cost(id) ON DELETE CASCADE,
     starts_on DATE NOT NULL,

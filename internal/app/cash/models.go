@@ -214,8 +214,8 @@ type PlannedCost struct {
 	UserID      int64    `json:"-"`
 	Name        string   `json:"name"`
 	Kind        CostKind `json:"kind"`
-	AmountCents int64    `json:"amountCents"`      // until the first of Prices
-	Prices      []Price  `json:"prices,omitempty"` // oldest first
+	AmountCents int64    `json:"amountCents"`      // the first price, until the first of Prices
+	Prices      []Price  `json:"prices,omitempty"` // later ones, oldest first
 	Varies      bool     `json:"varies,omitempty"` // the amount is only about right
 	FirstDueOn  Date     `json:"firstDueOn"`
 	Every       *Every   `json:"every,omitempty"` // nil is a one-off

@@ -318,6 +318,26 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	if len(edited.Budgets) != 0 || len(edited.Prices) != 1 {
 		t.Fatalf("edited=%+v", edited)
 	}
+	// Every price is in one table, the first from the first due date.
+	var stored string
+	ok(tx.QueryRow(ctx, `SELECT string_agg(p.amount::TEXT || CASE WHEN p.starts_on = c.first_due_on THEN ' first' ELSE ' from ' || p.starts_on END, ', ' ORDER BY p.starts_on)
+		FROM planned_cost_price p JOIN planned_cost c ON c.id = p.planned_cost_id WHERE c.id = $1`, edited.ID).Scan(&stored))
+	if stored != "2000.00 first, 2100.00 from 2027-01-31" {
+		t.Fatalf("prices = %s", stored)
+	}
+	// Moving the first due date past a later price makes that one the first.
+	repriced, err := service.AddPlannedCost(ctx, userID, appcash.PlannedCostInput{Name: "Course", AmountCents: 1000, FirstDueOn: "2027-03-10", Every: monthly})
+	ok(err)
+	course := appcash.Ref{ID: repriced.ID}
+	_, err = service.EditPlannedCost(ctx, userID, course, appcash.PlannedCostPatch{AmountCents: patch.Set(int64(2000)), PriceFrom: "2027-04-10"})
+	ok(err)
+	_, err = service.EditPlannedCost(ctx, userID, course, appcash.PlannedCostPatch{FirstDueOn: patch.Set(appcash.Date("2027-05-10"))})
+	ok(err)
+	ok(tx.QueryRow(ctx, `SELECT string_agg(amount || ' from ' || starts_on, ', ' ORDER BY starts_on) FROM planned_cost_price WHERE planned_cost_id = $1`, repriced.ID).Scan(&stored))
+	if stored != "20.00 from 2027-05-10" {
+		t.Fatalf("prices after the move = %s", stored)
+	}
+	exec(`DELETE FROM planned_cost WHERE id=$1`, repriced.ID)
 	february := budgetFor("2027-02-01", "2027-02-28")
 	edited, err = service.EditPlannedCost(ctx, userID, rentRef, appcash.PlannedCostPatch{Notes: patch.Set("raised in the new year")})
 	ok(err)
@@ -396,7 +416,8 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	}
 	// What paid someone else's cost is known, a one-off one too.
 	gift := onAccount(spend(5, "2026-12-21T20:00:00Z"), card.ID)
-	theirs := insert(`INSERT INTO planned_cost(user_id,name,amount,first_due_on) VALUES($1,'Gift',5,'2026-12-21') RETURNING id`, stranger)
+	theirs := insert(`INSERT INTO planned_cost(user_id,name,first_due_on) VALUES($1,'Gift','2026-12-21') RETURNING id`, stranger)
+	exec(`INSERT INTO planned_cost_price(planned_cost_id,starts_on,amount) VALUES($1,'2026-12-21',5)`, theirs)
 	exec(`INSERT INTO planned_cost_occurrence(planned_cost_id,due_on,status) VALUES($1,'2026-12-21','expected')`, theirs)
 	exec(`INSERT INTO planned_cost_payment(transaction_id,planned_cost_id,due_on) VALUES($1,$2,'2026-12-21')`, gift, theirs)
 	snapshot, err := postgrescash.NewRepository(tx).Load(ctx, userID, nil, now)
@@ -582,7 +603,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	rejects("a receipt without an amount", `UPDATE paycheque SET received_amount=NULL WHERE pay_on='2026-12-24'`)
 	rejects("a transaction paying two costs", `INSERT INTO planned_cost_payment(transaction_id,planned_cost_id,due_on) SELECT transaction_id,planned_cost_id,due_on FROM planned_cost_payment WHERE transaction_id=$1`, logged)
 	rejects("a budget month without a category", `UPDATE planned_cost SET budget_month_offset=1 WHERE category_id IS NULL AND user_id=$1`, userID)
-	rejects("paying from someone else's account", `INSERT INTO planned_cost(user_id,name,amount,first_due_on,paid_from_account_id) VALUES($1,'x',1,'2027-01-01',$2)`, stranger, card.ID)
+	rejects("paying from someone else's account", `INSERT INTO planned_cost(user_id,name,first_due_on,paid_from_account_id) VALUES($1,'x','2027-01-01',$2)`, stranger, card.ID)
 }
 
 func ptr[T any](v T) *T { return &v }
