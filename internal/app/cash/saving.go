@@ -199,6 +199,20 @@ func (c *calculation) breakdown() {
 // repayMonths is how long chequing is owed what it paid for a cost of savings.
 const repayMonths = 2
 
+func (c *calculation) hasPockets(id int64) bool {
+	return slices.ContainsFunc(c.p.Accounts, func(a AccountState) bool { return a.ParentID != nil && *a.ParentID == id })
+}
+
+// pocketless warns about costs paid from an account that was given pockets since.
+func (c *calculation) pocketless() {
+	for _, cost := range c.in.Costs {
+		if payer := c.account(cost.PaidFromAccountID); payer != nil && c.hasPockets(payer.ID) && c.stillOpen(cost) {
+			c.warn(Notice{Code: CodePocketNotChosen, AccountID: payer.ID, PlannedCostID: cost.ID},
+				"%s is paid from %s, which has pockets: say which one pays it", cost.Name, payer.Name)
+		}
+	}
+}
+
 // transfers suggests moving money for a cost to the account that pays it, as far
 // as chequing can spare it before the next pay, or back into chequing when that
 // or a card paid instead. Free to spend stays the same or goes up.
@@ -218,7 +232,8 @@ func (c *calculation) transfers() {
 		}
 	}
 	for _, a := range c.p.Accounts {
-		if a.spends() || a.Balance == nil {
+		// Transfers name a pocket where there are any.
+		if a.spends() || a.Balance == nil || c.hasPockets(a.ID) {
 			continue
 		}
 		var missing, taken int64

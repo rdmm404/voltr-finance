@@ -495,11 +495,17 @@ func TestNoSuggestionLowersFreeToSpend(t *testing.T) {
 		savings, pocket := savingsID, pocketID
 		w.Transfers = nil
 		w.open(savingsID, at("2026-12-20", 12), int64(r.IntN(50)-10)*100)
-		w.transfer("2026-12-21", savingsID, pocketID, int64(1+r.IntN(40))*100)
+		into := int64(1+r.IntN(40)) * 100
+		if r.IntN(2) == 0 {
+			w.transfer("2026-12-21", savingsID, pocketID, into)
+		} else { // savings without pockets
+			pocket = savingsID
+			w.Accounts = slices.DeleteFunc(w.Accounts, func(a AccountState) bool { return a.ID == pocketID })
+		}
 		w.Settings.CushionCents = dollars(int64(r.IntN(4)) * 1000)
 		if r.IntN(3) == 0 {
 			w.spend("2026-12-21", int64(1+r.IntN(40))*100, shopping, nil)
-			w.on(pocketID)
+			w.on(pocket)
 		}
 		w.Costs = nil
 		for id := range int64(1 + r.IntN(4)) {
@@ -509,7 +515,7 @@ func TestNoSuggestionLowersFreeToSpend(t *testing.T) {
 			w.Costs = append(w.Costs, cost)
 			if r.IntN(3) == 0 {
 				paid := w.spend("2026-12-21", int64(1+r.IntN(20))*100, shopping, nil)
-				w.on([]int64{chequingID, cardAID, savingsID, pocketID}[r.IntN(4)])
+				w.on([]int64{chequingID, cardAID, savingsID, pocket}[r.IntN(4)])
 				w.paid(int(id), due, paid).Status = []OccurrenceStatus{Expected, Open, Paid}[r.IntN(3)]
 			}
 		}
@@ -547,4 +553,20 @@ func TestSavingStartsInTheMonthChosen(t *testing.T) {
 	if first, second := bill.saveStart("2027-10-15"), bill.saveStart("2028-10-15"); first != "2027-04-01" || second != "2027-10-01" {
 		t.Fatalf("%s %s", first, second)
 	}
+}
+
+func TestACostOfAnAccountGivenPocketsNeedsOne(t *testing.T) {
+	w := tripWorld().inPocket(0)
+	wantNoWarning(t, w.position("2026-12-22"), CodePocketNotChosen)
+	savings := savingsID
+	w.Costs[0].PaidFromAccountID = &savings
+	p := w.position("2026-12-22")
+	wantWarning(t, p, CodePocketNotChosen)
+	for _, move := range p.Transfers {
+		if move.ToAccountID == savingsID || move.FromAccountID == savingsID {
+			t.Fatalf("a transfer that would be refused: %+v", move)
+		}
+	}
+	w.Costs[0].EndsOn = "2026-12-01"
+	wantNoWarning(t, w.position("2026-12-22"), CodePocketNotChosen)
 }

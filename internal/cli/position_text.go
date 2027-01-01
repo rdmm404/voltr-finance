@@ -275,6 +275,8 @@ func advice(position api.CashPosition, notices []api.CashNotice, options Positio
 			}
 		case "pocket_overdrawn":
 			steps = []step{{"", "Run: ", command("transfers add %s --from ACCOUNT --to %s", or(reason.Amount, "AMOUNT"), quote(or(reason.Account, "POCKET")))}}
+		case "pocket_not_chosen":
+			steps = []step{{"", "Run: ", command("%s edit %s --from-account POCKET", group(reason.Cost), quote(or(reason.Cost, "NAME")))}}
 		case "pockets_hold_too_much":
 			steps = []step{{"", "Run: ", command("transfers add AMOUNT --from POCKET --to %s", quote(or(reason.Account, "NAME")))}}
 		case "transactions_without_account", "taken_as_in_opening":

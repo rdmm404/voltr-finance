@@ -379,6 +379,7 @@ const (
 	CodeChargedAfterEnd   Code = "charged_after_end"
 	CodePocketsOver       Code = "pockets_hold_too_much"
 	CodePocketOverdrawn   Code = "pocket_overdrawn"
+	CodePocketNotChosen   Code = "pocket_not_chosen"
 )
 
 // Notice is a reason or a warning, with whatever it is about.

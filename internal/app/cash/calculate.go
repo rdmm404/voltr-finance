@@ -44,6 +44,7 @@ func (c *calculation) run() {
 	c.budgetLines()
 	c.pay()
 	c.costs()
+	c.pocketless()
 	c.unassigned()
 	c.savings()
 	c.results()

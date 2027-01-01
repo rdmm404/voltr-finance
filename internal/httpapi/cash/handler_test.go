@@ -139,6 +139,10 @@ func TestPockets(t *testing.T) {
 		post("/v1/cash/transfers", `{"userId":1,"from":"hisa","to":"trip","amount":"150"}`, 201, `"from":"HISA","to":"Trip"`),
 		post("/v1/cash/transfers", `{"userId":1,"from":"chequing","to":"trip","amount":"50"}`, 201),
 		get("/v1/cash/accounts?userId=1", 200, `"name":"HISA","kind":"savings","balance":"1050.00","notAssigned":"850.00"`, `"name":"Trip","kind":"pocket","pocketOf":"HISA","balance":"200.00"`),
+		// What goes in or out of HISA now names a pocket.
+		post("/v1/cash/transfers", `{"userId":1,"from":"chequing","to":"hisa","amount":"50"}`, 400, "HISA has pockets, so say which one: Trip"),
+		post("/v1/cash/transfers", `{"userId":1,"from":"hisa","to":"chequing","amount":"50"}`, 400, "HISA has pockets"),
+		post("/v1/cash/costs", `{"userId":1,"name":"Bike","amount":"200","firstDueOn":"2026-11-20","fromAccount":"hisa"}`, 400, "HISA has pockets"),
 		post("/v1/cash/accounts/check", `{"userId":1,"balances":[{"account":"trip","amount":"200"}]}`, 400, "check HISA, with all its pockets"),
 		post("/v1/cash/accounts/check", `{"userId":1,"balances":[{"account":"hisa","amount":"1050"}]}`, 201, `"difference":"0.00"`),
 		post("/v1/cash/accounts/close", `{"userId":1,"account":"trip"}`, 409, "still holds $200.00"),
@@ -146,6 +150,7 @@ func TestPockets(t *testing.T) {
 		post("/v1/cash/transfers", `{"userId":1,"from":"trip","to":"hisa","amount":"200"}`, 201),
 		post("/v1/cash/accounts/close", `{"userId":1,"account":"trip"}`, 200, `"closedOn"`),
 		get("/v1/cash/accounts?userId=1", 200, `"name":"HISA","kind":"savings","balance":"1050.00","lastCheck"`),
+		post("/v1/cash/transfers", `{"userId":1,"from":"hisa","to":"chequing","amount":"50"}`, 201), // no pocket is left
 	)
 }
 

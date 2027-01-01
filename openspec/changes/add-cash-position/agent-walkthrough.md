@@ -85,6 +85,7 @@ voltr-finance costs postpone Trip --format text          # what it would do
 voltr-finance costs postpone Trip --yes                  # or --spread --yes
 ```
 
+- Once an account has pockets, every transaction, transfer and cost on it names a pocket. If the owner doesn't say which, for interest for example, ask.
 - Costs under 100 are only saved for with `--save-up`. `--save-from 2027-05` starts saving in May instead of now.
 - Without `--from-account` the money is held in chequing, and there is nothing to move.
 - "What is my chequing money for?": `chequingBreakdown` in `cash position`.

@@ -484,6 +484,8 @@ A warning leaves the figures in place. Those that a command can settle carry a
   rest, or `link --close` if nothing more is coming.
 - `pockets_hold_too_much`: more is assigned to pockets than their account holds.
   Costs count only on what the account has.
+- `pocket_not_chosen`: a cost is paid from an account that has pockets. Say which
+  pocket pays it.
 - `pocket_overdrawn`: more left a pocket than was in it. The rest of its account
   is short by that much.
 - `overdue_cost`, `pay_waiting`, `pay_may_have_landed`, `taken_as_in_opening`,
@@ -528,6 +530,11 @@ money goes in and out with `transfers`, from its own account or any other. The
 bank does not know pockets: `accounts check` compares the whole account, pockets
 included, and refuses a pocket. `balance` of the account includes them, and
 `notAssigned` is the rest. A pocket has to be empty before it can be closed.
+
+Once an account has an open pocket, whatever goes in or out has to name a pocket:
+transactions (interest too), transfers, and the account that pays a cost. Only
+transfers between the account and its own pockets may name the account, to assign
+what is in `notAssigned`. What was there before stays there until it is moved.
 
 ### transfers
 

@@ -129,10 +129,32 @@ func findAccount(ctx context.Context, repo Repository, userID int64, ref Ref) (A
 // payingAccount finds an account that can still pay something.
 func payingAccount(ctx context.Context, repo Repository, userID int64, ref Ref) (Account, error) {
 	account, err := findAccount(ctx, repo, userID, ref)
-	if err == nil && account.ClosedOn != "" {
-		err = apperrors.Validation(account.Name + " is closed")
+	if err != nil {
+		return account, err
 	}
-	return account, err
+	if account.ClosedOn != "" {
+		return account, apperrors.Validation(account.Name + " is closed")
+	}
+	accounts, err := repo.ListAccounts(ctx, userID)
+	if err != nil {
+		return account, err
+	}
+	return account, pocketNeeded(account, accounts)
+}
+
+// pocketNeeded refuses an account that has open pockets: what goes in or out of
+// it has to name one of them, so that the pockets stay true.
+func pocketNeeded(account Account, accounts []Account) error {
+	var names []string
+	for _, a := range accounts {
+		if a.ClosedOn == "" && a.ParentID != nil && *a.ParentID == account.ID {
+			names = append(names, a.Name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return apperrors.Validation(account.Name + " has pockets, so say which one: " + strings.Join(names, ", "))
 }
 
 // AccountInput is a new account. An investment has no opening balance: its
@@ -535,8 +557,9 @@ func (s *Service) ListReadings(ctx context.Context, userID int64, ref Ref) (Acco
 
 // CheckTransaction says whether a transaction may be written: spending after the
 // last of the author's accounts was opened has to name one, and nothing on an account may
-// come before its opening. unchanged is the account it already names, which may
-// have been closed since.
+// come before its opening. An account with pockets needs one of them named.
+// unchanged is the account it already names, which may have been closed or given
+// pockets since.
 func (s *Service) CheckTransaction(ctx context.Context, authorID int64, accountID *int64, at time.Time, unchanged *int64) error {
 	accounts, err := s.repo.ListAccounts(ctx, authorID)
 	if err != nil {
@@ -560,7 +583,9 @@ func (s *Service) CheckTransaction(ctx context.Context, authorID int64, accountI
 		last := Date("")
 		for _, a := range accounts {
 			if r := opened(a.ID); r != nil && a.ClosedOn == "" && a.Kind != Investment {
-				names = append(names, a.Name)
+				if pocketNeeded(a, accounts) == nil {
+					names = append(names, a.Name)
+				}
 				if a.spends() {
 					last = max(last, DateOf(r.AsOf))
 				}
@@ -580,6 +605,11 @@ func (s *Service) CheckTransaction(ctx context.Context, authorID int64, accountI
 	account := accounts[i]
 	if sameID(accountID, unchanged) && account.ClosedOn != "" {
 		return nil
+	}
+	if !sameID(accountID, unchanged) {
+		if err := pocketNeeded(account, accounts); err != nil {
+			return err
+		}
 	}
 	return onAccount(account, opened(account.ID), day, exact)
 }
@@ -653,6 +683,7 @@ func (s *Service) transfer(ctx context.Context, repo Repository, userID int64, i
 		return Transfer{}, err
 	}
 	out := Transfer{AmountCents: input.AmountCents, At: at, Notes: strings.TrimSpace(input.Notes)}
+	var sides []Account
 	for _, side := range []struct {
 		ref Ref
 		id  *int64
@@ -662,6 +693,7 @@ func (s *Service) transfer(ctx context.Context, repo Repository, userID int64, i
 			return Transfer{}, err
 		}
 		*side.id = account.ID
+		sides = append(sides, account)
 		if account.Kind == Investment && account.ClosedOn == "" {
 			continue
 		}
@@ -681,6 +713,19 @@ func (s *Service) transfer(ctx context.Context, repo Repository, userID int64, i
 	}
 	if out.FromAccountID == out.ToAccountID {
 		return Transfer{}, apperrors.Validation("a transfer needs two different accounts")
+	}
+	accounts, err := repo.ListAccounts(ctx, userID)
+	if err != nil {
+		return Transfer{}, err
+	}
+	for i, account := range sides {
+		// Between an account and its own pocket is how money gets assigned.
+		if other := sides[1-i]; other.ParentID != nil && *other.ParentID == account.ID {
+			continue
+		}
+		if err := pocketNeeded(account, accounts); err != nil {
+			return Transfer{}, err
+		}
 	}
 	return repo.InsertTransfer(ctx, userID, out)
 }

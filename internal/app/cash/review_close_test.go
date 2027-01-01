@@ -104,3 +104,35 @@ func TestAClosedAccountPaysNoNewCost(t *testing.T) {
 		}
 	}
 }
+
+type withPocket struct{ twoCards }
+
+func (withPocket) ListAccounts(ctx context.Context, userID int64) ([]appcash.Account, error) {
+	parent := int64(3)
+	accounts, err := twoCards{}.ListAccounts(ctx, userID)
+	return append(accounts, appcash.Account{ID: 4, Name: "trip", Kind: appcash.Pocket, ParentID: &parent}), err
+}
+
+func (withPocket) ListReadings(ctx context.Context, userID int64) ([]appcash.Reading, error) {
+	readings, err := twoCards{}.ListReadings(ctx, userID)
+	return append(readings, appcash.Reading{AccountID: 4, Kind: appcash.Opening, AsOf: appcash.Noon("2026-12-20")}), err
+}
+
+func TestATransactionNamesAPocketWhereThereAreAny(t *testing.T) {
+	service, pot, trip := appcash.NewService(withPocket{}, time.Now), int64(3), int64(4)
+	check := func(account, unchanged *int64) error {
+		return service.CheckTransaction(context.Background(), 1, account, appcash.Noon("2026-12-22"), unchanged)
+	}
+	if err := check(&pot, nil); err == nil || !strings.Contains(err.Error(), "pot has pockets, so say which one: trip") {
+		t.Fatalf("%v", err)
+	}
+	if err := check(&trip, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(&pot, &pot); err != nil { // logged there before it had any
+		t.Fatal(err)
+	}
+	if err := check(nil, nil); err == nil || strings.Contains(err.Error(), "pot") {
+		t.Fatalf("%v", err)
+	}
+}
