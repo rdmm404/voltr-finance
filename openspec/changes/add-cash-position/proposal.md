@@ -121,6 +121,6 @@ The first migration also changes existing data: transactions stored at exactly m
 - A bill paid in the month after its budget month and not recognised makes unbudgeted cash too high by its amount until it is linked. Free to spend isn't affected, and the answer asks.
 - A household transaction that pays another member's bill counts in that bill's budget month only when it is linked.
 - Take-home assumes the salary was paid since January when it works out CPP and EI, so for a job that started mid-year they stop too early. The tax rules cover 2026 and 2027, and later years use 2027's.
-- Money put in the pocket of a one-off cost that's already paid, but not linked, can make the lowest point too high by that amount. The answer says that the cost is overdue, and linking the payment settles it.
+- Money put in the pocket of a cost that's already paid, but not linked, can make the lowest point too high by that amount. The answer says that the cost is overdue or that a charge may have paid it, and linking the payment settles it.
 - When a cost saved for in savings was paid from chequing or a card, the transfer back is suggested for about two months.
 - Amounts on transactions are still stored as `real` and rounded to the cent when read.

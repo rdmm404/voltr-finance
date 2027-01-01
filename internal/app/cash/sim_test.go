@@ -365,13 +365,13 @@ func explained(s simtest.Scenario) string {
 		if n.Code == cash.CodeDifference && p.Limit.By == cash.LowestPoint {
 			later += max(n.AmountCents, -n.AmountCents)
 		}
-		// Money put in the pocket of a one-off after it was paid is taken to be for
-		// it, while nobody has linked the payment.
-		if n.Code == cash.CodeOverdueCost && p.Limit.By == cash.LowestPoint {
+		// Money put in a cost's pocket after it was paid is taken to be for the date
+		// that was paid, while nobody has linked the payment.
+		if (n.Code == cash.CodeOverdueCost || n.Code == cash.CodeMayBePaid) && p.Limit.By == cash.LowestPoint {
 			paid := false
 			for _, e := range s.Happened() {
 				if int64(e.Cost) == n.PlannedCostID {
-					paid = paid || (e.Kind == simtest.CostPaid && e.Rec.Unmarked)
+					paid = paid || (e.Kind == simtest.CostPaid && (e.Rec.Unmarked || e.Rec.Unnamed))
 					if paid && e.Kind == simtest.PocketMove {
 						later += max(e.Cents, 0)
 					}
