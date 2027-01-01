@@ -180,10 +180,13 @@ func (r *Repository) load(ctx context.Context, userID int64, householdIDs []int6
 	if err != nil {
 		return snapshot, err
 	}
+	ids := make([]int64, 0, len(rows))
 	for _, row := range rows {
 		snapshot.Transactions = append(snapshot.Transactions, transactionFrom(row))
+		ids = append(ids, row.ID)
 	}
-	return snapshot, nil
+	snapshot.PaidElsewhere, err = r.queries().ListPaidElsewhere(ctx, sqlc.ListPaidElsewhereParams{Ids: ids, UserID: userID})
+	return snapshot, mapError(err)
 }
 
 func (r *Repository) budgets(ctx context.Context, userID int64, householdIDs []int64, today appcash.Date) ([]appcash.Budget, error) {
@@ -595,7 +598,7 @@ func (r *Repository) UpdatePlannedCost(ctx context.Context, userID int64, c appc
 		ID: c.ID, UserID: userID, Name: c.Name, Kind: string(c.Kind), Amount: postgres.Numeric(&c.AmountCents), Varies: c.Varies, FirstDueOn: postgres.Date(c.FirstDueOn),
 		EveryCount: count, EveryUnit: unit, SaveUp: c.SaveUp, EndsOn: postgres.Date(c.EndsOn), CategoryID: c.CategoryID, HouseholdID: c.HouseholdID,
 		PaidFromAccountID: c.PaidFromAccountID, BudgetMonthOffset: int16(c.BudgetMonthOffset),
-		SaveFrom: postgres.Date(c.Saving.From), SaveBase: postgres.Numeric(base),
+		SaveDueOn: postgres.Date(c.Saving.For), SaveFrom: postgres.Date(c.Saving.From), SaveBase: postgres.Numeric(base),
 		SavePausedFrom: postgres.Date(c.Saving.PausedFrom), SavePausedUntil: postgres.Date(c.Saving.PausedUntil),
 		Notes: c.Notes,
 	}))

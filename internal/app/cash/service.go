@@ -126,6 +126,15 @@ func findAccount(ctx context.Context, repo Repository, userID int64, ref Ref) (A
 	return Account{}, notFound("account")
 }
 
+// payingAccount finds an account that can still pay something.
+func payingAccount(ctx context.Context, repo Repository, userID int64, ref Ref) (Account, error) {
+	account, err := findAccount(ctx, repo, userID, ref)
+	if err == nil && account.ClosedOn != "" {
+		err = apperrors.Validation(account.Name + " is closed")
+	}
+	return account, err
+}
+
 // AccountInput is a new account. An investment has no opening balance: its
 // amount is its first value.
 type AccountInput struct {
@@ -260,6 +269,22 @@ func (s *Service) settled(ctx context.Context, repo Repository, userID int64) (S
 	return snapshot, err
 }
 
+// shared loads a user's records with those of the households their costs are in,
+// where someone else may have paid them.
+func (s *Service) shared(ctx context.Context, repo Repository, userID int64) (Snapshot, error) {
+	costs, err := repo.ListPlannedCosts(ctx, userID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	var households []int64
+	for _, cost := range costs {
+		if cost.HouseholdID != nil && !slices.Contains(households, *cost.HouseholdID) {
+			households = append(households, *cost.HouseholdID)
+		}
+	}
+	return repo.Load(ctx, userID, households, s.now())
+}
+
 // Accounts are the open accounts with their balances, last checks and
 // differences.
 func (s *Service) Accounts(ctx context.Context, userID int64) ([]AccountState, error) {
@@ -281,10 +306,11 @@ func (s *Service) CloseAccount(ctx context.Context, userID int64, ref Ref, on Da
 		if err != nil {
 			return err
 		}
-		snapshot, err := s.settled(ctx, repo, userID)
+		snapshot, err := s.shared(ctx, repo, userID)
 		if err != nil {
 			return err
 		}
+		Settle(&snapshot, s.now())
 		for _, a := range snapshot.Accounts {
 			if a.ID != account.ID || a.Balance == nil {
 				continue
@@ -1234,7 +1260,7 @@ func (s *Service) AddPlannedCost(ctx context.Context, userID int64, input Planne
 			return err
 		}
 		if input.PaidFrom != nil {
-			account, err := findAccount(ctx, repo, userID, *input.PaidFrom)
+			account, err := payingAccount(ctx, repo, userID, *input.PaidFrom)
 			if err != nil {
 				return err
 			}
@@ -1357,7 +1383,7 @@ func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, ed
 		if edit.PaidFrom.Present() {
 			cost.PaidFromAccountID = nil
 			if ref := edit.PaidFrom.Value(); ref != nil {
-				account, err := findAccount(ctx, repo, userID, *ref)
+				account, err := payingAccount(ctx, repo, userID, *ref)
 				if err != nil {
 					return err
 				}
@@ -1396,7 +1422,7 @@ func (s *Service) reprice(ctx context.Context, repo Repository, userID int64, co
 		return apperrors.Validation("past months keep the price they had: start the new one this month or later")
 	}
 	if from == "" {
-		snapshot, err := repo.Load(ctx, userID, nil, s.now())
+		snapshot, err := s.shared(ctx, repo, userID)
 		if err != nil {
 			return err
 		}
@@ -1648,18 +1674,7 @@ func (s *Service) Dues(ctx context.Context, userID int64, ref *Ref, to Date) ([]
 // dues matches a user's transactions with their costs up to a day, and returns
 // the due dates of the ones given, or of all.
 func (s *Service) dues(ctx context.Context, repo Repository, userID int64, of []PlannedCost, to Date) ([]CostItem, error) {
-	costs, err := repo.ListPlannedCosts(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	// Someone else in a household may have paid its costs.
-	var households []int64
-	for _, cost := range costs {
-		if cost.HouseholdID != nil && !slices.Contains(households, *cost.HouseholdID) {
-			households = append(households, *cost.HouseholdID)
-		}
-	}
-	snapshot, err := repo.Load(ctx, userID, households, s.now())
+	snapshot, err := s.shared(ctx, repo, userID)
 	if err != nil {
 		return nil, err
 	}

@@ -1769,7 +1769,7 @@ VALUES ($1::BIGINT, $2::VARCHAR, $3::VARCHAR, $4::NUMERIC,
     $9::BOOLEAN, $10::DATE, $11::BIGINT,
     $12::BIGINT, $13::BIGINT,
     $14::SMALLINT, $15::TEXT)
-RETURNING id, user_id, name, kind, amount, varies, first_due_on, every_count, every_unit, save_up, save_from, save_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at
+RETURNING id, user_id, name, kind, amount, varies, first_due_on, every_count, every_unit, save_up, save_due_on, save_from, save_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at
 `
 
 type InsertPlannedCostParams struct {
@@ -1820,6 +1820,7 @@ func (q *Queries) InsertPlannedCost(ctx context.Context, arg InsertPlannedCostPa
 		&i.EveryCount,
 		&i.EveryUnit,
 		&i.SaveUp,
+		&i.SaveDueOn,
 		&i.SaveFrom,
 		&i.SaveBase,
 		&i.SavePausedFrom,
@@ -2702,6 +2703,36 @@ func (q *Queries) ListOwnTransactions(ctx context.Context, arg ListOwnTransactio
 	return items, nil
 }
 
+const listPaidElsewhere = `-- name: ListPaidElsewhere :many
+SELECT p.transaction_id FROM planned_cost_payment p JOIN planned_cost c ON c.id = p.planned_cost_id
+WHERE p.transaction_id = ANY($1::BIGINT[]) AND c.user_id <> $2::BIGINT
+`
+
+type ListPaidElsewhereParams struct {
+	Ids    []int64 `json:"ids"`
+	UserID int64   `json:"userId"`
+}
+
+func (q *Queries) ListPaidElsewhere(ctx context.Context, arg ListPaidElsewhereParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, listPaidElsewhere, arg.Ids, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var transaction_id int64
+		if err := rows.Scan(&transaction_id); err != nil {
+			return nil, err
+		}
+		items = append(items, transaction_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPayDeductions = `-- name: ListPayDeductions :many
 SELECT d.income_source_id, d.name, d.per_pay, d.note, d.created_at, d.updated_at FROM pay_deduction d
 JOIN income_source s ON s.id = d.income_source_id
@@ -2840,7 +2871,7 @@ func (q *Queries) ListPlannedCostPrices(ctx context.Context, ids []int64) ([]Pla
 }
 
 const listPlannedCosts = `-- name: ListPlannedCosts :many
-SELECT id, user_id, name, kind, amount, varies, first_due_on, every_count, every_unit, save_up, save_from, save_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost WHERE user_id = $1::BIGINT ORDER BY id
+SELECT id, user_id, name, kind, amount, varies, first_due_on, every_count, every_unit, save_up, save_due_on, save_from, save_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost WHERE user_id = $1::BIGINT ORDER BY id
 `
 
 func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]PlannedCost, error) {
@@ -2863,6 +2894,7 @@ func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]Planned
 			&i.EveryCount,
 			&i.EveryUnit,
 			&i.SaveUp,
+			&i.SaveDueOn,
 			&i.SaveFrom,
 			&i.SaveBase,
 			&i.SavePausedFrom,
@@ -2887,7 +2919,7 @@ func (q *Queries) ListPlannedCosts(ctx context.Context, userID int64) ([]Planned
 }
 
 const listRepeatingCosts = `-- name: ListRepeatingCosts :many
-SELECT id, user_id, name, kind, amount, varies, first_due_on, every_count, every_unit, save_up, save_from, save_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost
+SELECT id, user_id, name, kind, amount, varies, first_due_on, every_count, every_unit, save_up, save_due_on, save_from, save_base, save_paused_from, save_paused_until, ends_on, category_id, household_id, paid_from_account_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost
 WHERE every_count IS NOT NULL AND category_id IS NOT NULL
   AND (household_id = $1::BIGINT
        OR (household_id IS NULL AND user_id = $2::BIGINT))
@@ -2920,6 +2952,7 @@ func (q *Queries) ListRepeatingCosts(ctx context.Context, arg ListRepeatingCosts
 			&i.EveryCount,
 			&i.EveryUnit,
 			&i.SaveUp,
+			&i.SaveDueOn,
 			&i.SaveFrom,
 			&i.SaveBase,
 			&i.SavePausedFrom,
@@ -3938,11 +3971,11 @@ SET name = $1::VARCHAR, kind = $2::VARCHAR, amount = $3::NUMERIC,
     save_up = $8::BOOLEAN, ends_on = $9::DATE,
     category_id = $10::BIGINT, household_id = $11::BIGINT,
     paid_from_account_id = $12::BIGINT,
-    save_from = $13::DATE, save_base = $14::NUMERIC,
-    save_paused_from = $15::DATE, save_paused_until = $16::DATE,
-    budget_month_offset = $17::SMALLINT,
-    notes = $18::TEXT, updated_at = CURRENT_TIMESTAMP
-WHERE id = $19::BIGINT AND user_id = $20::BIGINT
+    save_due_on = $13::DATE, save_from = $14::DATE, save_base = $15::NUMERIC,
+    save_paused_from = $16::DATE, save_paused_until = $17::DATE,
+    budget_month_offset = $18::SMALLINT,
+    notes = $19::TEXT, updated_at = CURRENT_TIMESTAMP
+WHERE id = $20::BIGINT AND user_id = $21::BIGINT
 `
 
 type UpdatePlannedCostParams struct {
@@ -3958,6 +3991,7 @@ type UpdatePlannedCostParams struct {
 	CategoryID        *int64         `json:"categoryId"`
 	HouseholdID       *int64         `json:"householdId"`
 	PaidFromAccountID *int64         `json:"paidFromAccountId"`
+	SaveDueOn         pgtype.Date    `json:"saveDueOn"`
 	SaveFrom          pgtype.Date    `json:"saveFrom"`
 	SaveBase          pgtype.Numeric `json:"saveBase"`
 	SavePausedFrom    pgtype.Date    `json:"savePausedFrom"`
@@ -3982,6 +4016,7 @@ func (q *Queries) UpdatePlannedCost(ctx context.Context, arg UpdatePlannedCostPa
 		arg.CategoryID,
 		arg.HouseholdID,
 		arg.PaidFromAccountID,
+		arg.SaveDueOn,
 		arg.SaveFrom,
 		arg.SaveBase,
 		arg.SavePausedFrom,

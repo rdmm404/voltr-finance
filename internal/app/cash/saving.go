@@ -23,16 +23,15 @@ func monthsBetween(from, to Date) int {
 // putBy is what should be put by in a month for a cost due on a day. From start,
 // each month before the one it is due in adds an equal share, so the whole is
 // there the month before.
-func (cost PlannedCost) putBy(month, start, on Date, cents int64) int64 {
+func (saving Saving) putBy(month, start, on Date, cents int64) int64 {
 	if monthsBetween(month, on) <= 1 {
 		return cents // the last month cannot wait
 	}
-	saving := cost.Saving
-	if saving.PausedFrom >= start && month >= saving.PausedFrom && month < saving.PausedUntil {
+	if saving.PausedFrom != "" && month >= saving.PausedFrom && month < saving.PausedUntil {
 		month = saving.PausedFrom.AddMonths(-1)
 	}
 	var base int64
-	if saving.From >= start {
+	if saving.From != "" {
 		start, base = saving.From, min(saving.BaseCents, cents)
 	}
 	months := monthsBetween(start, on)
@@ -41,6 +40,14 @@ func (cost PlannedCost) putBy(month, start, on Date, cents int64) int64 {
 		return base
 	}
 	return base + (cents-base)*int64(done)/int64(months)
+}
+
+// savingFor is how saving for a due date was changed, if it was.
+func (cost PlannedCost) savingFor(dueOn Date) Saving {
+	if cost.Saving.For != dueOn {
+		return Saving{}
+	}
+	return cost.Saving
 }
 
 // saveStart is the month saving for a due date begins: the one the last was due
@@ -83,20 +90,20 @@ func (c *calculation) putAside(month, full Date) []SavedBill {
 				bill.AccountID = &payer.ID
 			}
 			if !away || p.on > full {
-				start := cost.saveStart(p.on)
+				start, saving := cost.saveStart(p.on), cost.savingFor(p.dueOn)
 				if !saves || p.on < max(c.today, month) || monthsBetween(start, p.on) <= 0 || month < start {
 					continue
 				}
 				bill.Counted = !away && p.on <= c.horizon
-				bill.TargetCents = max(0, cost.putBy(month, start, p.on, p.cents)-p.paid)
+				bill.TargetCents = max(0, saving.putBy(month, start, p.on, p.cents)-p.paid)
 				if month == c.today.MonthStart() {
 					bill.inBudget = p.covered
 				}
-				switch saving := cost.Saving; {
+				switch {
 				case monthsBetween(month, p.on) <= 1:
-				case saving.PausedFrom >= start && month < saving.PausedUntil:
+				case saving.PausedFrom != "" && month < saving.PausedUntil:
 					bill.PausedUntil = saving.PausedUntil
-				case saving.From >= start && month < saving.From:
+				case saving.From != "" && month < saving.From:
 					bill.PausedUntil = saving.From
 				}
 			}
@@ -118,12 +125,12 @@ func (c *calculation) fill(bills []SavedBill) {
 	total := map[int64]int64{} // with its pockets
 	for i := range bills {
 		b := &bills[i]
-		if b.TargetCents == 0 {
-			continue
-		}
 		if b.AccountID == nil {
 			b.SavedCents = b.TargetCents
 			b.inBudget = min(b.inBudget, b.SavedCents)
+			continue
+		}
+		if b.TargetCents == 0 {
 			continue
 		}
 		_, bank := c.holder(b.AccountID)
@@ -137,7 +144,8 @@ func (c *calculation) fill(bills []SavedBill) {
 		b.AwayCents = max(0, min(own, all, b.TargetCents))
 		// What moves there fills a hole first.
 		b.SavedCents = b.TargetCents - b.AwayCents - min(own, all, 0)
-		there[*b.AccountID], total[bank.ID] = max(own, 0)-b.AwayCents, max(all, 0)-b.AwayCents
+		// What moves there is in both, so the next bill does not fill the same hole.
+		there[*b.AccountID], total[bank.ID] = own+b.SavedCents-b.TargetCents, all+b.SavedCents-b.TargetCents
 	}
 }
 
@@ -194,6 +202,18 @@ const repayMonths = 2
 func (c *calculation) transfers() {
 	chequing := c.chequing()
 	spare := c.spare()
+	// What the bank has beyond what the costs need, whatever the pockets add up to.
+	unclaimed := map[int64]int64{}
+	for _, a := range c.p.Accounts {
+		if a.Balance != nil {
+			unclaimed[a.ID] = a.Balance.AmountCents
+		}
+	}
+	for _, bill := range c.p.SavedForBills {
+		if _, bank := c.holder(bill.AccountID); bank != nil {
+			unclaimed[bank.ID] -= bill.AwayCents
+		}
+	}
 	for _, a := range c.p.Accounts {
 		if a.spends() || a.Balance == nil {
 			continue
@@ -213,9 +233,12 @@ func (c *calculation) transfers() {
 			spare -= cents
 			c.p.Transfers = append(c.p.Transfers, SuggestedTransfer{FromAccountID: chequing.ID, From: chequing.Name, ToAccountID: a.ID, To: a.Name, AmountCents: cents, Costs: names})
 		}
-		if owed, names := c.owedBy(a); min(owed, a.unassigned()-taken) > 0 {
+		_, bank := c.holder(&a.ID)
+		owed, names := c.owedBy(a)
+		if cents := min(owed, a.unassigned()-taken, unclaimed[bank.ID]); cents > 0 {
+			unclaimed[bank.ID] -= cents
 			c.p.Transfers = append(c.p.Transfers, SuggestedTransfer{FromAccountID: a.ID, From: a.Name, ToAccountID: chequing.ID, To: chequing.Name,
-				AmountCents: min(owed, a.unassigned()-taken), Costs: names, Back: true})
+				AmountCents: cents, Costs: names, Back: true})
 		}
 	}
 }
@@ -254,11 +277,11 @@ func (c *calculation) spare() int64 {
 			next = pay.Date
 		}
 	}
-	// A pay due today is in today's balance already, landed or not.
+	// A pay due today is in the balance already. Until it has landed it is not
+	// there to move.
 	var landing int64
 	for _, pay := range c.p.Pays {
 		if pay.State == PayComing && pay.Date == c.today && !pay.Waiting {
-			next = c.today.AddDays(1)
 			landing += pay.AmountCents
 		}
 	}
@@ -267,11 +290,14 @@ func (c *calculation) spare() int64 {
 		if next != "" && day.Date >= next {
 			break
 		}
-		left := day.BalanceCents - landing - c.p.Totals.CushionCents
+		left := day.BalanceCents - c.p.Totals.CushionCents
 		for _, bill := range c.p.SavedForBills {
 			if bill.AccountID == nil {
 				left -= bill.heldOn(day.Date)
 			}
+		}
+		if i == 0 {
+			left -= landing
 		}
 		if i == 0 || left < least {
 			least = left

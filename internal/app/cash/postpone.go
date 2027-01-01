@@ -64,13 +64,13 @@ func (s *Service) PostponeSaving(ctx context.Context, userID int64, householdIDs
 		switch {
 		case !before.in.Settings.Saves(cost):
 			return apperrors.Validation("no money is put by for " + cost.Name + " ahead of time, so there is nothing to postpone")
-		case change.Undo && cost.Saving == (Saving{}):
+		case change.Undo && cost.savingFor(due.dueOn) == (Saving{}):
 			return apperrors.Validation("saving for " + cost.Name + " was not postponed")
 		case !change.Undo && monthsBetween(month, on) <= 1:
 			return apperrors.Validation(cost.Name + " is due " + string(on) + ": this is the last month to put money by for it, so it cannot wait")
 		}
 		out = Postponed{DueOn: on, Next: month.AddMonths(1)}
-		cost.Saving = postponed(cost, month, start, on, due.cents, change)
+		cost.Saving = postponed(cost.savingFor(due.dueOn), month, start, due, change)
 		out.Cost = cost
 		out.Before = before.side(cost.ID, on)
 
@@ -93,21 +93,19 @@ func (s *Service) PostponeSaving(ctx context.Context, userID int64, householdIDs
 }
 
 // postponed is the saving plan of a cost after a change made in a month.
-func postponed(cost PlannedCost, month, start, on Date, cents int64, change Postpone) Saving {
-	saving, next := cost.Saving, month.AddMonths(1)
+func postponed(saving Saving, month, start Date, due pending, change Postpone) Saving {
+	next := month.AddMonths(1)
 	switch {
 	case change.Undo:
 		return Saving{}
 	case change.Spread:
-		return Saving{From: next, BaseCents: cost.putBy(month.AddMonths(-1), start, on, cents)}
-	case saving.PausedFrom >= start && saving.PausedUntil >= month && saving.PausedFrom <= month:
+		return Saving{For: due.dueOn, From: next, BaseCents: saving.putBy(month.AddMonths(-1), start, due.on, due.cents)}
+	case saving.PausedFrom != "" && saving.PausedUntil >= month && saving.PausedFrom <= month:
 		saving.PausedUntil = next // another month of the same wait
 	default:
 		saving.PausedFrom, saving.PausedUntil = month, next
 	}
-	if saving.From < start {
-		saving.From, saving.BaseCents = "", 0
-	}
+	saving.For = due.dueOn
 	return saving
 }
 
@@ -150,7 +148,7 @@ func (c *calculation) leftNextMonth() *int64 {
 	}
 	lines := c.linesOf(month)
 	for _, l := range lines {
-		left -= l.AllocationCents
+		left -= l.AllocationCents - c.fromSavings(month, l)
 	}
 	for _, cost := range c.in.Costs {
 		if payer := c.account(cost.PaidFromAccountID); payer != nil && !payer.spends() {

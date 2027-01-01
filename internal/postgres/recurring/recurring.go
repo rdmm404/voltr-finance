@@ -50,7 +50,7 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 			BudgetMonthOffset: int(row.BudgetMonthOffset), Notes: row.Notes,
 			CreatedOn: cash.DateOf(row.CreatedAt.Time),
 			Saving: cash.Saving{
-				From: postgres.Day(row.SaveFrom), PausedFrom: postgres.Day(row.SavePausedFrom), PausedUntil: postgres.Day(row.SavePausedUntil),
+				For: postgres.Day(row.SaveDueOn), From: postgres.Day(row.SaveFrom), PausedFrom: postgres.Day(row.SavePausedFrom), PausedUntil: postgres.Day(row.SavePausedUntil),
 			},
 		}
 		if base := m.Optional(row.SaveBase); base != nil {

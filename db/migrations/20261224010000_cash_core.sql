@@ -182,6 +182,7 @@ CREATE TABLE planned_cost (
     every_unit VARCHAR CHECK (every_unit IN ('week', 'month', 'year')),
     save_up BOOLEAN, -- put money by for it ahead of time; NULL does for a one-off and follows cash_settings for the rest
     -- What was postponed of that. All are the first of a month.
+    save_due_on DATE, -- the due date that what follows is for
     save_from DATE CHECK (EXTRACT(DAY FROM save_from) = 1), -- save_base is put by until then, the rest evenly from then on
     save_base NUMERIC(12, 2) CHECK (save_base >= 0),
     save_paused_from DATE CHECK (EXTRACT(DAY FROM save_paused_from) = 1), -- nothing more is put by from here
@@ -199,6 +200,7 @@ CREATE TABLE planned_cost (
     CHECK ((kind = 'one_off') = (every_count IS NULL)),
     CHECK ((every_count IS NULL) = (every_unit IS NULL)),
     CHECK ((save_from IS NULL) = (save_base IS NULL)),
+    CHECK ((save_due_on IS NULL) = (save_from IS NULL AND save_paused_from IS NULL)),
     CHECK ((save_paused_from IS NULL) = (save_paused_until IS NULL) AND save_paused_from < save_paused_until)
 );
 CREATE UNIQUE INDEX idx_planned_cost_open_name ON planned_cost(user_id, lower(name)) WHERE ends_on IS NULL;

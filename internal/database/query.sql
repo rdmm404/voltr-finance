@@ -783,6 +783,10 @@ WHERE deleted_at IS NULL
     OR (author_id = sqlc.arg(user_id)::BIGINT AND account_id IS NOT NULL))
 ORDER BY transaction_date, id;
 
+-- name: ListPaidElsewhere :many
+SELECT p.transaction_id FROM planned_cost_payment p JOIN planned_cost c ON c.id = p.planned_cost_id
+WHERE p.transaction_id = ANY(sqlc.arg(ids)::BIGINT[]) AND c.user_id <> sqlc.arg(user_id)::BIGINT;
+
 -- name: ListOwnTransactions :many
 SELECT * FROM transaction
 WHERE deleted_at IS NULL AND author_id = sqlc.arg(user_id)::BIGINT AND transaction_date >= sqlc.arg(since)::TIMESTAMPTZ
@@ -945,7 +949,7 @@ SET name = sqlc.arg(name)::VARCHAR, kind = sqlc.arg(kind)::VARCHAR, amount = sql
     save_up = sqlc.narg(save_up)::BOOLEAN, ends_on = sqlc.narg(ends_on)::DATE,
     category_id = sqlc.narg(category_id)::BIGINT, household_id = sqlc.narg(household_id)::BIGINT,
     paid_from_account_id = sqlc.narg(paid_from_account_id)::BIGINT,
-    save_from = sqlc.narg(save_from)::DATE, save_base = sqlc.narg(save_base)::NUMERIC,
+    save_due_on = sqlc.narg(save_due_on)::DATE, save_from = sqlc.narg(save_from)::DATE, save_base = sqlc.narg(save_base)::NUMERIC,
     save_paused_from = sqlc.narg(save_paused_from)::DATE, save_paused_until = sqlc.narg(save_paused_until)::DATE,
     budget_month_offset = sqlc.arg(budget_month_offset)::SMALLINT,
     notes = sqlc.arg(notes)::TEXT, updated_at = CURRENT_TIMESTAMP

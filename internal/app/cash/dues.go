@@ -120,12 +120,8 @@ func (c *calculation) match() {
 			}
 		}
 	}
-	for _, cost := range c.in.SharedCosts {
-		for _, o := range cost.Occurrences {
-			for _, id := range o.Payments {
-				c.elsewhere[id] = true
-			}
-		}
+	for _, id := range c.in.PaidElsewhere {
+		c.elsewhere[id] = true
 	}
 	for _, d := range c.dues {
 		for i, t := range c.in.Transactions {

@@ -213,6 +213,16 @@ func (s Scenario) Truth() Figures {
 	var toSpend int64
 	for i, l := range s.Config.Lines {
 		left := l.Hand + s.BillsIn(l, month)
+		for _, c := range s.Config.Costs {
+			if !c.Repeats() || c.Category != l.Category || c.PaidFrom != Savings {
+				continue
+			}
+			for _, due := range c.Dues(end) {
+				if c.BudgetMonth(due).Equal(month) && !c.skips(due) {
+					left -= c.Cents // savings pays it, not this month's money
+				}
+			}
+		}
 		for _, e := range s.Happened() {
 			counts := MonthStart(DayOf(e.At))
 			if e.Kind == CostPaid {

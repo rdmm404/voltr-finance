@@ -1,6 +1,7 @@
 package cash
 
 import (
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -171,7 +172,7 @@ func TestPostponing(t *testing.T) {
 		}
 	}
 	change := func(m Date, how Postpone) {
-		w.Costs[0].Saving = postponed(w.Costs[0], m, start, on, dollars(3000), how)
+		w.Costs[0].Saving = postponed(w.Costs[0].savingFor(on), m, start, pending{on: on, dueOn: on, cents: dollars(3000)}, how)
 	}
 	want("as planned", map[Date]int64{"2027-02-01": 900, "2027-03-01": 1200})
 	change(month, Postpone{})
@@ -187,11 +188,11 @@ func TestPostponing(t *testing.T) {
 }
 
 func TestPostponingABillEndsWithItsDueDate(t *testing.T) {
-	bill := PlannedCost{FirstDueOn: "2027-06-10", Every: &Every{1, Years}, CreatedOn: "2026-07-01", Saving: Saving{PausedFrom: "2027-02-01", PausedUntil: "2027-03-01"}}
+	bill := PlannedCost{FirstDueOn: "2027-06-10", Every: &Every{1, Years}, CreatedOn: "2026-07-01", Saving: Saving{For: "2027-06-10", PausedFrom: "2027-02-01", PausedUntil: "2027-03-01"}}
 	// The next year's saving starts in June, and February of next year is not
 	// the February that was postponed.
 	start := bill.saveStart("2028-06-10")
-	if got := bill.putBy("2028-02-01", start, "2028-06-10", dollars(1200)); start != "2027-06-01" || got != dollars(900) {
+	if got := bill.savingFor("2028-06-10").putBy("2028-02-01", start, "2028-06-10", dollars(1200)); start != "2027-06-01" || got != dollars(900) {
 		t.Fatalf("start %s, %d", start, got)
 	}
 }
@@ -208,11 +209,13 @@ func TestNextMonthsLeftoverSeesThePostponedShare(t *testing.T) {
 	if got := left(func(*world) {}); got != dollars(5000-3100-300) {
 		t.Fatalf("plan: %d", got)
 	}
-	if got := left(func(w *world) { w.Costs[0].Saving = Saving{PausedFrom: "2026-12-01", PausedUntil: "2027-01-01"} }); got != dollars(5000-3100-600) {
+	if got := left(func(w *world) {
+		w.Costs[0].Saving = Saving{For: "2027-10-15", PausedFrom: "2026-12-01", PausedUntil: "2027-01-01"}
+	}); got != dollars(5000-3100-600) {
 		t.Fatalf("postponed: %d", got)
 	}
 	// Spread over the nine months left, each has a little more.
-	if got := left(func(w *world) { w.Costs[0].Saving = Saving{From: "2027-01-01"} }); got != dollars(5000-3100)-dollars(3000)/9 {
+	if got := left(func(w *world) { w.Costs[0].Saving = Saving{For: "2027-10-15", From: "2027-01-01"} }); got != dollars(5000-3100)-dollars(3000)/9 {
 		t.Fatalf("spread: %d", got)
 	}
 	// What is due next month was saved for this month.
@@ -272,7 +275,7 @@ func TestSayingMoreIsComingKeepsSaving(t *testing.T) {
 
 func TestMovingAPostponedCostCloserSavesAllOfIt(t *testing.T) {
 	for name, saving := range map[string]Saving{
-		"waiting": {PausedFrom: "2026-12-01", PausedUntil: "2027-01-01"}, "spread": {From: "2027-01-01"},
+		"waiting": {For: "2027-03-15", PausedFrom: "2026-12-01", PausedUntil: "2027-01-01"}, "spread": {For: "2027-03-15", From: "2027-01-01"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := tripWorld()
@@ -400,7 +403,7 @@ func TestAPaymentOfSomeoneElsesBillIsNotMine(t *testing.T) {
 	w.on(chequingID).Description = "PHONE"
 	theirs := bill
 	theirs.ID, theirs.HouseholdID, theirs.Occurrences = 9, &h, []Occurrence{{DueOn: "2026-12-22", Status: Expected, Payments: []int64{id}}}
-	w.SharedCosts = []PlannedCost{theirs}
+	w.SharedCosts, w.PaidElsewhere = []PlannedCost{theirs}, []int64{id}
 	w.wantFree(t, 4790-200-200)
 }
 
@@ -425,5 +428,106 @@ func TestMoneyBackPaysNothing(t *testing.T) {
 	w.paid(0, "2026-12-22", id)
 	if free := w.free(t); free > 4790-200+20 {
 		t.Fatalf("free to spend is %d", free)
+	}
+}
+
+func TestADepositInABudgetFreesNothingWhenTheCostMoves(t *testing.T) {
+	w := tripWorld()
+	w.Budgets[1].Lines = append(w.Budgets[1].Lines, budgetLine(6, "Trip", 600, 77))
+	w.Costs[0].AmountCents, w.Costs[0].FirstDueOn, w.Costs[0].CategoryID = dollars(600), "2026-12-23", ptr(int64(77))
+	deposit := w.spend("2026-12-21", 300, 77, nil)
+	w.on(chequingID)
+	o := w.paid(0, "2026-12-23", deposit)
+	o.Status = Open
+	w.wantFree(t, 4790-600)
+	o.MovedTo = "2027-03-23"
+	w.wantFree(t, 4790-600)
+}
+
+func TestATransferLeavesEnoughForACardDueAfterTodaysPay(t *testing.T) {
+	w := tripWorld().inPocket(0)
+	w.opened("2026-12-20", 2500, 3000, 0)
+	w.account(cardAID).PaymentDay = 23
+	w.Settings.CushionCents = 0
+	w.Sources[0].AnchorOn, w.Sources[0].Paycheques, w.Sources[0].FixedNetCents = "2026-12-22", nil, ptr(dollars(1000))
+	w.Costs[0].AmountCents, w.Costs[0].FirstDueOn = dollars(2500), "2027-01-15"
+	// 500 once the pay is in and the card is paid, with 410 of budgets to spend.
+	if p := w.position("2026-12-22"); len(p.Transfers) != 1 || p.Transfers[0].AmountCents != dollars(500-410) {
+		t.Fatalf("%+v", p.Transfers)
+	}
+}
+
+func TestABudgetedBillThatSavingsPaysIsHeldOnce(t *testing.T) {
+	budgeted := func(savings int64) *world {
+		w := base()
+		w.open(savingsID, at("2026-12-20", 12), savings)
+		l := budgetLine(6, "Insurance", 500, 77)
+		l.RecurringCents = dollars(500)
+		w.Budgets[1].Lines = append(w.Budgets[1].Lines, l)
+		w.Costs = []PlannedCost{{ID: 1, Name: "Insurance", Kind: Bill, AmountCents: dollars(500), FirstDueOn: "2026-12-22", Every: &Every{1, Months}, CategoryID: ptr(int64(77)), PaidFromAccountID: ptr(savingsID)}}
+		return w
+	}
+	budgeted(9000).wantFree(t, 4790)
+	budgeted(0).wantFree(t, 4790-500)
+	for payer, want := range map[int64]int64{savingsID: 4790, chequingID: 4790 - 500, cardAID: 4790 - 500} {
+		w := budgeted(9000)
+		paid := w.spend("2026-12-22", 500, 77, nil)
+		w.on(payer)
+		w.paid(0, "2026-12-22", paid).Status = Paid
+		w.wantFree(t, want)
+	}
+}
+
+func TestAPostponementIsForOneDueDate(t *testing.T) {
+	w := tripWorld()
+	w.Costs[0].Saving = Saving{For: "2027-10-15", PausedFrom: "2026-12-01", PausedUntil: "2027-01-01"}
+	w.wantFree(t, 4790)
+	w.Costs[0].FirstDueOn = "2027-09-15" // another due date altogether
+	w.wantFree(t, 4790-333-1)
+}
+
+// Following a suggestion, whichever it is, never costs free to spend.
+func TestNoSuggestionLowersFreeToSpend(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 7))
+	var tried int
+	for i := range 5000 {
+		w := tripWorld().inPocket(0)
+		savings, pocket := savingsID, pocketID
+		w.Transfers = nil
+		w.open(savingsID, at("2026-12-20", 12), int64(r.IntN(50)-10)*100)
+		w.transfer("2026-12-21", savingsID, pocketID, int64(1+r.IntN(40))*100)
+		w.Settings.CushionCents = dollars(int64(r.IntN(4)) * 1000)
+		if r.IntN(3) == 0 {
+			w.spend("2026-12-21", int64(1+r.IntN(40))*100, shopping, nil)
+			w.on(pocketID)
+		}
+		w.Costs = nil
+		for id := range int64(1 + r.IntN(4)) {
+			due := Date("2026-12-22").AddDays(r.IntN(200))
+			cost := PlannedCost{ID: id + 1, Name: string(rune('A' + id)), Kind: OneOff, AmountCents: dollars(int64(1+r.IntN(30)) * 100), FirstDueOn: due, CreatedOn: "2026-12-05"}
+			cost.PaidFromAccountID = []*int64{nil, &savings, &pocket}[r.IntN(3)]
+			w.Costs = append(w.Costs, cost)
+			if r.IntN(3) == 0 {
+				paid := w.spend("2026-12-21", int64(1+r.IntN(20))*100, shopping, nil)
+				w.on([]int64{chequingID, cardAID, savingsID, pocketID}[r.IntN(4)])
+				w.paid(int(id), due, paid).Status = []OccurrenceStatus{Expected, Open, Paid}[r.IntN(3)]
+			}
+		}
+		before := w.position("2026-12-22")
+		if before.FreeCents == nil {
+			continue
+		}
+		for _, move := range before.Transfers {
+			tried++
+			transfers := slices.Clone(w.Transfers)
+			w.transfer("2026-12-22", move.FromAccountID, move.ToAccountID, move.AmountCents/100)
+			if after := w.position("2026-12-22"); *after.FreeCents < *before.FreeCents-100 {
+				t.Fatalf("case %d: %d to spend, then %d after %+v\ncosts %+v\nheld %+v\nthen %+v", i, *before.FreeCents, *after.FreeCents, move, w.Costs, before.SavedForBills, after.SavedForBills)
+			}
+			w.Transfers = transfers
+		}
+	}
+	if tried < 500 {
+		t.Fatalf("only %d suggestions tried", tried)
 	}
 }

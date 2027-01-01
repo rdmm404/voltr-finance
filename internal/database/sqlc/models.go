@@ -226,6 +226,7 @@ type PlannedCost struct {
 	EveryCount        *int32             `json:"everyCount"`
 	EveryUnit         *string            `json:"everyUnit"`
 	SaveUp            *bool              `json:"saveUp"`
+	SaveDueOn         pgtype.Date        `json:"saveDueOn"`
 	SaveFrom          pgtype.Date        `json:"saveFrom"`
 	SaveBase          pgtype.Numeric     `json:"saveBase"`
 	SavePausedFrom    pgtype.Date        `json:"savePausedFrom"`

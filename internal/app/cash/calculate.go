@@ -73,6 +73,7 @@ type line struct {
 	LineItem
 	categories []int64
 	covered    int64 // held for unpaid costs; still part of unspent
+	away       int64 // for bills that savings pays, so never spent from here
 }
 
 // movement is money expected to leave or reach an account.
@@ -295,6 +296,7 @@ func (c *calculation) budgetLines() {
 					item.SpentCents += t.AmountCents
 				}
 			}
+			item.away = c.fromSavings(month, item)
 			c.lines = append(c.lines, item)
 		}
 		for _, t := range c.in.Transactions {
@@ -333,6 +335,33 @@ func (c *calculation) ownedBy(t Transaction, household *int64) bool {
 	return sameID(t.HouseholdID, household) && (household != nil || t.AuthorID == c.in.UserID)
 }
 
+// fromSavings is the part of a month's line for bills that a savings account or
+// pocket pays. That money is there, or held until it is.
+func (c *calculation) fromSavings(month Date, l *line) int64 {
+	var total int64
+	for _, cost := range c.in.Costs {
+		payer := c.account(cost.PaidFromAccountID)
+		if !cost.Repeats() || payer == nil || payer.spends() || cost.CategoryID == nil || !sameID(cost.HouseholdID, l.HouseholdID) || !slices.Contains(l.categories, *cost.CategoryID) {
+			continue
+		}
+		for _, o := range occurrences(cost, month.MonthEnd()) {
+			if o.Status == Skipped || o.DueOn.AddMonths(cost.BudgetMonthOffset) != month {
+				continue
+			}
+			cents := amountOf(cost, o)
+			if d := c.dueOn(cost, o.DueOn); d != nil {
+				for _, t := range d.payments {
+					if c.ownedBy(*t, l.HouseholdID) {
+						cents -= t.AmountCents // paid from elsewhere, it used the line
+					}
+				}
+			}
+			total += max(cents, 0)
+		}
+	}
+	return min(total, l.RecurringCents)
+}
+
 func (c *calculation) lineFor(household, category *int64) *line {
 	for _, l := range c.lines {
 		if sameID(l.HouseholdID, household) && slices.Contains(l.categories, *category) {
@@ -343,7 +372,7 @@ func (c *calculation) lineFor(household, category *int64) *line {
 }
 
 func (l *line) room() int64 {
-	return max(l.AllocationCents-l.SpentCents-l.covered, 0)
+	return max(l.AllocationCents-l.away-l.SpentCents-l.covered, 0)
 }
 
 // ---- pay ----
@@ -465,7 +494,7 @@ func (c *calculation) looksLanded(item PayItem) bool {
 func (c *calculation) results() {
 	var unspent int64
 	for _, l := range c.lines {
-		l.UnspentCents = max(l.AllocationCents-l.SpentCents, 0)
+		l.UnspentCents = max(l.AllocationCents-l.away-l.SpentCents, 0)
 		unspent += l.UnspentCents
 		c.p.BudgetLines = append(c.p.BudgetLines, l.LineItem)
 	}

@@ -2,10 +2,12 @@ package cash_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	appcash "rdmm404/voltr-finance/internal/app/cash"
+	"rdmm404/voltr-finance/internal/app/patch"
 )
 
 type closing struct {
@@ -78,6 +80,27 @@ func TestSpendingBeforeTheLastCardNeedsNoAccount(t *testing.T) {
 	}{{"2026-12-05", nil, true}, {"2026-12-05", &main, true}, {"2026-12-05", &visa, false}, {"2026-12-15", nil, false}, {"2026-12-15", &visa, true}} {
 		if err := service.CheckTransaction(context.Background(), 1, tc.account, appcash.Noon(tc.on), nil); (err == nil) != tc.ok {
 			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
+type oldCard struct{ closing }
+
+func (c *oldCard) Atomically(_ context.Context, fn func(appcash.Repository) error) error {
+	return fn(c)
+}
+func (*oldCard) ListAccounts(context.Context, int64) ([]appcash.Account, error) {
+	return []appcash.Account{{ID: 1, Name: "old visa", Kind: appcash.Card, ClosedOn: "2026-11-01"}}, nil
+}
+
+func TestAClosedAccountPaysNoNewCost(t *testing.T) {
+	repo := &oldCard{closing{costs: []appcash.PlannedCost{{ID: 3, Name: "Rent", AmountCents: 100, FirstDueOn: "2027-01-01"}}}}
+	service, card := appcash.NewService(repo, func() time.Time { return appcash.Noon("2026-12-22") }), appcash.Ref{ID: 1}
+	_, added := service.AddPlannedCost(context.Background(), 1, appcash.PlannedCostInput{Name: "Trip", AmountCents: 100, FirstDueOn: "2027-01-01", PaidFrom: &card})
+	_, edited := service.EditPlannedCost(context.Background(), 1, appcash.Ref{ID: 3}, appcash.PlannedCostPatch{PaidFrom: patch.Set(card)})
+	for _, err := range []error{added, edited} {
+		if err == nil || !strings.Contains(err.Error(), "old visa is closed") {
+			t.Fatalf("%v", err)
 		}
 	}
 }

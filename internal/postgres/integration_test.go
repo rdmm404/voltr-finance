@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	appbudgets "rdmm404/voltr-finance/internal/app/budgets"
+	appcash "rdmm404/voltr-finance/internal/app/cash"
 	appcategories "rdmm404/voltr-finance/internal/app/categories"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
 	"rdmm404/voltr-finance/internal/app/patch"
@@ -158,7 +159,8 @@ func TestPostgresAdaptersEndToEnd(t *testing.T) {
 	budgetRepo := postgresbudgets.NewRepository(pool)
 	budgetService := appbudgets.NewService(budgetRepo)
 	now := transaction.TransactionDate
-	monthly := appbudgets.MonthlyInput{Owner: appbudgets.Owner{HouseholdID: &householdID}, Year: now.Year(), Month: int(now.Month())}
+	today := appcash.DateOf(now).Time() // in Toronto, whose months budgets go by
+	monthly := appbudgets.MonthlyInput{Owner: appbudgets.Owner{HouseholdID: &householdID}, Year: today.Year(), Month: int(today.Month())}
 	ensured, err := budgetService.EnsureMonthly(ctx, monthly)
 	if err != nil || !ensured.Created {
 		t.Fatalf("ensure budget=%+v error=%v", ensured, err)

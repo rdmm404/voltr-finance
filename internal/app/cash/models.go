@@ -266,6 +266,7 @@ type Occurrence struct {
 // Saving is how putting money by for a cost was changed. Dates are the first of
 // a month. What was said for an earlier due date no longer counts.
 type Saving struct {
+	For Date `json:"for,omitempty"` // the due date it was changed for, as the rule gives it
 	// From restarts the plan: BaseCents is put by until then, and the rest goes
 	// evenly over the months from it on.
 	From      Date  `json:"from,omitempty"`
@@ -331,6 +332,7 @@ type Snapshot struct {
 	SharedCosts     []PlannedCost // what others in the user's households repeat, on its lines
 	Budgets         []Budget      // this month's
 	NextBudgets     []Budget      // next month's, for owners who have made one; projection only
+	PaidElsewhere   []int64       // the transactions of those linked to a cost of someone else
 	Transactions    []Transaction // not deleted; authored by the user or in their households
 	Settings        Settings
 }

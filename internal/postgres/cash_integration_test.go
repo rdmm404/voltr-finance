@@ -375,6 +375,18 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	if got := due(festival); got.Status != appcash.Paid || got.PaidOn != "2026-12-21" || got.PaidCents != 39900 || !slices.Equal(got.TransactionIDs, []int64{first, second}) {
 		t.Fatalf("paid=%+v", got)
 	}
+	// What paid someone else's cost is known, a one-off one too.
+	gift := onAccount(spend(5, "2026-12-21T20:00:00Z"), card.ID)
+	theirs := insert(`INSERT INTO planned_cost(user_id,name,amount,first_due_on) VALUES($1,'Gift',5,'2026-12-21') RETURNING id`, stranger)
+	exec(`INSERT INTO planned_cost_occurrence(planned_cost_id,due_on,status) VALUES($1,'2026-12-21','expected')`, theirs)
+	exec(`INSERT INTO planned_cost_payment(transaction_id,planned_cost_id,due_on) VALUES($1,$2,'2026-12-21')`, gift, theirs)
+	snapshot, err := postgrescash.NewRepository(tx).Load(ctx, userID, nil, now)
+	ok(err)
+	if !slices.Equal(snapshot.PaidElsewhere, []int64{gift}) {
+		t.Fatalf("paid elsewhere=%v", snapshot.PaidElsewhere)
+	}
+	exec(`DELETE FROM planned_cost WHERE id=$1`, theirs)
+	exec(`DELETE FROM transaction WHERE id=$1`, gift)
 	// Deleting one of its transactions takes that part back.
 	exec(`UPDATE transaction SET deleted_at=now() WHERE id=$1`, second)
 	if got := due(festival); got.PaidCents != 25000 {
@@ -501,13 +513,14 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 		t.Fatalf("a look saved %+v", got)
 	}
 	thisMonth, nextMonth := appcash.DateOf(now).MonthStart(), appcash.DateOf(now).AddMonths(1)
-	if got := postpone(appcash.Postpone{Save: true}); got != (appcash.Saving{PausedFrom: thisMonth, PausedUntil: nextMonth}) {
+	if got := postpone(appcash.Postpone{Save: true}); got != (appcash.Saving{For: trip.FirstDueOn, PausedFrom: thisMonth, PausedUntil: nextMonth}) {
 		t.Fatalf("postponed: %+v", got)
 	}
-	if got := postpone(appcash.Postpone{Save: true, Spread: true}); got != (appcash.Saving{From: nextMonth}) {
+	if got := postpone(appcash.Postpone{Save: true, Spread: true}); got != (appcash.Saving{For: trip.FirstDueOn, From: nextMonth}) {
 		t.Fatalf("spread: %+v", got)
 	}
 	rejects("a wait without an end", `UPDATE planned_cost SET save_paused_from='2027-01-01' WHERE id=$1`, trip.ID)
+	rejects("a wait for no due date", `UPDATE planned_cost SET save_due_on=NULL WHERE id=$1`, trip.ID)
 	if got := postpone(appcash.Postpone{Save: true, Undo: true}); got != (appcash.Saving{}) {
 		t.Fatalf("undone: %+v", got)
 	}

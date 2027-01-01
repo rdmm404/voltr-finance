@@ -520,7 +520,7 @@ taken as of now.
 `accounts list` has each account's `lastCheck`, `checkDueOn` and
 `transactionsSinceCheck`. `accounts close` is refused while the account owes
 money or is overdrawn, while a payment still to come names it, or while it has
-open pockets.
+open pockets. A closed account cannot be given to a cost to be paid from.
 
 A pocket is a part of a savings account kept for something. It starts empty, and
 money goes in and out with `transfers`, from its own account or any other. The
@@ -701,7 +701,10 @@ shares what is missing over the months left instead. Without `--yes` it changes
 nothing: it shows the targets, free to spend, and what next month has left after
 its pay, budgets, costs and saving. A negative figure there means the month cannot
 take it. The last month before the due date cannot be postponed. `--undo` goes
-back to the plan.
+back to the plan. A change is for one due date: the next one is saved for as planned.
+
+A bill that savings pays can be in a budget line too. Its part of the line is not
+held back again, and does not count as left to spend.
 
 ## Nanobot Mapping
 
