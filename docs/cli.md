@@ -741,7 +741,8 @@ earliest first, or one in a savings account. `edit --own-pocket` goes back. Volt
 cannot move money into savings, so there the share is held in chequing until a
 transfer is logged, and `suggestedTransfers` says how much, never more than chequing
 can spare before the next pay. What is moved in a month counts as its share. When
-chequing or a card paid the cost, a transfer back is suggested.
+chequing or a card paid the cost, a transfer back is suggested, and the pocket stays
+open until the money is back or about two months have passed.
 
 A cost that savings pays (`--from-account`) needs no pocket: what the account holds
 outside its pockets counts for it. What it pays by the horizon has to be there in

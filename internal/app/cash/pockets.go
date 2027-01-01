@@ -226,6 +226,9 @@ func (s *Service) arrange(ctx context.Context, repo Repository, userID, strict i
 			continue
 		}
 		pocket := byID(*cost.PocketID)
+		if pocket.ClosedOn == "" && c.owesBack(*pocket) {
+			continue
+		}
 		if pocket.ClosedOn == "" {
 			if err := s.empty(ctx, repo, userID, *pocket, c.recorded[pocket.ID], cost.Name+" is done"); err != nil {
 				return err
@@ -243,6 +246,17 @@ func (s *Service) arrange(ctx context.Context, repo Repository, userID, strict i
 		}
 	}
 	return nil
+}
+
+// owesBack reports a pocket in savings that holds money for something chequing or
+// a card paid. It stays open, so the transfer back can still be suggested.
+func (c *calculation) owesBack(pocket Account) bool {
+	state, bank := c.holder(&pocket.ID)
+	if state == nil || bank == nil || bank.spends() || c.recorded[pocket.ID] <= 0 {
+		return false
+	}
+	owed, _ := c.owedBy(*state)
+	return owed > 0
 }
 
 // empty moves what is left in a pocket back to its account.

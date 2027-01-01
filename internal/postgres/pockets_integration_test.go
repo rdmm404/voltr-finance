@@ -175,6 +175,60 @@ func TestAPocketClosesWhenItsCostIsDone(t *testing.T) {
 	b.holds("Chequing 2650", "Chequing/Bike 350", "HISA 1000")
 }
 
+// A card paid for what savings held: the pocket waits for the money to go back.
+func TestASavingsPocketStaysOpenWhileItOwesChequing(t *testing.T) {
+	b := newPocketBooks(t)
+	hisa := appcash.Ref{Name: "HISA"}
+	_, err := b.AddAccount(b.ctx, b.user, appcash.AccountInput{Name: "Bike", Kind: appcash.Pocket, PocketOf: &hisa})
+	b.ok(err)
+	b.add(appcash.PlannedCostInput{Name: "Bike", AmountCents: 40000, FirstDueOn: "2027-03-20", Pocket: &appcash.Ref{Name: "HISA/Bike"}})
+	b.move("HISA", "HISA/Bike", 30000)
+	states, err := b.Accounts(b.ctx, b.user)
+	b.ok(err)
+	chequing := states[slices.IndexFunc(states, func(a appcash.AccountState) bool { return a.Kind == appcash.Chequing })].ID
+	b.now = time.Date(2027, 1, 5, 17, 0, 0, 0, time.UTC)
+	payment := b.insert(`INSERT INTO transaction(amount,author_id,account_id,transaction_date,created_at,transaction_id) VALUES(400,$1,$2,$3,$3,$4) RETURNING id`,
+		b.user, chequing, b.now, fmt.Sprintf("owes-%d", time.Now().UnixNano()))
+	b.ok(b.LinkTransactions(b.ctx, b.user, appcash.Ref{Name: "bike"}, "2027-03-20", appcash.Link{TransactionIDs: []int64{payment}}))
+	b.holds("Chequing 600", "HISA 1000", "HISA/Bike 300")
+
+	b.insert(`INSERT INTO budget(user_id,period_start,period_end) VALUES($1,'2027-01-01','2027-01-31') RETURNING id`, b.user)
+	b.ok(b.SetCheckpoint(b.ctx, b.user, "2027-01-05"))
+	position, err := b.Position(b.ctx, b.user, nil, b.now)
+	b.ok(err)
+	if len(position.Transfers) != 1 || !position.Transfers[0].Back || position.Transfers[0].AmountCents != 30000 {
+		t.Fatalf("suggested %+v, want 300 back to chequing", position.Transfers)
+	}
+
+	// Part of it back leaves the rest owed; all of it closes the pocket.
+	b.move("HISA/Bike", "Chequing", 20000)
+	b.paid("2027-01-08")
+	b.holds("Chequing 1800", "HISA 800", "HISA/Bike 100")
+	b.move("HISA/Bike", "Chequing", 10000)
+	b.paid("2027-01-22")
+	b.holds("Chequing 2900", "HISA 700")
+}
+
+// What never goes back is left in savings once the payment is long past.
+func TestASavingsPocketClosesWhenNothingCameBackForMonths(t *testing.T) {
+	b := newPocketBooks(t)
+	hisa := appcash.Ref{Name: "HISA"}
+	_, err := b.AddAccount(b.ctx, b.user, appcash.AccountInput{Name: "Bike", Kind: appcash.Pocket, PocketOf: &hisa})
+	b.ok(err)
+	b.add(appcash.PlannedCostInput{Name: "Bike", AmountCents: 40000, FirstDueOn: "2027-03-20", Pocket: &appcash.Ref{Name: "HISA/Bike"}})
+	b.move("HISA", "HISA/Bike", 30000)
+	states, err := b.Accounts(b.ctx, b.user)
+	b.ok(err)
+	chequing := states[slices.IndexFunc(states, func(a appcash.AccountState) bool { return a.Kind == appcash.Chequing })].ID
+	payment := b.insert(`INSERT INTO transaction(amount,author_id,account_id,transaction_date,created_at,transaction_id) VALUES(400,$1,$2,$3,$3,$4) RETURNING id`,
+		b.user, chequing, b.now, fmt.Sprintf("left-%d", time.Now().UnixNano()))
+	b.ok(b.LinkTransactions(b.ctx, b.user, appcash.Ref{Name: "bike"}, "2027-03-20", appcash.Link{TransactionIDs: []int64{payment}}))
+	b.paid("2027-02-05")
+	b.holds("Chequing 1600", "HISA 1000", "HISA/Bike 300")
+	b.paid("2027-04-02") // months count from their first day, so January drops off in April
+	b.holds("Chequing 2600", "HISA 1000")
+}
+
 func TestPocketNamesRepeatAcrossAccounts(t *testing.T) {
 	b := newPocketBooks(t)
 	pocket := func(name, of string) error {
