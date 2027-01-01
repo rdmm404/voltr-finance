@@ -647,7 +647,7 @@ func (c *calculation) leftNextMonth() *int64 {
 	}
 	lines := c.linesOf(month)
 	for _, l := range lines {
-		left -= max(l.AllocationCents-c.fromSavings(month, l)-c.spentAhead(month, l), 0)
+		left -= max(l.AllocationCents-c.fromSavings(month, l)-c.spentAhead(month, l)-c.paidAhead(month, l), 0)
 	}
 	for _, cost := range c.in.Costs {
 		if c.away(cost) {
@@ -676,6 +676,32 @@ func (c *calculation) leftNextMonth() *int64 {
 		}
 	}
 	return &left
+}
+
+// paidAhead is the part of a later month's line for costs that earlier money
+// pays, such as rent due on the last day of the month before.
+func (c *calculation) paidAhead(month Date, l *line) int64 {
+	var total int64
+	for _, cost := range c.in.Costs {
+		if c.away(cost) || cost.CategoryID == nil || !sameID(cost.HouseholdID, l.HouseholdID) || !slices.Contains(l.categories, *cost.CategoryID) {
+			continue
+		}
+		for _, o := range occurrences(cost, month.MonthEnd()) {
+			if o.Status == Skipped || o.DueOn.AddMonths(cost.BudgetMonthOffset) != month {
+				continue
+			}
+			on := o.DueOn
+			if o.MovedTo != "" {
+				on = o.MovedTo
+			}
+			if on < month {
+				total += amountOf(cost, o)
+			} else if d := c.dueOn(cost, o.DueOn); d != nil {
+				total += min(d.item.PaidCents, amountOf(cost, o))
+			}
+		}
+	}
+	return total
 }
 
 // ---- overspending ----

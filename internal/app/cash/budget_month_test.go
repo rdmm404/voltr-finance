@@ -107,3 +107,42 @@ func TestBudgetMonthsOfAHouseholdsBills(t *testing.T) {
 		t.Fatalf("got %v want %v", got, want)
 	}
 }
+
+func TestNextMonthsLeftoverCountsRentOnce(t *testing.T) {
+	left := func(change func(*world)) int64 {
+		w := base()
+		change(w)
+		c := newCalculation(w.Snapshot, at("2026-12-20", 15))
+		c.run()
+		return *c.leftNextMonth()
+	}
+	bill := func(w *world, due Date, offset int) {
+		w.Budgets[0].Lines[0].RecurringCents = dollars(2000)
+		w.Costs = []PlannedCost{{ID: 1, Name: "Rent", Kind: Bill, AmountCents: dollars(2000), FirstDueOn: due, Every: &Every{1, Months},
+			CategoryID: ptr(rent), HouseholdID: ptr(household), BudgetMonthOffset: offset}}
+	}
+	// Pays of 5000, budgets of 3100 with one rent in them.
+	const want = 5000 - 3100
+	for name, change := range map[string]func(*world){
+		"no bill":            func(*world) {},
+		"due in its month":   func(w *world) { bill(w, "2026-12-01", 0) },
+		"due the day before": func(w *world) { bill(w, "2026-12-31", 1) },
+		"moved into its month": func(w *world) {
+			bill(w, "2026-12-31", 1)
+			w.Costs[0].EndsOn = "2026-12-31"
+			w.Costs[0].Occurrences = []Occurrence{{DueOn: "2026-12-31", MovedTo: "2027-01-02", Status: Expected}}
+		},
+	} {
+		if got := left(change); got != dollars(want) {
+			t.Errorf("%s: %d, want %d", name, got/100, want)
+		}
+	}
+	// Paid before its month began, it takes nothing from that month's pay.
+	if got := left(func(w *world) {
+		bill(w, "2027-01-01", 0)
+		w.paid(0, "2027-01-01", w.spend("2026-12-20", 2000, rent, ptr(household)))
+		w.on(chequingID)
+	}); got != dollars(want+2000) {
+		t.Errorf("paid early: %d", got/100)
+	}
+}
