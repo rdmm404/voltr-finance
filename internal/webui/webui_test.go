@@ -46,8 +46,13 @@ func (s userStub) Get(_ context.Context, id int64) (appusers.User, error) {
 }
 
 type householdStub struct {
-	items []apphouseholds.Household
-	err   error
+	items   []apphouseholds.Household
+	members map[int64][]apphouseholds.User
+	err     error
+}
+
+func (s householdStub) ListUsers(_ context.Context, id int64) ([]apphouseholds.User, error) {
+	return s.members[id], s.err
 }
 
 func (s householdStub) List(context.Context) ([]apphouseholds.Household, error) {

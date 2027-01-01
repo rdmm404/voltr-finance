@@ -30,7 +30,7 @@ func (f *fakeRepository) Create(_ context.Context, input NewTransaction) (Transa
 		return Transaction{}, apperrors.Conflict(apperrors.CodeDuplicateTransaction, "duplicate transaction", nil)
 	}
 	f.nextID++
-	item := Transaction{ID: f.nextID, Hash: input.Hash, Amount: input.Amount, TransactionDate: input.TransactionDate, AuthorID: input.AuthorID, HouseholdID: input.HouseholdID, CategoryID: input.CategoryID, Description: input.Description, Notes: input.Notes}
+	item := Transaction{ID: f.nextID, Hash: input.Hash, Amount: input.Amount, TransactionDate: input.TransactionDate, BudgetMonth: input.BudgetMonth, AuthorID: input.AuthorID, HouseholdID: input.HouseholdID, AccountID: input.AccountID, CategoryID: input.CategoryID, Description: input.Description, Notes: input.Notes}
 	f.items[item.ID], f.hashes[item.Hash] = item, item.ID
 	return item, nil
 }
@@ -85,7 +85,7 @@ func (fakeCategories) ResolveActiveCategoryID(_ context.Context, id *int64, _ *s
 
 func TestSingleTransactionLifecycleAndHash(t *testing.T) {
 	repo := newFakeRepository()
-	service := NewService(repo, fakeIdentities{}, fakeCategories{})
+	service := NewService(repo, fakeIdentities{}, fakeCategories{}, fakeAccounts{})
 	householdID, categoryID := int64(2), int64(42)
 	date := time.Date(2026, 5, 8, 12, 0, 0, 0, time.UTC)
 	description := "Coffee"
@@ -119,7 +119,7 @@ func TestSingleTransactionLifecycleAndHash(t *testing.T) {
 
 func TestCreateAllowsPersonalTransaction(t *testing.T) {
 	repo := newFakeRepository()
-	service := NewService(repo, fakeIdentities{}, fakeCategories{})
+	service := NewService(repo, fakeIdentities{}, fakeCategories{}, fakeAccounts{})
 	date := time.Date(2026, 7, 22, 12, 0, 0, 0, time.UTC)
 
 	created, err := service.Create(context.Background(), CreateInput{
@@ -143,7 +143,7 @@ func TestCreateAllowsPersonalTransaction(t *testing.T) {
 
 func TestTransactionAmountsAllowCredits(t *testing.T) {
 	repo := newFakeRepository()
-	service := NewService(repo, fakeIdentities{}, fakeCategories{})
+	service := NewService(repo, fakeIdentities{}, fakeCategories{}, fakeAccounts{})
 	householdID := int64(2)
 	date := time.Date(2026, 7, 16, 12, 0, 0, 0, time.UTC)
 
@@ -172,7 +172,7 @@ func TestTransactionAmountsAllowCredits(t *testing.T) {
 func TestBatchMarksInfrastructureFailureAndContinues(t *testing.T) {
 	repo := newFakeRepository()
 	repo.failCreateCall = 1
-	service := NewService(repo, fakeIdentities{}, fakeCategories{})
+	service := NewService(repo, fakeIdentities{}, fakeCategories{}, fakeAccounts{})
 	householdID := int64(2)
 	date := time.Date(2026, 5, 8, 12, 0, 0, 0, time.UTC)
 	result := service.CreateBatch(context.Background(), []CreateInput{
@@ -189,7 +189,7 @@ func TestBatchMarksInfrastructureFailureAndContinues(t *testing.T) {
 
 func TestBatchesAccountForEveryInputInOrder(t *testing.T) {
 	repo := newFakeRepository()
-	service := NewService(repo, fakeIdentities{}, fakeCategories{})
+	service := NewService(repo, fakeIdentities{}, fakeCategories{}, fakeAccounts{})
 	householdID := int64(2)
 	date := time.Date(2026, 5, 8, 12, 0, 0, 0, time.UTC)
 	inputs := []CreateInput{

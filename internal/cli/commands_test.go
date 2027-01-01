@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -128,5 +129,26 @@ func TestExitClassesAPIValidationAndTransport(t *testing.T) {
 				t.Fatalf("isExpectedError=%v", got)
 			}
 		})
+	}
+}
+
+func TestBudgetMonthFlags(t *testing.T) {
+	var body string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		sent, _ := io.ReadAll(request.Body)
+		body = string(sent)
+		_, _ = w.Write([]byte(`{"id":1,"budgetMonth":"2027-01"}`))
+	}))
+	defer server.Close()
+	client, _ := restclient.New(restclient.Config{BaseURL: server.URL, APIKey: "key"})
+	for want, args := range map[string][]string{
+		`"budgetMonth":"2027-01"`:   {"transactions", "create", "--amount=3", "--transaction-date=2026-12-26T18:00:00Z", "--author-id=1", "--budget-month=2027-01"},
+		`{"budgetMonth":"2027-02"}`: {"transactions", "update", "--id=1", "--budget-month=2027-02"},
+		`{"clearBudgetMonth":true}`: {"transactions", "update", "--id=1", "--clear-budget-month"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := Run(context.Background(), args, strings.NewReader(""), &stdout, &stderr, client); code != 0 || !strings.Contains(body, want) || !strings.Contains(stdout.String(), "2027-01") {
+			t.Errorf("%v: code %d, sent %s, %s%s", args, code, body, stdout.String(), stderr.String())
+		}
 	}
 }

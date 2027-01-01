@@ -172,7 +172,14 @@ func (h *Handler) restoreBatch(w http.ResponseWriter, request *http.Request) {
 }
 
 func createInput(body api.CreateTransactionRequest) apptransactions.CreateInput {
-	return apptransactions.CreateInput{Amount: body.Amount, TransactionDate: body.TransactionDate, Description: body.Description, Notes: body.Notes, CategoryID: body.CategoryID, CategoryCode: body.CategoryCode, HouseholdID: body.HouseholdID, Author: identity(body.Author)}
+	return apptransactions.CreateInput{Amount: body.Amount, TransactionDate: body.TransactionDate, BudgetMonth: body.BudgetMonth, Description: body.Description, Notes: body.Notes, CategoryID: body.CategoryID, CategoryCode: body.CategoryCode, HouseholdID: body.HouseholdID, Account: account(body.AccountID, body.Account), Author: identity(body.Author)}
+}
+
+func account(id *int64, name *string) *apptransactions.AccountSelector {
+	if id == nil && name == nil {
+		return nil
+	}
+	return &apptransactions.AccountSelector{ID: id, Name: name}
 }
 func updateInput(id int64, body api.UpdateTransactionRequest) (apptransactions.UpdateInput, error) {
 	description, err := httpapi.NullablePatch(body.Description, body.ClearDescription, "description")
@@ -196,7 +203,15 @@ func updateInput(id int64, body api.UpdateTransactionRequest) (apptransactions.U
 	} else if body.CategoryID != nil || body.CategoryCode != nil {
 		category = apppatch.Set(apptransactions.CategorySelector{ID: body.CategoryID, Code: body.CategoryCode})
 	}
-	input := apptransactions.UpdateInput{ID: id, Amount: body.Amount, TransactionDate: body.TransactionDate, Description: description, Notes: notes, Category: category, HouseholdID: householdID}
+	accounts, err := httpapi.NullablePatch(account(body.AccountID, body.Account), body.ClearAccount, "account")
+	if err != nil {
+		return apptransactions.UpdateInput{}, err
+	}
+	budgetMonth, err := httpapi.NullablePatch(body.BudgetMonth, body.ClearBudgetMonth, "budgetMonth")
+	if err != nil {
+		return apptransactions.UpdateInput{}, err
+	}
+	input := apptransactions.UpdateInput{ID: id, Amount: body.Amount, TransactionDate: body.TransactionDate, BudgetMonth: budgetMonth, Description: description, Notes: notes, Category: category, HouseholdID: householdID, Account: accounts}
 	if body.Author != nil {
 		value := identity(*body.Author)
 		input.Author = &value
@@ -208,7 +223,11 @@ func identity(value api.IdentitySelector) apptransactions.IdentitySelector {
 }
 
 func transaction(item apptransactions.Transaction) api.Transaction {
-	result := api.Transaction{ID: item.ID, Amount: item.Amount, TransactionDate: item.TransactionDate, AuthorID: item.AuthorID, AuthorName: item.AuthorName, HouseholdID: item.HouseholdID, HouseholdName: item.HouseholdName, Description: item.Description, Notes: item.Notes, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, DeletedAt: item.DeletedAt, DeleteReason: item.DeleteReason}
+	result := api.Transaction{ID: item.ID, Amount: item.Amount, TransactionDate: item.TransactionDate, AuthorID: item.AuthorID, AuthorName: item.AuthorName, HouseholdID: item.HouseholdID, HouseholdName: item.HouseholdName, AccountID: item.AccountID, AccountName: item.AccountName, Description: item.Description, Notes: item.Notes, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt, DeletedAt: item.DeletedAt, DeleteReason: item.DeleteReason}
+	if item.BudgetMonth != "" {
+		month := string(item.BudgetMonth[:7])
+		result.BudgetMonth = &month
+	}
 	if item.Category != nil {
 		result.Category = &api.CategoryRef{ID: item.Category.ID, Code: item.Category.Code, Name: item.Category.Name}
 	}
@@ -282,7 +301,7 @@ func listQuery(request *http.Request) (api.ListTransactionsQuery, error) {
 		return api.ListTransactionsQuery{}, fmt.Errorf("sortOrder must be asc or desc")
 	}
 	return api.ListTransactionsQuery{
-		IDs: ids, AuthorID: authorID, HouseholdID: householdID, FromDate: from, ToDate: to,
+		IDs: ids, AuthorID: authorID, HouseholdID: householdID, Account: httpapi.QueryString(request, "account"), FromDate: from, ToDate: to,
 		Search: httpapi.QueryString(request, "search"), Sort: sortBy, SortOrder: order,
 		Limit: int32(limit), Offset: int32(offset), IncludeDeleted: includeDeleted, OnlyDeleted: onlyDeleted,
 	}, nil
@@ -290,7 +309,7 @@ func listQuery(request *http.Request) (api.ListTransactionsQuery, error) {
 
 func listInput(query api.ListTransactionsQuery) apptransactions.ListFilter {
 	return apptransactions.ListFilter{
-		AuthorID: query.AuthorID, HouseholdID: query.HouseholdID, FromDate: query.FromDate, ToDate: query.ToDate,
+		AuthorID: query.AuthorID, HouseholdID: query.HouseholdID, Account: query.Account, FromDate: query.FromDate, ToDate: query.ToDate,
 		Search: query.Search, Sort: query.Sort, SortOrder: query.SortOrder, Limit: query.Limit, Offset: query.Offset,
 		IncludeDeleted: query.IncludeDeleted, OnlyDeleted: query.OnlyDeleted,
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	appbudgets "rdmm404/voltr-finance/internal/app/budgets"
+	appcash "rdmm404/voltr-finance/internal/app/cash"
 	appcategories "rdmm404/voltr-finance/internal/app/categories"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
 	"rdmm404/voltr-finance/internal/app/patch"
@@ -112,7 +113,7 @@ func TestPostgresAdaptersEndToEnd(t *testing.T) {
 	}
 
 	transactionRepo := postgrestransactions.NewRepository(pool)
-	transactionService := apptransactions.NewService(transactionRepo, identityResolver{id: user.ID}, categoryResolver{service: categoryService})
+	transactionService := apptransactions.NewService(transactionRepo, identityResolver{id: user.ID}, categoryResolver{service: categoryService}, noAccounts{})
 	transaction, err := transactionService.Create(ctx, apptransactions.CreateInput{Amount: 25.50, TransactionDate: time.Now().UTC(), HouseholdID: &householdID, CategoryID: &category.ID})
 	if err != nil {
 		t.Fatalf("create transaction: %v", err)
@@ -158,7 +159,8 @@ func TestPostgresAdaptersEndToEnd(t *testing.T) {
 	budgetRepo := postgresbudgets.NewRepository(pool)
 	budgetService := appbudgets.NewService(budgetRepo)
 	now := transaction.TransactionDate
-	monthly := appbudgets.MonthlyInput{Owner: appbudgets.Owner{HouseholdID: &householdID}, Year: now.Year(), Month: int(now.Month())}
+	today := appcash.DateOf(now).Time() // in Toronto, whose months budgets go by
+	monthly := appbudgets.MonthlyInput{Owner: appbudgets.Owner{HouseholdID: &householdID}, Year: today.Year(), Month: int(today.Month())}
 	ensured, err := budgetService.EnsureMonthly(ctx, monthly)
 	if err != nil || !ensured.Created {
 		t.Fatalf("ensure budget=%+v error=%v", ensured, err)

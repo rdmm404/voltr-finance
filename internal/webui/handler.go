@@ -34,7 +34,10 @@ func New(config Config, services Services, logger *slog.Logger) (*Handler, error
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{config: config, dashboard: NewDashboard(services), logger: logger, now: time.Now}, nil
+	handler := &Handler{config: config, dashboard: NewDashboard(services), logger: logger, now: time.Now}
+	handler.dashboard.logger = logger
+	handler.dashboard.now = func() time.Time { return handler.now() }
+	return handler, nil
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {

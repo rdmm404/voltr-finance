@@ -14,6 +14,7 @@ import (
 	"time"
 
 	appbudgets "rdmm404/voltr-finance/internal/app/budgets"
+	appcash "rdmm404/voltr-finance/internal/app/cash"
 	appcategories "rdmm404/voltr-finance/internal/app/categories"
 	apphouseholds "rdmm404/voltr-finance/internal/app/households"
 	apptransactions "rdmm404/voltr-finance/internal/app/transactions"
@@ -22,6 +23,7 @@ import (
 	"rdmm404/voltr-finance/internal/database/sqlc"
 	"rdmm404/voltr-finance/internal/httpapi"
 	budgetpostgres "rdmm404/voltr-finance/internal/postgres/budgets"
+	cashpostgres "rdmm404/voltr-finance/internal/postgres/cash"
 	categorypostgres "rdmm404/voltr-finance/internal/postgres/categories"
 	householdpostgres "rdmm404/voltr-finance/internal/postgres/households"
 	transactionpostgres "rdmm404/voltr-finance/internal/postgres/transactions"
@@ -75,14 +77,16 @@ func run(ctx context.Context, cfg config) error {
 	userService := appusers.NewService(userpostgres.NewRepository(queries))
 	categoryService := appcategories.NewService(categorypostgres.NewRepository(queries))
 	householdService := apphouseholds.NewService(householdpostgres.NewRepository(queries))
+	cashService := appcash.NewService(cashpostgres.NewRepository(pool), time.Now)
 	transactionService := apptransactions.NewService(
 		transactionpostgres.NewRepository(pool),
 		identityResolver{users: userService},
 		categoryResolver{categories: categoryService},
+		accountKeeper{cashService},
 	)
 	budgetService := appbudgets.NewService(budgetpostgres.NewRepository(pool))
 
-	httpServer, err := server.New(cfg.API, cfg.UI, transactionService, userService, householdService, categoryService, budgetService)
+	httpServer, err := server.New(cfg.API, cfg.UI, transactionService, userService, householdService, categoryService, budgetService, cashService)
 	if err != nil {
 		return fmt.Errorf("configure HTTP server: %w", err)
 	}
@@ -111,6 +115,21 @@ func run(ctx context.Context, cfg config) error {
 		}
 		return nil
 	}
+}
+
+// accountKeeper lets transactions name accounts, which the cash side owns.
+type accountKeeper struct{ *appcash.Service }
+
+func (k accountKeeper) ResolveAccountID(ctx context.Context, userID int64, selector apptransactions.AccountSelector) (int64, error) {
+	var ref appcash.Ref
+	if selector.ID != nil {
+		ref.ID = *selector.ID
+	}
+	if selector.Name != nil {
+		ref.Name = *selector.Name
+	}
+	account, err := k.ResolveAccount(ctx, userID, ref)
+	return account.ID, err
 }
 
 type identityResolver struct{ users *appusers.Service }

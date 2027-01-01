@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"rdmm404/voltr-finance/internal/api"
 	apptransactions "rdmm404/voltr-finance/internal/app/transactions"
 	"rdmm404/voltr-finance/internal/httpapi"
 )
@@ -170,5 +171,28 @@ func TestCreateRejectsUnknownFields(t *testing.T) {
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestBudgetMonthTravelsAsAMonth(t *testing.T) {
+	stub := transactionServiceStub{create: func(_ context.Context, input apptransactions.CreateInput) (apptransactions.Transaction, error) {
+		if input.BudgetMonth == nil || *input.BudgetMonth != "2027-01" {
+			t.Fatalf("input=%+v", input)
+		}
+		return apptransactions.Transaction{ID: 1, BudgetMonth: "2027-01-01"}, nil
+	}}
+	router := httpapi.NewRouter()
+	New(stub).Register(router)
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/transactions", strings.NewReader(`{"amount":3,"transactionDate":"2026-12-26T18:00:00Z","budgetMonth":"2027-01","author":{"userId":7}}`)))
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"budgetMonth":"2027-01"`) {
+		t.Fatalf("%d %s", response.Code, response.Body)
+	}
+	month := "2027-01"
+	if _, err := updateInput(1, api.UpdateTransactionRequest{BudgetMonth: &month, ClearBudgetMonth: true}); err == nil {
+		t.Fatal("a month was set and cleared at once")
+	}
+	if input, err := updateInput(1, api.UpdateTransactionRequest{ClearBudgetMonth: true}); err != nil || !input.BudgetMonth.Present() || input.BudgetMonth.Value() != nil {
+		t.Fatalf("%+v %v", input, err)
 	}
 }

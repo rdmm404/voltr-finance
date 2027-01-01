@@ -20,10 +20,12 @@ type TransactionsCmd struct {
 type TransactionCreateCmd struct {
 	Amount            float32   `required:"" help:"Transaction amount, in dollars."`
 	TransactionDate   time.Time `required:"" placeholder:"RFC3339" help:"Transaction timestamp in RFC3339 format, for example 2026-05-05T14:30:00-04:00."`
+	BudgetMonth       *string   `placeholder:"YYYY-MM" help:"Month whose budget it counts in, when that is not the month of its date or of the bill it pays."`
 	Description       *string   `help:"Short transaction description."`
 	Notes             *string   `help:"Longer transaction notes."`
 	Category          *string   `help:"Category code."`
 	HouseholdID       *int64    `placeholder:"INT-64" help:"Internal household ID. Omit for a personal transaction."`
+	Account           *string   `help:"The author's account it was paid from or into. Needed once their accounts are set up."`
 	AuthorID          *int64    `placeholder:"INT-64" help:"Internal author user ID. Exactly one author selector may be provided."`
 	AuthorDiscordID   *string   `help:"Author Discord user ID. Exactly one author selector may be provided."`
 	AuthorTelegramID  *string   `help:"Author Telegram user ID. Exactly one author selector may be provided."`
@@ -33,8 +35,8 @@ type TransactionCreateCmd struct {
 
 func (c *TransactionCreateCmd) Run(ctx *runContext) error {
 	transaction, err := ctx.transactions.CreateTransaction(ctx.Context, api.CreateTransactionRequest{
-		Amount: c.Amount, TransactionDate: c.TransactionDate, Description: c.Description, Notes: c.Notes,
-		CategoryCode: c.Category, HouseholdID: c.HouseholdID,
+		Amount: c.Amount, TransactionDate: c.TransactionDate, BudgetMonth: c.BudgetMonth, Description: c.Description, Notes: c.Notes,
+		CategoryCode: c.Category, HouseholdID: c.HouseholdID, Account: c.Account,
 		Author: identity(c.AuthorID, c.AuthorDiscordID, c.AuthorTelegramID, c.AuthorPhoneNumber, c.AuthorWhatsappID),
 	})
 	if err != nil {
@@ -63,10 +65,12 @@ type TransactionUpdateCmd struct {
 	ID                int64      `required:"" help:"Internal transaction ID."`
 	Amount            *float32   `placeholder:"FLOAT-32" help:"Replacement transaction amount, in dollars."`
 	TransactionDate   *time.Time `placeholder:"RFC3339" help:"Replacement transaction timestamp in RFC3339 format, for example 2026-05-05T14:30:00-04:00."`
+	BudgetMonth       *string    `placeholder:"YYYY-MM" help:"Month whose budget it counts in, whatever its date."`
 	Description       *string    `help:"Replacement short transaction description."`
 	Notes             *string    `help:"Replacement longer transaction notes."`
 	Category          *string    `help:"Replacement category code."`
 	HouseholdID       *int64     `placeholder:"INT-64" help:"Replacement internal household ID."`
+	Account           *string    `help:"Replacement account name."`
 	AuthorID          *int64     `placeholder:"INT-64" help:"Replacement internal author user ID. Exactly one author selector may be provided."`
 	AuthorDiscordID   *string    `help:"Replacement author Discord user ID. Exactly one author selector may be provided."`
 	AuthorTelegramID  *string    `help:"Replacement author Telegram user ID. Exactly one author selector may be provided."`
@@ -76,6 +80,8 @@ type TransactionUpdateCmd struct {
 	ClearNotes        bool       `help:"Clear the transaction notes."`
 	ClearCategory     bool       `help:"Clear the transaction category."`
 	ClearHouseholdID  bool       `help:"Clear the household ID."`
+	ClearAccount      bool       `help:"Clear the account."`
+	ClearBudgetMonth  bool       `help:"Count it in the month of its date, or of the bill it pays, again."`
 }
 
 func (c *TransactionUpdateCmd) Run(ctx *runContext) error {
@@ -91,6 +97,10 @@ func (c *TransactionUpdateCmd) Run(ctx *runContext) error {
 		ClearNotes:       c.ClearNotes,
 		ClearCategoryID:  c.ClearCategory,
 		ClearHouseholdID: c.ClearHouseholdID,
+		Account:          c.Account,
+		ClearAccount:     c.ClearAccount,
+		BudgetMonth:      c.BudgetMonth,
+		ClearBudgetMonth: c.ClearBudgetMonth,
 	}
 	if selector != (api.IdentitySelector{}) {
 		req.Author = &selector
@@ -143,6 +153,7 @@ type TransactionListCmd struct {
 	Format         string     `default:"json" enum:"json,csv" help:"Output format: json or csv."`
 	AuthorID       *int64     `placeholder:"INT-64" help:"Filter by internal author user ID."`
 	HouseholdID    *int64     `placeholder:"INT-64" help:"Filter by internal household ID."`
+	Account        *string    `help:"Filter by account name."`
 	FromDate       *time.Time `placeholder:"RFC3339" help:"Include transactions on or after this RFC3339 timestamp."`
 	ToDate         *time.Time `placeholder:"RFC3339" help:"Include transactions on or before this RFC3339 timestamp."`
 	Search         *string    `help:"Case-insensitive search across description and notes."`
@@ -158,6 +169,7 @@ func (c *TransactionListCmd) Run(ctx *runContext) error {
 	txs, err := ctx.transactions.ListTransactions(ctx.Context, api.ListTransactionsQuery{
 		AuthorID:       c.AuthorID,
 		HouseholdID:    c.HouseholdID,
+		Account:        c.Account,
 		FromDate:       c.FromDate,
 		ToDate:         c.ToDate,
 		Search:         c.Search,

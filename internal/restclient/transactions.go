@@ -40,6 +40,9 @@ func (c *Client) ListTransactions(ctx context.Context, input api.ListTransaction
 	}
 	setInt64(query, "authorId", input.AuthorID)
 	setInt64(query, "householdId", input.HouseholdID)
+	if input.Account != nil {
+		query.Set("account", *input.Account)
+	}
 	setTime(query, "fromDate", input.FromDate)
 	setTime(query, "toDate", input.ToDate)
 	if input.Search != nil {

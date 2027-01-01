@@ -8,6 +8,49 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Account struct {
+	ID              int64              `json:"id"`
+	UserID          int64              `json:"userId"`
+	Name            string             `json:"name"`
+	Kind            string             `json:"kind"`
+	ParentAccountID *int64             `json:"parentAccountId"`
+	PaymentDay      *int16             `json:"paymentDay"`
+	ClosedOn        pgtype.Date        `json:"closedOn"`
+	CreatedAt       pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt       pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type AccountAdjustment struct {
+	AccountReadingID int64              `json:"accountReadingId"`
+	Amount           pgtype.Numeric     `json:"amount"`
+	Reason           string             `json:"reason"`
+	CreatedAt        pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt        pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type AccountReading struct {
+	ID        int64              `json:"id"`
+	AccountID int64              `json:"accountId"`
+	Kind      string             `json:"kind"`
+	Amount    pgtype.Numeric     `json:"amount"`
+	AsOf      pgtype.Timestamptz `json:"asOf"`
+	Source    string             `json:"source"`
+	CreatedAt pgtype.Timestamptz `json:"createdAt"`
+}
+
+type AccountTransfer struct {
+	ID            int64              `json:"id"`
+	UserID        int64              `json:"userId"`
+	FromAccountID int64              `json:"fromAccountId"`
+	ToAccountID   int64              `json:"toAccountId"`
+	Amount        pgtype.Numeric     `json:"amount"`
+	TransferredAt pgtype.Timestamptz `json:"transferredAt"`
+	PaychequeID   *int64             `json:"paychequeId"`
+	Notes         string             `json:"notes"`
+	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
+}
+
 // Defines a financial plan, which can be assigned to either an individual or a household.
 type Budget struct {
 	// Internal unique identifier for the budget.
@@ -23,6 +66,17 @@ type Budget struct {
 	SourceBudgetID *int64             `json:"sourceBudgetId"`
 }
 
+type BudgetChange struct {
+	ID          int64              `json:"id"`
+	BudgetID    int64              `json:"budgetId"`
+	Kind        string             `json:"kind"`
+	BeforeLines []byte             `json:"beforeLines"`
+	AfterLines  []byte             `json:"afterLines"`
+	Reason      string             `json:"reason"`
+	Actor       string             `json:"actor"`
+	CreatedAt   pgtype.Timestamptz `json:"createdAt"`
+}
+
 type BudgetLine struct {
 	ID               int64              `json:"id"`
 	BudgetID         int64              `json:"budgetId"`
@@ -31,6 +85,7 @@ type BudgetLine struct {
 	SortOrder        int32              `json:"sortOrder"`
 	CreatedAt        pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt        pgtype.Timestamptz `json:"updatedAt"`
+	RecurringAmount  pgtype.Numeric     `json:"recurringAmount"`
 }
 
 type BudgetLineCategory struct {
@@ -38,6 +93,18 @@ type BudgetLineCategory struct {
 	BudgetLineID int64              `json:"budgetLineId"`
 	CategoryID   int64              `json:"categoryId"`
 	CreatedAt    pgtype.Timestamptz `json:"createdAt"`
+}
+
+type CashSetting struct {
+	UserID                     int64              `json:"userId"`
+	CushionAmount              pgtype.Numeric     `json:"cushionAmount"`
+	UpcomingCostsDays          int32              `json:"upcomingCostsDays"`
+	TransactionsStaleAfterDays int32              `json:"transactionsStaleAfterDays"`
+	BankCheckEveryDays         int32              `json:"bankCheckEveryDays"`
+	AutoSaveMinIntervalMonths  int32              `json:"autoSaveMinIntervalMonths"`
+	AutoSaveMinAmount          pgtype.Numeric     `json:"autoSaveMinAmount"`
+	CreatedAt                  pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt                  pgtype.Timestamptz `json:"updatedAt"`
 }
 
 type Category struct {
@@ -76,6 +143,19 @@ type HouseholdUser struct {
 	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
 }
 
+type IncomeSource struct {
+	ID        int64              `json:"id"`
+	UserID    int64              `json:"userId"`
+	Name      string             `json:"name"`
+	Frequency string             `json:"frequency"`
+	AnchorOn  pgtype.Date        `json:"anchorOn"`
+	SecondDay *int16             `json:"secondDay"`
+	FixedNet  pgtype.Numeric     `json:"fixedNet"`
+	EndsOn    pgtype.Date        `json:"endsOn"`
+	CreatedAt pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
+}
+
 type LlmMessage struct {
 	ID        int64              `json:"id"`
 	SessionID int64              `json:"sessionId"`
@@ -93,6 +173,111 @@ type LlmSession struct {
 	SourceID  string             `json:"sourceId"`
 	CreatedAt pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type MatchTier struct {
+	IncomeSourceID int64              `json:"incomeSourceId"`
+	UpToPercent    pgtype.Numeric     `json:"upToPercent"`
+	Rate           pgtype.Numeric     `json:"rate"`
+	CreatedAt      pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt      pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type PayDeduction struct {
+	IncomeSourceID int64              `json:"incomeSourceId"`
+	Name           string             `json:"name"`
+	PerPay         pgtype.Numeric     `json:"perPay"`
+	Note           string             `json:"note"`
+	CreatedAt      pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt      pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type Paycheque struct {
+	ID             int64              `json:"id"`
+	IncomeSourceID int64              `json:"incomeSourceId"`
+	PayOn          pgtype.Date        `json:"payOn"`
+	Origin         string             `json:"origin"`
+	ExpectedAmount pgtype.Numeric     `json:"expectedAmount"`
+	GrossAmount    pgtype.Numeric     `json:"grossAmount"`
+	ReceivedAt     pgtype.Timestamptz `json:"receivedAt"`
+	ReceivedAmount pgtype.Numeric     `json:"receivedAmount"`
+	WaitingAsOf    pgtype.Timestamptz `json:"waitingAsOf"`
+	CreatedAt      pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt      pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type Payroll struct {
+	IncomeSourceID    int64              `json:"incomeSourceId"`
+	RetirementPercent pgtype.Numeric     `json:"retirementPercent"`
+	RetirementFrom    pgtype.Date        `json:"retirementFrom"`
+	TaxAtSource       bool               `json:"taxAtSource"`
+	WithholdingScale  pgtype.Numeric     `json:"withholdingScale"`
+	Note              string             `json:"note"`
+	CreatedAt         pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt         pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type PlannedCost struct {
+	ID                int64              `json:"id"`
+	UserID            int64              `json:"userId"`
+	Name              string             `json:"name"`
+	StatementPattern  *string            `json:"statementPattern"`
+	Kind              string             `json:"kind"`
+	Varies            bool               `json:"varies"`
+	FirstDueOn        pgtype.Date        `json:"firstDueOn"`
+	EveryCount        *int32             `json:"everyCount"`
+	EveryUnit         *string            `json:"everyUnit"`
+	SaveUp            *bool              `json:"saveUp"`
+	SaveFrom          pgtype.Date        `json:"saveFrom"`
+	EndsOn            pgtype.Date        `json:"endsOn"`
+	CategoryID        *int64             `json:"categoryId"`
+	HouseholdID       *int64             `json:"householdId"`
+	PaidFromAccountID *int64             `json:"paidFromAccountId"`
+	PocketID          *int64             `json:"pocketId"`
+	BudgetMonthOffset int16              `json:"budgetMonthOffset"`
+	Notes             string             `json:"notes"`
+	CreatedAt         pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt         pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type PlannedCostOccurrence struct {
+	PlannedCostID int64              `json:"plannedCostId"`
+	DueOn         pgtype.Date        `json:"dueOn"`
+	MovedTo       pgtype.Date        `json:"movedTo"`
+	Amount        pgtype.Numeric     `json:"amount"`
+	Status        string             `json:"status"`
+	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type PlannedCostPayment struct {
+	TransactionID int64              `json:"transactionId"`
+	PlannedCostID int64              `json:"plannedCostId"`
+	DueOn         pgtype.Date        `json:"dueOn"`
+	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
+}
+
+type PlannedCostPrice struct {
+	PlannedCostID int64              `json:"plannedCostId"`
+	StartsOn      pgtype.Date        `json:"startsOn"`
+	Amount        pgtype.Numeric     `json:"amount"`
+	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt     pgtype.Timestamptz `json:"updatedAt"`
+}
+
+type PlannedCostUnlinked struct {
+	PlannedCostID int64              `json:"plannedCostId"`
+	TransactionID int64              `json:"transactionId"`
+	CreatedAt     pgtype.Timestamptz `json:"createdAt"`
+}
+
+type SalaryRate struct {
+	IncomeSourceID int64              `json:"incomeSourceId"`
+	EffectiveOn    pgtype.Date        `json:"effectiveOn"`
+	Annual         pgtype.Numeric     `json:"annual"`
+	Note           string             `json:"note"`
+	CreatedAt      pgtype.Timestamptz `json:"createdAt"`
+	UpdatedAt      pgtype.Timestamptz `json:"updatedAt"`
 }
 
 // Records individual financial movements including amount, author, and categorization.
@@ -119,6 +304,15 @@ type Transaction struct {
 	DeletedByUserID *int64             `json:"deletedByUserId"`
 	DeleteReason    *string            `json:"deleteReason"`
 	CategoryID      *int64             `json:"categoryId"`
+	AccountID       *int64             `json:"accountId"`
+	BudgetMonth     pgtype.Date        `json:"budgetMonth"`
+}
+
+type TransactionCheckpoint struct {
+	ID              int64              `json:"id"`
+	UserID          int64              `json:"userId"`
+	CompleteThrough pgtype.Date        `json:"completeThrough"`
+	CreatedAt       pgtype.Timestamptz `json:"createdAt"`
 }
 
 // Stores identity information for individuals linked to Discord accounts.
