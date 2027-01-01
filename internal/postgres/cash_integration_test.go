@@ -541,6 +541,8 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	// Saving for a cost can wait a month, and the change is kept only when asked.
 	trip, err := service.AddPlannedCost(ctx, userID, appcash.PlannedCostInput{Name: "Trip", AmountCents: 1000000, FirstDueOn: "2027-10-15", PaidFrom: &appcash.Ref{ID: pocket.ID}})
 	ok(err)
+	// The database stamps rows with the real day, and saving starts from it.
+	exec(`UPDATE planned_cost SET created_at=$2 WHERE id=$1`, trip.ID, now)
 	postpone := func(change appcash.Postpone) appcash.Saving {
 		t.Helper()
 		_, err := service.PostponeSaving(ctx, userID, []int64{householdID}, appcash.Ref{ID: trip.ID}, change)
