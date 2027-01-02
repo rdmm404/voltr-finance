@@ -42,7 +42,11 @@ func okPosition() appcash.Position {
 			LastCheck: &appcash.Reading{Kind: appcash.Check, AmountCents: cents, AsOf: at(day)}}
 	}
 	unbudgeted, free, parent := int64(150000), int64(40000), int64(3)
-	days := []appcash.DayBalance{{Date: "2026-07-14", BalanceCents: 180000}, {Date: "2026-07-15", BalanceCents: 40000}, {Date: "2026-07-16", BalanceCents: 250000}}
+	days := []appcash.DayBalance{
+		{Date: "2026-07-14", BalanceCents: 180000},
+		{Date: "2026-07-15", BalanceCents: 40000, Events: []appcash.DayEvent{{Label: "Blue card payment", AmountCents: -140000}}},
+		{Date: "2026-07-16", BalanceCents: 250000, Events: []appcash.DayEvent{{Label: "Work pay", AmountCents: 210000}}},
+	}
 	return appcash.Position{
 		Status: appcash.StatusOK, Today: "2026-07-14", Horizon: "2026-07-31", CompleteThrough: "2026-07-13",
 		Accounts: []appcash.AccountState{
@@ -134,6 +138,12 @@ func TestMapCashSumsToTheResults(t *testing.T) {
 	if view.Savings[0].Freshness != "checked Jul 1, 13 days ago" || view.Chart.LowestDate != "Jul 15" || view.Chart.BelowCushion || view.Chart.Lowest != "$400.00" {
 		t.Fatalf("savings=%+v chart=%+v", view.Savings, view.Chart)
 	}
+	if !view.Chart.HasEvents || view.Chart.Days[1].Change != "−$1,400.00" || view.Chart.Days[1].Events[0].Label != "Blue card payment" {
+		t.Fatalf("chart day 1=%+v", view.Chart.Days[1])
+	}
+	if !strings.Contains(view.Chart.DataJSON, "Blue card payment") || !strings.Contains(view.Chart.DataJSON, "Work pay") {
+		t.Fatalf("chart json missing events: %s", view.Chart.DataJSON)
+	}
 }
 
 func TestMapCashSaysWhenEachAccountWasChecked(t *testing.T) {
@@ -204,7 +214,9 @@ func TestDashboardRendersCashHeroAndTabs(t *testing.T) {
 		"Accounts", "Net cash $1,700.00", "Savings (not counted above)", "$5,000.00",
 		"Free to spend breakdown", "Dentist", "Insurance",
 		"Upcoming payments", "to Jul 31", "3 items", "overdue", "est",
-		"Projected chequing, 6 weeks", "Low $400.00 · Jul 15", "<svg",
+		"Projected chequing, 6 weeks", "Low $400.00 · Jul 15", "<canvas",
+		"/assets/vendor/chart.umd.min.js", "/assets/chart.js",
+		"What happened", "Blue card payment", "Work pay",
 		"Worth moving", "Move $120.00 from Chequing to Trip, for Trip",
 		`<input type="hidden" name="tab" value="cash">`,
 	}, []string{
@@ -238,7 +250,7 @@ func TestDashboardWithholdsFiguresWhenCashNeedsAnUpdate(t *testing.T) {
 	body := renderDashboard(t, &cashStub{position: position}, "/?month=2026-07&tab=cash")
 	start := strings.Index(body, `aria-label="Cash position summary"`)
 	panel := body[start : start+strings.Index(body[start:], "</section>")]
-	requireAll(t, panel, []string{"Needs an update", "Create the Alex budget for July"}, []string{"$", "Unbudgeted", "<svg"})
+	requireAll(t, panel, []string{"Needs an update", "Create the Alex budget for July"}, []string{"$", "Unbudgeted", "<canvas"})
 	requireAll(t, body, []string{"Combined monthly summary"}, []string{"Cash &amp; Forecast"})
 }
 

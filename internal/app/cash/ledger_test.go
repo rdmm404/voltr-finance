@@ -1,7 +1,7 @@
 package cash
 
 import (
-	"slices"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -145,7 +145,7 @@ func TestCostPaidFromSavingsTouchesNothing(t *testing.T) {
 		t.Helper()
 		p := w.position("2026-12-22")
 		wantOK(t, p, *without.UnbudgetedCents/100, *without.FreeCents/100)
-		if !slices.Equal(p.Projection.Days, without.Projection.Days) {
+		if !reflect.DeepEqual(p.Projection.Days, without.Projection.Days) {
 			t.Fatalf("%s: the projection moved", when)
 		}
 		if len(p.Costs) != 1 || !p.Costs[0].FromSavings || p.Costs[0].CountedCents != 0 {

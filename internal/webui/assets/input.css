@@ -607,28 +607,17 @@
   /* Projected chequing chart */
   .chart-caption {
     @apply text-label text-muted;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
   }
-  .chart-plot {
-    display: block;
+  .chart-canvas-wrap {
+    position: relative;
     width: 100%;
-    height: 155px;
-    overflow: visible;
-    margin: 6px 0;
+    height: 190px;
   }
-  .chart-scale { @apply text-label text-muted; }
-  .chart-axis { @apply flex justify-between; gap: 8px; }
-  .chart-zero { stroke: var(--color-subtle); stroke-width: 1; }
-  .chart-cushion { stroke: var(--color-warning); stroke-width: 1; stroke-dasharray: 4 4; }
-  .series-mark { stroke: var(--color-subtle); stroke-width: 1; stroke-dasharray: 3 3; }
-  .chart-line { stroke: var(--color-accent); stroke-width: 2; stroke-linecap: square; }
-  .chart-lowest { fill: var(--color-fg); stroke: var(--color-surface); stroke-width: 2; }
-  .chart-hit { fill: transparent; pointer-events: all; }
-  .chart-hit:hover { fill: rgba(205, 214, 244, 0.1); }
   .chart-legend {
     @apply flex flex-wrap text-label text-muted;
     gap: 6px 14px;
-    margin-top: 8px;
+    margin-top: 10px;
   }
   .chart-legend li { @apply flex items-center; gap: 5px; }
   .key-lowest {
@@ -648,15 +637,25 @@
   .chart-table { margin-top: 10px; }
   .chart-table table {
     @apply w-full border-collapse;
-    max-width: 24rem;
     margin-top: 6px;
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
   .chart-table th, .chart-table td {
     @apply border-b border-line text-left font-normal;
-    padding: 3px 0;
+    padding: 4px 6px 4px 0;
+    vertical-align: top;
   }
-  .chart-table td, .chart-table th + th { @apply text-right; }
+  .chart-table thead th { @apply text-label text-subtle; }
+  .chart-table .num { @apply text-right whitespace-nowrap; padding-right: 0; padding-left: 10px; }
+  .chart-table tr.is-flat { @apply text-subtle; }
+  .chart-table tr.is-low th { @apply font-medium text-fg; }
+  .chart-events-cell { @apply text-muted; }
+  .chart-event-line {
+    @apply flex justify-between;
+    gap: 8px;
+  }
+  .chart-event-line + .chart-event-line { margin-top: 1px; }
 
   /* Quiet footer with collapsible owner switcher */
   .footer {

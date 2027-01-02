@@ -327,9 +327,9 @@ func (c *calculation) unpaid(d *due) {
 	if d.item.Date <= c.until {
 		on := max(d.item.Date, c.today)
 		if d.payer != nil && d.payer.Kind == Card {
-			c.events = append(c.events, movement{on: on, card: d.payer.ID, cents: d.left()})
+			c.events = append(c.events, movement{on: on, card: d.payer.ID, cents: d.left(), label: d.cost.Name})
 		} else {
-			c.project(on, -d.left())
+			c.project(on, -d.left(), d.cost.Name)
 		}
 	}
 }

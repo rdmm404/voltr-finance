@@ -1,69 +1,157 @@
 package webui
 
 import (
+	"encoding/json"
 	"fmt"
 
 	appcash "rdmm404/voltr-finance/internal/app/cash"
 )
 
-// Chart is the projected chequing balance as a step line. Positions are
-// percentages of the plot, so the server draws it at any width without scripts.
+// Chart is the projected chequing balance rendered with Chart.js.
 type Chart struct {
-	Segments                []Segment
 	Days                    []ChartDay
-	LowestX, LowestY        string
-	ZeroY, CushionY         string // CushionY is empty without a cushion
-	Top, Bottom             string
 	Start, End              string
 	Lowest, LowestDate      string
 	Cushion                 string
-	PaymentX, Payment       string // the next card payment, empty without a card
+	HasCushion              bool
+	Payment                 string // the next card payment, empty without a card
 	BelowCushion, BelowZero bool
+	HasEvents               bool
+	DataJSON                string
 }
 
-type Segment struct{ X1, Y1, X2, Y2 string }
+type ChartDay struct {
+	Date       string
+	Balance    string
+	Change     string
+	ChangeSign string // "+", "-", or ""
+	IsLowest   bool
+	IsPayment  bool
+	HasEvents  bool
+	Events     []ChartEvent
+}
 
-type ChartDay struct{ X, Width, Date, Balance string }
+type ChartEvent struct {
+	Label  string `json:"label"`
+	Sign   string `json:"sign"`
+	Amount string `json:"amount"`
+}
+
+type chartPayload struct {
+	Labels       []string          `json:"labels"`
+	Balances     []float64         `json:"balances"`
+	BalanceText  []string          `json:"balanceText"`
+	Changes      []string          `json:"changes"`
+	ChangeSigns  []string          `json:"changeSigns"`
+	Events       [][]ChartEvent    `json:"events"`
+	LowestIndex  int               `json:"lowestIndex"`
+	PaymentIndex int               `json:"paymentIndex"` // -1 if none
+	Cushion      *float64          `json:"cushion,omitempty"`
+}
 
 func chart(p appcash.Position) *Chart {
 	if p.Projection == nil || len(p.Projection.Days) == 0 {
 		return nil
 	}
 	days, lowest, cushion := p.Projection.Days, p.Projection.Lowest, p.Totals.CushionCents
-	// Zero is always in view: how far the balance is from it is the point.
-	top, bottom := max(cushion, 0), int64(0)
-	for _, day := range days {
-		top, bottom = max(top, day.BalanceCents), min(bottom, day.BalanceCents)
-	}
-	if top == bottom {
-		top = bottom + 100
-	}
-	percent := func(value float64) string { return fmt.Sprintf("%.2f%%", value) }
-	y := func(cents int64) string { return percent(float64(top-cents) / float64(top-bottom) * 100) }
-	width := 100 / float64(len(days))
 	out := &Chart{
-		ZeroY: y(0), Top: formatCAD(top), Bottom: formatCAD(bottom),
-		Start: shortDate(days[0].Date, p.Today), End: shortDate(days[len(days)-1].Date, p.Today),
-		Lowest: formatCAD(lowest.BalanceCents), LowestDate: shortDate(lowest.Date, p.Today), LowestY: y(lowest.BalanceCents),
-		BelowZero: lowest.BalanceCents < 0, BelowCushion: cushion > 0 && lowest.BalanceCents < cushion,
+		Start:        shortDate(days[0].Date, p.Today),
+		End:          shortDate(days[len(days)-1].Date, p.Today),
+		Lowest:       formatCAD(lowest.BalanceCents),
+		LowestDate:   shortDate(lowest.Date, p.Today),
+		BelowZero:    lowest.BalanceCents < 0,
+		BelowCushion: cushion > 0 && lowest.BalanceCents < cushion,
+	}
+	payload := chartPayload{
+		Labels:       make([]string, 0, len(days)),
+		Balances:     make([]float64, 0, len(days)),
+		BalanceText:  make([]string, 0, len(days)),
+		Changes:      make([]string, 0, len(days)),
+		ChangeSigns:  make([]string, 0, len(days)),
+		Events:       make([][]ChartEvent, 0, len(days)),
+		LowestIndex:  -1,
+		PaymentIndex: -1,
 	}
 	if cushion > 0 {
-		out.CushionY, out.Cushion = y(cushion), formatCAD(cushion)
+		out.HasCushion = true
+		out.Cushion = formatCAD(cushion)
+		c := float64(cushion) / 100
+		payload.Cushion = &c
 	}
+
 	for i, day := range days {
-		left, right := percent(float64(i)*width), percent(float64(i+1)*width)
-		level := y(day.BalanceCents)
+		dateLabel := shortDate(day.Date, p.Today)
+		balLabel := formatCAD(day.BalanceCents)
+
+		isLowest := day.Date == lowest.Date
+		isPayment := len(p.Projection.Payments) > 0 && p.Limit != nil && day.Date == p.Limit.From
+		if isLowest && payload.LowestIndex == -1 {
+			payload.LowestIndex = i
+		}
+		if isPayment {
+			out.Payment = dateLabel
+			payload.PaymentIndex = i
+		}
+
+		var changeCents int64
 		if i > 0 {
-			out.Segments = append(out.Segments, Segment{X1: left, Y1: y(days[i-1].BalanceCents), X2: left, Y2: level})
+			changeCents = day.BalanceCents - days[i-1].BalanceCents
+		} else {
+			for _, ev := range day.Events {
+				changeCents += ev.AmountCents
+			}
 		}
-		out.Segments = append(out.Segments, Segment{X1: left, Y1: level, X2: right, Y2: level})
-		out.Days = append(out.Days, ChartDay{X: left, Width: percent(width), Date: shortDate(day.Date, p.Today), Balance: formatCAD(day.BalanceCents)})
-		if len(p.Projection.Payments) > 0 && p.Limit != nil && day.Date == p.Limit.From {
-			out.PaymentX, out.Payment = percent((float64(i)+.5)*width), shortDate(day.Date, p.Today)
+		changeSign, changeStr := "", ""
+		if changeCents > 0 {
+			changeSign, changeStr = "+", "+"+formatCAD(changeCents)
+		} else if changeCents < 0 {
+			changeSign, changeStr = "-", "−"+formatCAD(-changeCents)
 		}
-		if day.Date == lowest.Date {
-			out.LowestX = percent((float64(i) + .5) * width)
+
+		events := make([]ChartEvent, 0, len(day.Events))
+		for _, ev := range day.Events {
+			if ev.AmountCents == 0 {
+				continue
+			}
+			sign := "+"
+			amt := ev.AmountCents
+			if amt < 0 {
+				sign = "-"
+				amt = -amt
+			}
+			events = append(events, ChartEvent{
+				Label:  ev.Label,
+				Sign:   sign,
+				Amount: formatCAD(amt),
+			})
 		}
+		if len(events) > 0 {
+			out.HasEvents = true
+		}
+
+		out.Days = append(out.Days, ChartDay{
+			Date:       dateLabel,
+			Balance:    balLabel,
+			Change:     changeStr,
+			ChangeSign: changeSign,
+			IsLowest:   isLowest,
+			IsPayment:  isPayment,
+			HasEvents:  len(events) > 0,
+			Events:     events,
+		})
+
+		payload.Labels = append(payload.Labels, dateLabel)
+		payload.Balances = append(payload.Balances, float64(day.BalanceCents)/100)
+		payload.BalanceText = append(payload.BalanceText, balLabel)
+		payload.Changes = append(payload.Changes, changeStr)
+		payload.ChangeSigns = append(payload.ChangeSigns, changeSign)
+		payload.Events = append(payload.Events, events)
+	}
+
+	if raw, err := json.Marshal(payload); err == nil {
+		out.DataJSON = string(raw)
+	} else {
+		out.DataJSON = fmt.Sprintf(`{"labels":[],"balances":[],"balanceText":[],"changes":[],"changeSigns":[],"events":[],"lowestIndex":-1,"paymentIndex":-1}`)
 	}
 	return out
 }

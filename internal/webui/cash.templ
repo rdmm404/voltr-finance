@@ -290,50 +290,72 @@ templ projectionChart(c *Chart) {
 		</summary>
 		<div class="card-body">
 			<p class="chart-caption">Assumes cards are paid on their payment day, and budgets are spent evenly on them.</p>
-			<div class="chart-scale" aria-hidden="true">{ c.Top }</div>
-			<svg class="chart-plot" role="img" aria-label={ "Projected chequing balance from " + c.Start + " to " + c.End + ". Lowest " + c.Lowest + " on " + c.LowestDate + "." }>
-				<line class="chart-zero" x1="0" x2="100%" y1={ c.ZeroY } y2={ c.ZeroY }></line>
-				if c.CushionY != "" {
-					<line class="chart-cushion" x1="0" x2="100%" y1={ c.CushionY } y2={ c.CushionY }></line>
-				}
-				if c.PaymentX != "" {
-					<line class="series-mark" x1={ c.PaymentX } x2={ c.PaymentX } y1="0" y2="100%"></line>
-				}
-				for _, s := range c.Segments {
-					<line class="chart-line" x1={ s.X1 } y1={ s.Y1 } x2={ s.X2 } y2={ s.Y2 }></line>
-				}
-				<circle class="chart-lowest" cx={ c.LowestX } cy={ c.LowestY } r="5"></circle>
-				for _, day := range c.Days {
-					<rect class="chart-hit" aria-hidden="true" x={ day.X } y="0" width={ day.Width } height="100%">
-						<title>{ day.Date + ": " + day.Balance }</title>
-					</rect>
-				}
-			</svg>
-			<div class="chart-scale chart-axis" aria-hidden="true">
-				<span>{ c.Start }</span>
-				<span>{ c.Bottom }</span>
-				<span>{ c.End }</span>
+			<div class="chart-canvas-wrap">
+				<canvas
+					data-projection-chart
+					data-chart={ c.DataJSON }
+					role="img"
+					aria-label={ "Projected chequing balance from " + c.Start + " to " + c.End + ". Lowest " + c.Lowest + " on " + c.LowestDate + "." }
+				></canvas>
 			</div>
 			<ul class="chart-legend">
 				<li><span class="key-lowest" aria-hidden="true"></span>Lowest point</li>
-				if c.CushionY != "" {
+				if c.HasCushion {
 					<li><span class="key-cushion" aria-hidden="true"></span>Cushion { c.Cushion }</li>
 				}
-				if c.PaymentX != "" {
+				if c.Payment != "" {
 					<li><span class="key-payment" aria-hidden="true"></span>Next card payment { c.Payment }</li>
 				}
 			</ul>
 			<details class="chart-table">
 				<summary class="link">Daily figures</summary>
 				<table>
-					<thead><tr><th scope="col">Day</th><th scope="col">Balance</th></tr></thead>
+					<thead>
+						<tr>
+							<th scope="col">Day</th>
+							if c.HasEvents {
+								<th scope="col">What happened</th>
+							}
+							<th scope="col" class="num">Change</th>
+							<th scope="col" class="num">Balance</th>
+						</tr>
+					</thead>
 					<tbody>
 						for _, day := range c.Days {
-							<tr><th scope="row">{ day.Date }</th><td>{ day.Balance }</td></tr>
+							<tr class={ templ.KV("is-flat", !day.HasEvents && day.Change == ""), templ.KV("is-low", day.IsLowest) }>
+								<th scope="row">{ day.Date }</th>
+								if c.HasEvents {
+									<td class="chart-events-cell">
+										if len(day.Events) == 1 {
+											<span>{ day.Events[0].Label }</span>
+										} else {
+											for _, ev := range day.Events {
+												<div class="chart-event-line">
+													<span>{ ev.Label }</span>
+													<span class={ templ.KV("text-success", ev.Sign == "+"), templ.KV("text-problem", ev.Sign == "-") }>
+														@signed(ev.Sign)
+														{ ev.Amount }
+													</span>
+												</div>
+											}
+										}
+									</td>
+								}
+								<td class={ "num", templ.KV("text-success", day.ChangeSign == "+"), templ.KV("text-problem", day.ChangeSign == "-") }>
+									if day.Change != "" {
+										{ day.Change }
+									} else {
+										<span class="subtle">—</span>
+									}
+								</td>
+								<td class="num">{ day.Balance }</td>
+							</tr>
 						}
 					</tbody>
 				</table>
 			</details>
 		</div>
+		<script src="/assets/vendor/chart.umd.min.js" defer></script>
+		<script src="/assets/chart.js" defer></script>
 	</details>
 }

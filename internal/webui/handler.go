@@ -14,7 +14,7 @@ import (
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
 )
 
-//go:embed assets/dist/* assets/fonts/*.woff2
+//go:embed assets/dist/* assets/fonts/*.woff2 assets/*.js assets/vendor/*.js
 var assetFiles embed.FS
 
 type Handler struct {
@@ -42,6 +42,8 @@ func New(config Config, services Services, logger *slog.Logger) (*Handler, error
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("GET /assets/", embeddedAssets("/assets/", "assets/dist"))
+	mux.Handle("GET /assets/chart.js", embeddedFile("assets/chart.js", "text/javascript; charset=utf-8"))
+	mux.Handle("GET /assets/vendor/chart.umd.min.js", embeddedFile("assets/vendor/chart.umd.min.js", "text/javascript; charset=utf-8"))
 	mux.Handle("GET /assets/fonts/", embeddedAssets("/assets/fonts/", "assets/fonts"))
 	mux.HandleFunc("GET /", h.dashboardPage)
 }
@@ -90,6 +92,19 @@ func embeddedAssets(prefix, dir string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		files.ServeHTTP(w, r)
+	})
+}
+
+func embeddedFile(path, contentType string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := assetFiles.ReadFile(path)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_, _ = w.Write(data)
 	})
 }
 

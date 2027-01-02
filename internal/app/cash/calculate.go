@@ -90,6 +90,7 @@ type movement struct {
 	on    Date
 	card  int64 // charged to this card; zero is chequing
 	cents int64 // added to chequing, or to what the card owes
+	label string
 }
 
 func newCalculation(in Snapshot, now time.Time) *calculation {
@@ -423,7 +424,7 @@ func (c *calculation) onePay(source IncomeSource, pay Payday) {
 				item.CountedCents = item.AmountCents
 			}
 			if pay.PayOn <= c.until {
-				c.project(pay.PayOn, item.AmountCents)
+				c.project(pay.PayOn, item.AmountCents, source.Name+" pay")
 			}
 			if DaysBetween(opened, pay.PayOn) <= 2 || c.looksLanded(item) {
 				about.Code = CodePayMayHaveLanded
@@ -455,7 +456,7 @@ func (c *calculation) waitingPay(source IncomeSource, item *PayItem, about Notic
 	} else {
 		item.CountedCents = item.AmountCents
 	}
-	c.project(next, item.AmountCents)
+	c.project(next, item.AmountCents, source.Name+" pay")
 	about.Code = CodePayWaiting
 	c.warn(about, "the %s pay due %s has not landed and %s", source.Name, item.PayOn, outcome)
 }
@@ -532,8 +533,8 @@ func (c *calculation) results() {
 }
 
 // project adds a movement of chequing.
-func (c *calculation) project(on Date, cents int64) {
-	c.events = append(c.events, movement{on: on, cents: cents})
+func (c *calculation) project(on Date, cents int64, label string) {
+	c.events = append(c.events, movement{on: on, cents: cents, label: label})
 }
 
 // nextPayment is the first payment day of a card on or after a day.
@@ -639,29 +640,42 @@ func (c *calculation) projection() (projection *Projection, from Date) {
 	}
 
 	out := &Projection{Days: make([]DayBalance, 0, projectionDays), Payments: []CardPayment{}}
-	pay := func(a AccountState, day Date) {
+	var day0Events []DayEvent
+	pay := func(a AccountState, day Date, events *[]DayEvent) {
 		if owed[a.ID] > 0 {
-			out.Payments = append(out.Payments, CardPayment{AccountID: a.ID, Account: a.Name, Date: day, AmountCents: owed[a.ID]})
-			balance -= owed[a.ID]
+			amount := owed[a.ID]
+			out.Payments = append(out.Payments, CardPayment{AccountID: a.ID, Account: a.Name, Date: day, AmountCents: amount})
+			*events = append(*events, DayEvent{Label: a.Name + " payment", AmountCents: -amount})
+			balance -= amount
 			owed[a.ID] = 0
 		}
 	}
 	for _, a := range cards {
 		if missed[a.ID] {
-			pay(a, c.today)
+			pay(a, c.today, &day0Events)
 		}
 	}
 	for n := range projectionDays {
 		day := c.today.AddDays(n)
+		var events []DayEvent
+		if n == 0 && len(day0Events) > 0 {
+			events = append(events, day0Events...)
+		}
 		for _, m := range moves[day] {
 			if m.card != 0 {
 				owed[m.card] += m.cents
 			} else {
 				balance += m.cents
+				if m.cents != 0 {
+					events = append(events, DayEvent{Label: m.label, AmountCents: m.cents})
+				}
 			}
 		}
 		if len(cards) == 0 {
 			balance -= spend[day]
+			if spend[day] != 0 {
+				events = append(events, DayEvent{Label: "Budget spending", AmountCents: -spend[day]})
+			}
 		} else {
 			soonest := slices.MinFunc(cards, func(a, b AccountState) int {
 				return compareDates(nextPayment(a.Account, day), nextPayment(b.Account, day))
@@ -670,10 +684,10 @@ func (c *calculation) projection() (projection *Projection, from Date) {
 		}
 		for _, a := range cards {
 			if nextPayment(a.Account, day) == day {
-				pay(a, day)
+				pay(a, day, &events)
 			}
 		}
-		out.Days = append(out.Days, DayBalance{Date: day, BalanceCents: balance})
+		out.Days = append(out.Days, DayBalance{Date: day, BalanceCents: balance, Events: events})
 		if n == 0 || balance < out.Lowest.BalanceCents {
 			out.Lowest = out.Days[n]
 		}

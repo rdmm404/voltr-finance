@@ -184,6 +184,14 @@ func TestHandlerRedirectRenderAssetsAndErrors(t *testing.T) {
 	if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "font/woff2" || response.Header().Get("Cache-Control") == "" {
 		t.Fatalf("font status=%d headers=%v", response.Code, response.Header())
 	}
+	for _, asset := range []string{"/assets/vendor/chart.umd.min.js", "/assets/chart.js"} {
+		request = httptest.NewRequest(http.MethodGet, asset, nil)
+		response = httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		if response.Code != http.StatusOK || !strings.Contains(response.Header().Get("Content-Type"), "javascript") || response.Header().Get("Cache-Control") == "" {
+			t.Fatalf("%s status=%d headers=%v", asset, response.Code, response.Header())
+		}
+	}
 	request = httptest.NewRequest(http.MethodGet, "/?month=bad", nil)
 	response = httptest.NewRecorder()
 	mux.ServeHTTP(response, request)

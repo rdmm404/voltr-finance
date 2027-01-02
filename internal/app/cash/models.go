@@ -593,8 +593,15 @@ type Projection struct {
 }
 
 type DayBalance struct {
-	Date         Date  `json:"date"`
-	BalanceCents int64 `json:"balanceCents"`
+	Date         Date       `json:"date"`
+	BalanceCents int64      `json:"balanceCents"`
+	Events       []DayEvent `json:"events,omitempty"`
+}
+
+// DayEvent is one movement that changed the projected chequing balance on a day.
+type DayEvent struct {
+	Label       string `json:"label"`
+	AmountCents int64  `json:"amountCents"` // positive is into chequing, negative is out
 }
 
 type CardPayment struct {
