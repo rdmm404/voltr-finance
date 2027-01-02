@@ -42,8 +42,6 @@ const (
 	ChangeLineAdded   ChangeKind = "line_added"
 	ChangeLineUpdated ChangeKind = "line_updated"
 	ChangeLineDeleted ChangeKind = "line_deleted"
-	// ChangeRecurring is a line following its bills and subscriptions.
-	ChangeRecurring ChangeKind = "recurring"
 )
 
 // LineState is a budget line as it stood at one moment.
@@ -51,7 +49,6 @@ type LineState struct {
 	ID               int64    `json:"id"`
 	Name             string   `json:"name"`
 	AllocationAmount string   `json:"allocationAmount"`
-	RecurringAmount  string   `json:"recurringAmount,omitempty"`
 	SortOrder        int32    `json:"sortOrder"`
 	Categories       []string `json:"categories"` // codes
 }
@@ -112,31 +109,19 @@ func planMove(lines []ReportLineData, fromRef, toRef LineRef, amount int64) (Mov
 	if from.ID == to.ID {
 		return Move{}, apperrors.Validation("the two lines are the same")
 	}
-	var values [4]int64
-	for i, value := range []string{from.AllocationAmount, from.ActualAmount, to.AllocationAmount, orZero(from.RecurringAmount)} {
+	var values [3]int64
+	for i, value := range []string{from.AllocationAmount, from.ActualAmount, to.AllocationAmount} {
 		if values[i], err = cents(value); err != nil {
 			return Move{}, apperrors.Internal(fmt.Errorf("invalid stored amount: %w", err))
 		}
 	}
-	allocation, spent, destination, recurring := values[0], values[1], values[2], values[3]
-	// Bills and subscriptions keep their part of a line.
-	if recurring > max(spent, 0) && allocation-amount < recurring {
-		return Move{}, apperrors.Conflict(apperrors.CodeBudgetConflict, fmt.Sprintf("only %s can be moved out of %s: %s of %s is for its bills and subscriptions",
-			formatCents(allocation-recurring), from.Name, formatCents(recurring), formatCents(allocation)), nil)
-	}
+	allocation, spent, destination := values[0], values[1], values[2]
 	// Refunds can make spending negative; an allocation still cannot go below zero.
 	if floor := max(spent, 0); allocation-amount < floor {
 		return Move{}, apperrors.Conflict(apperrors.CodeBudgetConflict, fmt.Sprintf("only %s can be moved out of %s: %s of %s is spent",
 			formatCents(max(allocation-floor, 0)), from.Name, formatCents(spent), formatCents(allocation)), nil)
 	}
 	return Move{FromLineID: from.ID, FromAmount: formatCents(allocation - amount), ToLineID: to.ID, ToAmount: formatCents(destination + amount)}, nil
-}
-
-func orZero(amount string) string {
-	if amount == "" {
-		return "0"
-	}
-	return amount
 }
 
 func findLine(lines []ReportLineData, ref LineRef) (ReportLineData, error) {

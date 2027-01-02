@@ -270,9 +270,7 @@ CREATE TABLE transactions.budget_line (
     sort_order integer NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    recurring_amount numeric(12,2) DEFAULT 0 NOT NULL,
-    CONSTRAINT budget_line_allocation_amount_check CHECK ((allocation_amount >= (0)::numeric)),
-    CONSTRAINT budget_line_recurring_amount_check CHECK (((recurring_amount >= (0)::numeric) AND (recurring_amount <= allocation_amount)))
+    CONSTRAINT budget_line_allocation_amount_check CHECK ((allocation_amount >= (0)::numeric))
 );
 
 
@@ -1955,4 +1953,5 @@ INSERT INTO transactions.schema_migrations (version) VALUES
     ('20260508000000'),
     ('20260510000000'),
     ('20261224010000'),
-    ('20261224020000');
+    ('20261224020000'),
+    ('20270102000000');

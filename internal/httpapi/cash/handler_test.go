@@ -227,12 +227,12 @@ func TestAccountsAreListedInOrder(t *testing.T) {
 }
 
 func TestRecurringPayments(t *testing.T) {
-	repo := &memory{settings: appcash.DefaultSettings(), changes: []appcash.LineChange{{Budget: "Home", Month: "2026-03-01", Line: "Bills", BeforeCents: 1000, AfterCents: 6500, RecurringCents: 5500}}}
+	repo := &memory{settings: appcash.DefaultSettings()}
 	router := newRouter(appcash.NewService(repo, func() time.Time { return testNow }))
 	run(t, router,
 		post("/v1/cash/accounts", `{"userId":1,"name":"Visa","kind":"card","balance":"0","asOf":"2026-03-01T14:00:00Z"}`, 201),
 		post("/v1/cash/costs", `{"userId":1,"name":"Phone","kind":"subscription","amount":"55","firstDueOn":"2026-03-15","every":{"count":1,"unit":"month"},"category":"rent","householdId":1,"fromAccount":"visa","statementPattern":"telco"}`, 201,
-			`"kind":"subscription"`, `"every":{"count":1,"unit":"month"}`, `"statementPattern":"telco"`, `"budgetChanges":[{"budget":"Home","month":"2026-03","line":"Bills","before":"10.00","after":"65.00","recurring":"55.00"}]`),
+			`"kind":"subscription"`, `"every":{"count":1,"unit":"month"}`, `"statementPattern":"telco"`),
 		post("/v1/cash/costs", `{"userId":1,"name":"phone","amount":"1","firstDueOn":"2026-03-15"}`, 409, "already exists"),
 		post("/v1/cash/costs", `{"userId":1,"name":"Old","amount":"1","firstDueOn":"2025-12-15","every":{"count":1,"unit":"month"}}`, 400, "next or latest due date"),
 		post("/v1/cash/costs", `{"userId":1,"name":"Odd","amount":"1","firstDueOn":"2026-03-15","every":{"count":1,"unit":"day"}}`, 400, "weeks, months or years"),

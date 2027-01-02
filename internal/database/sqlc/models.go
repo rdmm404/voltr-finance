@@ -85,7 +85,6 @@ type BudgetLine struct {
 	SortOrder        int32              `json:"sortOrder"`
 	CreatedAt        pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt        pgtype.Timestamptz `json:"updatedAt"`
-	RecurringAmount  pgtype.Numeric     `json:"recurringAmount"`
 }
 
 type BudgetLineCategory struct {

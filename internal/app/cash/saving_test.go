@@ -646,20 +646,17 @@ func TestATransferLeavesEnoughForACardDueAfterTodaysPay(t *testing.T) {
 	}
 }
 
-func TestABudgetedBillThatSavingsPaysIsHeldOnce(t *testing.T) {
-	budgeted := func(savings int64) *world {
+func TestABillThatSavingsPaysIsHeldOnce(t *testing.T) {
+	saved := func(savings int64) *world {
 		w := base()
 		w.open(savingsID, at("2026-12-20", 12), savings)
-		l := budgetLine(6, "Insurance", 500, 77)
-		l.RecurringCents = dollars(500)
-		w.Budgets[1].Lines = append(w.Budgets[1].Lines, l)
 		w.Costs = []PlannedCost{{ID: 1, Name: "Insurance", Kind: Bill, AmountCents: dollars(500), FirstDueOn: "2026-12-22", Every: &Every{1, Months}, CategoryID: ptr(int64(77)), PaidFromAccountID: ptr(savingsID)}}
 		return w
 	}
-	budgeted(9000).wantFree(t, 4790)
-	budgeted(0).wantFree(t, 4790-500)
+	saved(9000).wantFree(t, 4790)
+	saved(0).wantFree(t, 4790-500)
 	for payer, want := range map[int64]int64{savingsID: 4790, chequingID: 4790 - 500, cardAID: 4790 - 500} {
-		w := budgeted(9000)
+		w := saved(9000)
 		paid := w.spend("2026-12-22", 500, 77, nil)
 		w.on(payer)
 		w.paid(0, "2026-12-22", paid).Status = Paid

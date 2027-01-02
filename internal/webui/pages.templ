@@ -58,6 +58,12 @@ templ SummaryProgress(summary SummaryView) {
 			</span>
 		</div>
 		<progress value={ summary.Progress } max="100" data-state={ string(summary.State) }>{ summary.Progress }%</progress>
+		if summary.HasBills {
+			<div class="summary-split">
+				<span>Budgets: <strong>{ summary.ManualSpent }</strong> of { summary.ManualAllocation }</span>
+				<span>Recurring bills: <strong>{ summary.BillsActual }</strong> of { summary.BillsExpected }</span>
+			</div>
+		}
 	</div>
 }
 
@@ -97,26 +103,90 @@ templ TransactionList(items []TransactionView) {
 	}
 }
 
-templ BudgetLine(line LineView) {
-	<details class="budget-line" data-state={ string(line.State) }>
+templ BillRow(bill BillView) {
+	<details class="bill-row" data-state={ string(bill.State) }>
 		<summary>
-			<div class="line-heading">
-				<h3>{ line.Name }</h3>
-				@StateText(line.State)
+			<div class="bill-heading">
+				<span class="bill-name">{ bill.Name }</span>
+				<span class="bill-meta">
+					{ bill.Kind } ·
+					<span class={ "bill-status", templ.KV("bill-status-paid", bill.Status == "paid"), templ.KV("bill-status-partly", bill.Status == "partly_paid") }>{ bill.StatusLabel }</span>
+				</span>
 			</div>
-			<span class="line-amount"><strong>{ line.Actual }</strong> <span class="sub">of { line.Allocation }</span></span>
-			<span class="line-pct">{ line.Progress }%</span>
+			<span class="bill-amount">
+				<strong>{ bill.Actual }</strong>
+				<span class="sub">
+					of
+					if bill.Rough {
+						~
+					}
+					{ bill.Expected }
+				</span>
+			</span>
 			<span class="marker" aria-hidden="true"></span>
-			if line.Categories != "" {
-				<p class="line-categories">{ line.Categories }</p>
-			}
-			<progress value={ line.Progress } max="100" data-state={ string(line.State) }>{ line.Progress }%</progress>
 		</summary>
 		<div class="line-detail">
-			<div class="remaining-note"><span>Remaining in this line</span><strong>{ line.Remaining }</strong></div>
-			@TransactionList(line.Transactions)
+			<div class="remaining-note">
+				<span>Due { bill.DueLabel } · { bill.Category }</span>
+				<strong>{ bill.Remaining } left</strong>
+			</div>
+			if len(bill.Transactions) == 0 {
+				<p class="empty-copy px-0">No payment logged yet.</p>
+			} else {
+				@TransactionList(bill.Transactions)
+			}
 		</div>
 	</details>
+}
+
+templ BudgetLine(line LineView) {
+	<div class="budget-line-group">
+		<details class="budget-line" data-state={ string(line.State) }>
+			<summary>
+				<div class="line-heading">
+					<h3>{ line.Name }</h3>
+					@StateText(line.State)
+				</div>
+				<span class="line-amount"><strong>{ line.Actual }</strong> <span class="sub">of { line.Allocation }</span></span>
+				<span class="line-pct">{ line.Progress }%</span>
+				<span class="marker" aria-hidden="true"></span>
+				if line.Categories != "" {
+					<p class="line-categories">{ line.Categories }</p>
+				}
+				<progress value={ line.Progress } max="100" data-state={ string(line.State) }>{ line.Progress }%</progress>
+			</summary>
+			<div class="line-detail">
+				<div class="remaining-note"><span>Remaining in this line</span><strong>{ line.Remaining }</strong></div>
+				@TransactionList(line.Transactions)
+			</div>
+		</details>
+		if len(line.Bills) > 0 {
+			<div class="attached-bills" aria-label={ "Recurring bills under " + line.Name }>
+				for _, bill := range line.Bills {
+					@BillRow(bill)
+				}
+			</div>
+		}
+	</div>
+}
+
+templ BillCategoryGroup(group BillGroupView) {
+	<div class="bill-category-group" data-state={ string(group.State) }>
+		<div class="bill-category-head">
+			<div class="line-heading">
+				<h3>{ group.Category }</h3>
+				<span class="bill-tag">Recurring</span>
+			</div>
+			<span class="line-amount"><strong>{ group.Actual }</strong> <span class="sub">of { group.Expected }</span></span>
+			<span class="line-pct">{ group.Progress }%</span>
+			<progress value={ group.Progress } max="100" data-state={ string(group.State) }>{ group.Progress }%</progress>
+		</div>
+		<div class="attached-bills" aria-label={ "Recurring bills in " + group.Category }>
+			for _, bill := range group.Bills {
+				@BillRow(bill)
+			}
+		</div>
+	</div>
 }
 
 templ ScopeReport(scope ScopeView) {
@@ -134,6 +204,9 @@ templ ScopeReport(scope ScopeView) {
 				for _, line := range scope.Lines {
 					@BudgetLine(line)
 				}
+				for _, group := range scope.BillGroups {
+					@BillCategoryGroup(group)
+				}
 				if len(scope.Unmapped) > 0 {
 					<details class="unmapped-line">
 						<summary>
@@ -146,7 +219,7 @@ templ ScopeReport(scope ScopeView) {
 						</div>
 					</details>
 				}
-				if len(scope.Lines) == 0 && len(scope.Unmapped) == 0 {
+				if len(scope.Lines) == 0 && len(scope.BillGroups) == 0 && len(scope.Unmapped) == 0 {
 					<p class="empty-copy">No budget lines or transactions yet.</p>
 				}
 			</div>

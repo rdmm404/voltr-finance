@@ -2,6 +2,8 @@
 
 The read-only monthly dashboard is served at `https://finance.homelab.voltr.org/`. The canonical URL includes `month=YYYY-MM`; optional `userId` and `householdId` query parameters select bookmarkable report owners. Missing monthly budgets are shown as empty states and are never created by the UI.
 
+Manual budget lines track variable spending caps separately from recurring bills. Recurring bills due in the selected budget month (respecting `budgetMonthOffset`) are shown transparently under their category in each owner's scope — attached beneath any matching manual budget line without altering its manual progress, or grouped under a recurring category section when no manual budget line covers that category. Scope and combined summaries show both the combined monthly totals and the budgets-vs-recurring-bills split whenever recurring bills exist in that month.
+
 ## Cash position
 
 For the current month, a panel above the budgets shows the selected user's free to spend and unbudgeted cash, what limits them, where the money in chequing is going, transfers worth making, the sum behind the figures, when each account was last checked against the bank, what is coming up, bills and subscriptions with their state, savings with their pockets (not counted) and the projected chequing balance for six weeks. It covers the households the selected user belongs to, whichever household is on screen. Other months have no panel.

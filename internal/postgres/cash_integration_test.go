@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -121,7 +120,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 		t.Fatalf("midnight row moved to %s", moved.UTC())
 	}
 	for budget, want := range map[int64]string{november: "9.99", december: "1.00"} {
-		lines, err := sqlc.New(tx).ListBudgetReportLines(ctx, sqlc.ListBudgetReportLinesParams{BudgetID: budget, BillsIn: []int64{}, BillsOut: []int64{}})
+		lines, err := sqlc.New(tx).ListBudgetReportLines(ctx, sqlc.ListBudgetReportLinesParams{BudgetID: budget, RecurringIds: []int64{}, CostIn: []int64{}, CostOut: []int64{}})
 		ok(err)
 		value, err := lines[0].ActualAmount.Value()
 		ok(err)
@@ -262,33 +261,28 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 
 	ok(service.EditIncomeSource(ctx, userID, job, appcash.IncomeSourcePatch{FixedNetCents: patch.Set(int64(250000))}))
 
-	// Planned costs. The rent of the 31st is January's, and January's line already
-	// has it.
+	// Planned costs. Recurring bills never modify budget lines.
 	_, err = service.AddPlannedCost(ctx, userID, appcash.PlannedCostInput{Name: "Festival", AmountCents: 40000, FirstDueOn: "2026-12-30", PaidFrom: &appcash.Ref{Name: "card"}})
 	ok(err)
 	monthly := &appcash.Every{Count: 1, Unit: appcash.Months}
-	line := func(budget int64) (total, recurring string) {
+	line := func(budget int64) string {
 		t.Helper()
-		ok(tx.QueryRow(ctx, `SELECT allocation_amount::text, recurring_amount::text FROM budget_line WHERE budget_id=$1`, budget).Scan(&total, &recurring))
-		return
+		var total string
+		ok(tx.QueryRow(ctx, `SELECT allocation_amount::text FROM budget_line WHERE budget_id=$1`, budget).Scan(&total))
+		return total
 	}
 	rent := appcash.PlannedCostInput{
 		Name: "Rent", AmountCents: 200000, FirstDueOn: "2026-12-31", Every: monthly, Statement: " landlord|rent co ",
-		CategoryCode: code, HouseholdID: &householdID, BudgetMonthOffset: 1, AlreadyInBudget: true,
+		CategoryCode: code, HouseholdID: &householdID, BudgetMonthOffset: 1,
 	}
-	_, err = service.AddPlannedCost(ctx, userID, rent)
-	if kind(err, apperrors.KindValidation); !strings.Contains(err.Error(), "its due date in 2026-11") {
-		t.Fatal(err)
-	}
-	rent.AlreadyInBudget = false
 	exec(`UPDATE budget_line SET allocation_amount=0.50 WHERE budget_id=$1`, january)
-	saved, err := service.AddPlannedCost(ctx, userID, rent)
+	_, err = service.AddPlannedCost(ctx, userID, rent)
 	ok(err)
-	if total, recurring := line(january); total != "2000.50" || recurring != "2000.00" || len(saved.Budgets) != 1 || saved.Budgets[0].RecurringCents != 200000 {
-		t.Fatalf("January's line = %s with %s recurring; %+v", total, recurring, saved)
+	if total := line(january); total != "0.50" {
+		t.Fatalf("January's line = %s, want untouched 0.50", total)
 	}
-	if total, recurring := line(december); total != "2000.50" || recurring != "0.00" {
-		t.Fatalf("December's line = %s with %s recurring", total, recurring)
+	if total := line(december); total != "2000.50" {
+		t.Fatalf("December's line = %s, want untouched 2000.50", total)
 	}
 	_, err = service.AddPlannedCost(ctx, userID, appcash.PlannedCostInput{Name: "rent", AmountCents: 1, FirstDueOn: "2027-01-01"})
 	kind(err, apperrors.KindConflict)
@@ -316,10 +310,10 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	}
 	month(unbudgeted - 40000 - 200000 - 100000)
 
-	// A new price leaves January's bill, and its line, as they are.
+	// A new price leaves January's bill and all budget lines untouched.
 	edited, err := service.EditPlannedCost(ctx, userID, rentRef, appcash.PlannedCostPatch{AmountCents: patch.Set(int64(210000)), PriceFrom: "2027-01-31", Notes: patch.Set("raised")})
 	ok(err)
-	if len(edited.Budgets) != 0 || len(edited.Prices) != 1 {
+	if len(edited.Prices) != 1 {
 		t.Fatalf("edited=%+v", edited)
 	}
 	// Every price is in one table, the first from the first due date.
@@ -345,13 +339,13 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	february := budgetFor("2027-02-01", "2027-02-28")
 	edited, err = service.EditPlannedCost(ctx, userID, rentRef, appcash.PlannedCostPatch{Notes: patch.Set("raised in the new year")})
 	ok(err)
-	if total, recurring := line(february); recurring != "2100.00" || total != "4100.50" {
-		t.Fatalf("February's line = %s with %s recurring; %+v", total, recurring, edited)
+	if total := line(february); total != "2000.50" {
+		t.Fatalf("February's line = %s, want untouched 2000.50; %+v", total, edited)
 	}
 	var changes int
-	ok(tx.QueryRow(ctx, `SELECT count(*) FROM budget_change WHERE kind='recurring' AND budget_id = ANY($1)`, []int64{january, february}).Scan(&changes))
-	if changes != 2 {
-		t.Fatalf("%d changes in the budget history", changes)
+	ok(tx.QueryRow(ctx, `SELECT count(*) FROM budget_change WHERE budget_id = ANY($1)`, []int64{january, february}).Scan(&changes))
+	if changes != 0 {
+		t.Fatalf("%d unexpected changes in the budget history", changes)
 	}
 	costs, err := service.ListPlannedCosts(ctx, userID)
 	ok(err)
@@ -442,8 +436,8 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	kind(err, apperrors.KindConflict)
 	ended, err := service.EndPlannedCost(ctx, userID, rentRef, "2026-12-01")
 	ok(err)
-	if total, recurring := line(january); total != "0.50" || recurring != "0.00" || len(ended.Budgets) != 2 {
-		t.Fatalf("January's line after the end = %s with %s recurring; %+v", total, recurring, ended)
+	if total := line(january); total != "0.50" || ended.EndsOn != "2026-12-01" {
+		t.Fatalf("January's line after the end = %s; %+v", total, ended)
 	}
 
 	ok(service.EndIncomeSource(ctx, userID, job, "2026-12-24"))
@@ -589,7 +583,6 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	rejects("spending on someone else's account", `UPDATE transaction SET author_id=$1 WHERE id=$2`, stranger, logged)
 	rejects("a chequing account with a payment day", `UPDATE account SET payment_day=3 WHERE id=$1`, chequing.ID)
 	rejects("a bill that does not repeat", `UPDATE planned_cost SET every_count=NULL, every_unit=NULL WHERE kind='bill'`)
-	rejects("a line smaller than its bills", `UPDATE budget_line SET recurring_amount=allocation_amount+1 WHERE budget_id=$1`, january)
 	rejects("a checkpoint update", `UPDATE transaction_checkpoint SET complete_through='2027-01-01'`)
 	rejects("a receipt without an amount", `UPDATE paycheque SET received_amount=NULL WHERE pay_on='2026-12-24'`)
 	rejects("a transaction paying two costs", `INSERT INTO planned_cost_payment(transaction_id,planned_cost_id,due_on) SELECT transaction_id,planned_cost_id,due_on FROM planned_cost_payment WHERE transaction_id=$1`, logged)

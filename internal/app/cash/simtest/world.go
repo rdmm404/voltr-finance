@@ -71,22 +71,6 @@ type move struct {
 	cents int64
 }
 
-// BillsIn is what the bills of a line come to in a month.
-func (s Scenario) BillsIn(line Line, month time.Time) int64 {
-	var total int64
-	for _, c := range s.Config.Costs {
-		if !c.Repeats() || c.Category != line.Category {
-			continue
-		}
-		for _, due := range c.Dues(MonthEnd(month)) {
-			if c.BudgetMonth(due).Equal(month) && !c.skips(due) {
-				total += c.Cents
-			}
-		}
-	}
-	return total
-}
-
 // Truth is the answer someone who saw everything would give.
 func (s Scenario) Truth() Figures {
 	today, horizon := s.Today(), s.Horizon()
@@ -156,7 +140,7 @@ func (s Scenario) Truth() Figures {
 			if on.After(horizon) {
 				f.Saved += cents
 			}
-			if i := line(c.Category); i >= 0 && c.BudgetMonth(due).Equal(month) {
+			if i := line(c.Category); !c.Repeats() && i >= 0 && c.BudgetMonth(due).Equal(month) {
 				owing[i] += owed
 				if on.After(horizon) {
 					later[i] = append(later[i], inLine{on, owed, cents})
@@ -181,18 +165,11 @@ func (s Scenario) Truth() Figures {
 
 	var toSpend int64
 	for i, l := range s.Config.Lines {
-		left := l.Hand + s.BillsIn(l, month)
-		for _, c := range s.Config.Costs {
-			if !c.Repeats() || c.Category != l.Category || c.PaidFrom != Savings {
+		left := l.Hand
+		for _, e := range s.Happened() {
+			if e.Kind == CostPaid && s.Cost(e.Cost).Repeats() {
 				continue
 			}
-			for _, due := range c.Dues(end) {
-				if c.BudgetMonth(due).Equal(month) && !c.skips(due) {
-					left -= c.Cents // savings pays it, not this month's money
-				}
-			}
-		}
-		for _, e := range s.Happened() {
 			counts := MonthStart(DayOf(e.At))
 			if e.Kind == CostPaid {
 				counts = s.Cost(e.Cost).BudgetMonth(e.Due) // whatever day it was paid

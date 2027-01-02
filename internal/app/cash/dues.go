@@ -111,10 +111,15 @@ func (c *calculation) listDues() []*due {
 // bills and subscriptions those of the same name.
 func (c *calculation) match() {
 	c.dues = c.listDues()
-	for _, cost := range slices.Concat(c.in.Costs, c.in.SharedCosts) {
+	for _, cost := range c.in.Costs {
 		for _, o := range cost.Occurrences {
+			if o.Status == Skipped {
+				continue
+			}
 			for _, id := range o.Payments {
-				if cost.CategoryID != nil {
+				if cost.Repeats() {
+					c.recurringPays[id] = true
+				} else if cost.CategoryID != nil {
 					c.months[id] = o.DueOn.AddMonths(cost.BudgetMonthOffset)
 				}
 			}
@@ -140,9 +145,70 @@ func (c *calculation) match() {
 		slices.SortStableFunc(d.payments, func(a, b *Transaction) int { return a.At.Compare(b.At) })
 		for _, t := range d.payments {
 			d.item.TransactionIDs = append(d.item.TransactionIDs, t.ID)
+			if d.cost.Repeats() {
+				c.recurringPays[t.ID] = true
+			}
 		}
 		if d.settled() {
 			d.item.Status, d.item.PaidOn = Paid, DateOf(d.payments[len(d.payments)-1].At)
+		}
+	}
+	c.matchShared()
+}
+
+// matchShared finds transactions paying other household members' recurring bills
+// so manual household budget lines exclude them, matching the budget report.
+func (c *calculation) matchShared() {
+	if len(c.in.SharedCosts) == 0 {
+		return
+	}
+	var owners []int64
+	for _, cost := range c.in.SharedCosts {
+		if !slices.Contains(owners, cost.UserID) {
+			owners = append(owners, cost.UserID)
+		}
+	}
+	slices.Sort(owners)
+	claimed := map[int64]bool{}
+	for id := range c.pays {
+		claimed[id] = true
+	}
+	for _, owner := range owners {
+		in := Snapshot{UserID: owner, Transactions: c.in.Transactions}
+		for id := range claimed {
+			in.PaidElsewhere = append(in.PaidElsewhere, id)
+		}
+		for _, cost := range c.in.SharedCosts {
+			if cost.UserID == owner {
+				in.Costs = append(in.Costs, cost)
+				continue
+			}
+			for _, o := range cost.Occurrences {
+				if o.Status != Skipped {
+					in.PaidElsewhere = append(in.PaidElsewhere, o.Payments...)
+				}
+			}
+		}
+		sub := newCalculation(in, c.until.Time())
+		sub.until = c.until
+		sub.match()
+		for _, cost := range in.Costs {
+			for _, o := range cost.Occurrences {
+				if o.Status != Skipped && cost.Repeats() {
+					for _, id := range o.Payments {
+						claimed[id] = true
+						c.recurringPays[id] = true
+					}
+				}
+			}
+		}
+		for _, d := range sub.dues {
+			if d.cost.Repeats() && d.item.Status != Skipped {
+				for _, t := range d.payments {
+					claimed[t.ID] = true
+					c.recurringPays[t.ID] = true
+				}
+			}
 		}
 	}
 }
@@ -246,7 +312,7 @@ func (c *calculation) unpaid(d *due) {
 		return
 	}
 	rest := d.left()
-	if d.budgetMonth == c.today.MonthStart() {
+	if !d.cost.Repeats() && d.budgetMonth == c.today.MonthStart() {
 		if l := c.lineFor(d.cost.HouseholdID, d.cost.CategoryID); l != nil {
 			d.item.CoveredByBudgetCents = min(l.room(), rest)
 			l.covered += d.item.CoveredByBudgetCents

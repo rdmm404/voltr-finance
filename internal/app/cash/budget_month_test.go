@@ -1,7 +1,7 @@
 package cash
 
 import (
-	"maps"
+	"slices"
 	"testing"
 )
 
@@ -85,7 +85,7 @@ func TestAMonthGivenByHandWinsOverTheBills(t *testing.T) {
 	}
 }
 
-func TestBudgetMonthsOfAHouseholdsBills(t *testing.T) {
+func TestMatchMonthOfAHouseholdsBills(t *testing.T) {
 	const partner int64 = 2
 	w := rentWorld()
 	w.Transactions = nil
@@ -102,29 +102,37 @@ func TestBudgetMonthsOfAHouseholdsBills(t *testing.T) {
 	internet := named("2026-12-30", 80, fun, "Internet")
 	linked := named("2027-02-09", 2000, rent, "e-transfer")
 	w.paid(0, "2027-01-31", linked)
-	want := map[int64]Date{byName: "2027-01-01", internet: "2027-01-01", linked: "2027-02-01"}
-	if got := BudgetMonths(w.Costs, w.Transactions, "2027-02-28"); !maps.Equal(got, want) {
-		t.Fatalf("got %v want %v", got, want)
+
+	jan := MatchMonth(w.Costs, w.Transactions, "2027-01-01", "2027-02-28", ptr(household), nil)
+	wantExcluded := []int64{byName, internet, linked}
+	if !slices.Equal(jan.RecurringTransactionIDs, wantExcluded) {
+		t.Fatalf("excluded=%v want %v", jan.RecurringTransactionIDs, wantExcluded)
+	}
+	if len(jan.Bills) != 2 || jan.Bills[0].Name != "Rent" || jan.Bills[0].PaidCents != dollars(2000) || jan.Bills[1].Name != "Internet" || jan.Bills[1].PaidCents != dollars(80) {
+		t.Fatalf("jan bills=%+v", jan.Bills)
+	}
+	feb := MatchMonth(w.Costs, w.Transactions, "2027-02-01", "2027-03-31", ptr(household), nil)
+	if len(feb.Bills) != 2 || feb.Bills[0].Name != "Rent" || feb.Bills[0].PaidCents != dollars(2000) || feb.Bills[1].Name != "Internet" || feb.Bills[1].PaidCents != 0 {
+		t.Fatalf("feb bills=%+v", feb.Bills)
 	}
 }
 
 func TestNextMonthsLeftoverCountsRentOnce(t *testing.T) {
 	left := func(change func(*world)) int64 {
 		w := base()
+		w.Budgets[0].Lines = w.Budgets[0].Lines[1:] // Rent is a recurring bill, not a manual line
 		change(w)
 		c := newCalculation(w.Snapshot, at("2026-12-20", 15))
 		c.run()
 		return *c.leftNextMonth()
 	}
 	bill := func(w *world, due Date, offset int) {
-		w.Budgets[0].Lines[0].RecurringCents = dollars(2000)
 		w.Costs = []PlannedCost{{ID: 1, Name: "Rent", Kind: Bill, AmountCents: dollars(2000), FirstDueOn: due, Every: &Every{1, Months},
 			CategoryID: ptr(rent), HouseholdID: ptr(household), BudgetMonthOffset: offset}}
 	}
-	// Pays of 5000, budgets of 3100 with one rent in them.
-	const want = 5000 - 3100
+	// Pays of 5000, manual budgets of 1100, and one rent of 2000.
+	const want = 5000 - 1100 - 2000
 	for name, change := range map[string]func(*world){
-		"no bill":            func(*world) {},
 		"due in its month":   func(w *world) { bill(w, "2026-12-01", 0) },
 		"due the day before": func(w *world) { bill(w, "2026-12-31", 1) },
 		"moved into its month": func(w *world) {

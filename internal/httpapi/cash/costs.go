@@ -81,17 +81,9 @@ func (l labels) cost(item appcash.PlannedCost, today appcash.Date) api.PlannedCo
 	return result
 }
 
-// saved is a cost after a write, and the budgets that followed.
-func (h *Handler) saved(ctx context.Context, userID int64, item appcash.SavedCost) (api.SavedCost, error) {
+func (h *Handler) costReply(ctx context.Context, userID int64, item appcash.PlannedCost) (api.PlannedCost, error) {
 	names, err := h.labels(ctx, userID)
-	result := api.SavedCost{PlannedCost: names.cost(item.PlannedCost, h.today()), BudgetChanges: make([]api.BudgetLineChange, 0, len(item.Budgets)), Remarks: item.Notes}
-	for _, change := range item.Budgets {
-		result.BudgetChanges = append(result.BudgetChanges, api.BudgetLineChange{
-			HouseholdID: change.HouseholdID, Budget: change.Budget, Month: string(change.Month)[:7], Line: change.Line,
-			Before: money(change.BeforeCents), After: money(change.AfterCents), Recurring: money(change.RecurringCents),
-		})
-	}
-	return result, err
+	return names.cost(item, h.today()), err
 }
 
 func (l labels) occurrence(item appcash.CostItem, today appcash.Date) api.Occurrence {
@@ -231,25 +223,24 @@ func every(value *api.Every) *appcash.Every {
 	return &appcash.Every{Count: value.Count, Unit: appcash.Unit(value.Unit)}
 }
 
-func (h *Handler) createCost(ctx context.Context, body api.CreatePlannedCostRequest) (api.SavedCost, error) {
+func (h *Handler) createCost(ctx context.Context, body api.CreatePlannedCostRequest) (api.PlannedCost, error) {
 	input := appcash.PlannedCostInput{
 		Name: body.Name, Kind: appcash.CostKind(body.Kind), Varies: body.Rough, Every: every(body.Every),
 		CategoryCode: body.Category, HouseholdID: body.HouseholdID, Statement: body.StatementPattern, SaveUp: body.SaveUp,
-		AlreadyInBudget:   body.AlreadyInBudget,
 		BudgetMonthOffset: body.BudgetMonthOffset, Notes: body.Notes,
 	}
 	var err error
 	if input.AmountCents, err = parseMoney("amount", body.Amount); err != nil {
-		return api.SavedCost{}, err
+		return api.PlannedCost{}, err
 	}
 	if input.FirstDueOn, err = requiredDate("firstDueOn", body.FirstDueOn); err != nil {
-		return api.SavedCost{}, err
+		return api.PlannedCost{}, err
 	}
 	if input.EndsOn, err = date("endsOn", body.EndsOn); err != nil {
-		return api.SavedCost{}, err
+		return api.PlannedCost{}, err
 	}
 	if input.SaveFrom, err = monthStart("saveFrom", body.SaveFrom); err != nil {
-		return api.SavedCost{}, err
+		return api.PlannedCost{}, err
 	}
 	if body.FromAccount != "" {
 		input.PaidFrom = &appcash.Ref{Name: body.FromAccount}
@@ -259,9 +250,9 @@ func (h *Handler) createCost(ctx context.Context, body api.CreatePlannedCostRequ
 	}
 	created, err := h.service.AddPlannedCost(ctx, body.UserID, input)
 	if err != nil {
-		return api.SavedCost{}, h.unknownAccount(ctx, body.UserID, err, given(body.FromAccount, body.Pocket)...)
+		return api.PlannedCost{}, h.unknownAccount(ctx, body.UserID, err, given(body.FromAccount, body.Pocket)...)
 	}
-	return h.saved(ctx, body.UserID, created)
+	return h.costReply(ctx, body.UserID, created)
 }
 
 // given drops the names that were left out.
@@ -405,18 +396,18 @@ func (h *Handler) costPatch(ctx context.Context, body api.UpdatePlannedCostReque
 	return edit, nil
 }
 
-func (h *Handler) editCost(ctx context.Context, body api.UpdatePlannedCostRequest) (api.SavedCost, error) {
+func (h *Handler) editCost(ctx context.Context, body api.UpdatePlannedCostRequest) (api.PlannedCost, error) {
 	unchanged := api.UpdatePlannedCostRequest{UserID: body.UserID, Cost: body.Cost}
 	if body == unchanged {
-		return api.SavedCost{}, apperrors.Validation("give at least one thing to change")
+		return api.PlannedCost{}, apperrors.Validation("give at least one thing to change")
 	}
 	edit, err := h.costPatch(ctx, body)
 	if err != nil {
-		return api.SavedCost{}, err
+		return api.PlannedCost{}, err
 	}
 	cost, err := h.resolveCost(ctx, body.UserID, body.Cost)
 	if err != nil {
-		return api.SavedCost{}, err
+		return api.PlannedCost{}, err
 	}
 	item, err := h.service.EditPlannedCost(ctx, body.UserID, appcash.Ref{ID: cost.ID}, edit)
 	if err != nil {
@@ -426,9 +417,9 @@ func (h *Handler) editCost(ctx context.Context, body api.UpdatePlannedCostReques
 				names = append(names, *name)
 			}
 		}
-		return api.SavedCost{}, h.unknownAccount(ctx, body.UserID, err, names...)
+		return api.PlannedCost{}, h.unknownAccount(ctx, body.UserID, err, names...)
 	}
-	return h.saved(ctx, body.UserID, item)
+	return h.costReply(ctx, body.UserID, item)
 }
 
 func (h *Handler) endCost(w http.ResponseWriter, request *http.Request) {
@@ -437,9 +428,9 @@ func (h *Handler) endCost(w http.ResponseWriter, request *http.Request) {
 		return
 	}
 	ctx := request.Context()
-	var result api.SavedCost
+	var result api.PlannedCost
 	var cost appcash.PlannedCost
-	var item appcash.SavedCost
+	var item appcash.PlannedCost
 	last, err := requiredDate("lastOn", body.LastOn)
 	if err == nil {
 		cost, err = h.resolveCost(ctx, body.UserID, body.Cost)
@@ -448,7 +439,7 @@ func (h *Handler) endCost(w http.ResponseWriter, request *http.Request) {
 		item, err = h.service.EndPlannedCost(ctx, body.UserID, appcash.Ref{ID: cost.ID}, last)
 	}
 	if err == nil {
-		result, err = h.saved(ctx, body.UserID, item)
+		result, err = h.costReply(ctx, body.UserID, item)
 	}
 	h.reply(w, request, http.StatusOK, result, err)
 }
@@ -592,7 +583,7 @@ func (h *Handler) recurring(w http.ResponseWriter, request *http.Request) {
 		payment := api.RecurringPayment{
 			PlannedCost: names.cost(item.PlannedCost, h.today()), State: string(item.State),
 			NextDueOn: string(item.NextDueOn), NextAmount: money(item.PriceCents), DueOn: string(item.DueOn),
-			LastPaidOn: string(item.LastPaidOn), PerMonth: money(item.MonthCents), PerYear: money(item.YearCents), NoBudgetLine: item.NoBudgetLine,
+			LastPaidOn: string(item.LastPaidOn), PerMonth: money(item.MonthCents), PerYear: money(item.YearCents),
 		}
 		if item.PaidSoFar != 0 {
 			payment.PaidSoFar = money(item.PaidSoFar)

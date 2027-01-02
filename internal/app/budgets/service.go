@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -119,6 +120,7 @@ func (s *Service) Report(ctx context.Context, budgetID int64) (Report, error) {
 	}
 
 	lines := make([]ReportLine, 0, len(snapshot.Lines))
+	lineByCategory := make(map[int64]int)
 	totalAllocation, totalActual := int64(0), int64(0)
 	for _, row := range snapshot.Lines {
 		allocation, err := cents(row.AllocationAmount)
@@ -132,8 +134,66 @@ func (s *Service) Report(ctx context.Context, budgetID int64) (Report, error) {
 		totalAllocation += allocation
 		totalActual += actual
 		row.Line.Categories = nonNilCategories(row.Line.Categories)
-		lines = append(lines, ReportLine{Line: row.Line, ActualAmount: formatCents(actual), RemainingAmount: formatCents(allocation - actual)})
+		idx := len(lines)
+		for _, category := range row.Line.Categories {
+			lineByCategory[category.ID] = idx
+		}
+		lines = append(lines, ReportLine{
+			Line:            row.Line,
+			ActualAmount:    formatCents(actual),
+			RemainingAmount: formatCents(allocation - actual),
+			Bills:           []ReportBill{},
+		})
 	}
+
+	type categoryGroup struct {
+		category *Category
+		expected int64
+		actual   int64
+		bills    []ReportBill
+	}
+	groups := map[int64]*categoryGroup{}
+	billsExpected, billsActual := int64(0), int64(0)
+	for _, raw := range snapshot.Bills {
+		bill, expected, actual, err := buildReportBill(raw)
+		if err != nil {
+			return Report{}, apperrors.WrapInternal("calculate budget report", err)
+		}
+		billsExpected += expected
+		billsActual += actual
+		if bill.Category != nil {
+			if lineIdx, ok := lineByCategory[bill.Category.ID]; ok {
+				lines[lineIdx].Bills = append(lines[lineIdx].Bills, bill)
+				continue
+			}
+		}
+		key := int64(0)
+		if bill.Category != nil {
+			key = bill.Category.ID
+		}
+		group := groups[key]
+		if group == nil {
+			group = &categoryGroup{category: bill.Category}
+			groups[key] = group
+		}
+		group.expected += expected
+		group.actual += actual
+		group.bills = append(group.bills, bill)
+	}
+	billCategories := make([]ReportBillCategory, 0, len(groups))
+	for _, group := range groups {
+		billCategories = append(billCategories, ReportBillCategory{
+			Category:        group.category,
+			ExpectedAmount:  formatCents(group.expected),
+			ActualAmount:    formatCents(group.actual),
+			RemainingAmount: formatCents(group.expected - group.actual),
+			Bills:           group.bills,
+		})
+	}
+	slices.SortFunc(billCategories, func(a, b ReportBillCategory) int {
+		return compareOptionalCategories(a.Category, b.Category)
+	})
+
 	unmapped := nonNilUnmapped(snapshot.UnmappedTransactions)
 	unmappedTotal := int64(0)
 	for i := range unmapped {
@@ -150,9 +210,11 @@ func (s *Service) Report(ctx context.Context, budgetID int64) (Report, error) {
 	}
 	budget := snapshot.Budget
 	return Report{
-		Budget: BudgetSummary{ID: budget.ID, Owner: budget.Owner, PeriodStart: budget.PeriodStart, PeriodEnd: budget.PeriodEnd, SourceBudgetID: budget.SourceBudgetID},
-		Lines:  lines, UnmappedTransactions: unmapped,
-		Totals: ReportTotals{AllocationAmount: formatCents(totalAllocation), ActualAmount: formatCents(totalActual), RemainingAmount: formatCents(totalAllocation - totalActual), UnmappedActualAmount: formatCents(unmappedTotal), UncategorizedActualAmount: formatCents(uncategorized)},
+		Budget:               BudgetSummary{ID: budget.ID, Owner: budget.Owner, PeriodStart: budget.PeriodStart, PeriodEnd: budget.PeriodEnd, SourceBudgetID: budget.SourceBudgetID},
+		Lines:                lines,
+		BillCategories:       billCategories,
+		UnmappedTransactions: unmapped,
+		Totals:               buildReportTotals(totalAllocation, totalActual, unmappedTotal, uncategorized, billsExpected, billsActual),
 	}, nil
 }
 
@@ -167,6 +229,7 @@ func (s *Service) DetailedMonthlyReport(ctx context.Context, input MonthlyInput)
 	}
 
 	lines := make([]DetailedReportLine, 0, len(snapshot.Lines))
+	lineByCategory := make(map[int64]int)
 	totalAllocation, totalActual := int64(0), int64(0)
 	for _, row := range snapshot.Lines {
 		allocation, err := cents(row.AllocationAmount)
@@ -184,11 +247,71 @@ func (s *Service) DetailedMonthlyReport(ctx context.Context, input MonthlyInput)
 		totalAllocation += allocation
 		totalActual += actual
 		row.Line.Categories = nonNilCategories(row.Line.Categories)
+		idx := len(lines)
+		for _, category := range row.Line.Categories {
+			lineByCategory[category.ID] = idx
+		}
 		lines = append(lines, DetailedReportLine{
-			ReportLine:   ReportLine{Line: row.Line, ActualAmount: formatCents(actual), RemainingAmount: formatCents(allocation - actual)},
+			ReportLine:   ReportLine{Line: row.Line, ActualAmount: formatCents(actual), RemainingAmount: formatCents(allocation - actual), Bills: []ReportBill{}},
 			Transactions: transactions,
+			Bills:        []DetailedReportBill{},
 		})
 	}
+
+	type detailedCategoryGroup struct {
+		category *Category
+		expected int64
+		actual   int64
+		bills    []DetailedReportBill
+	}
+	groups := map[int64]*detailedCategoryGroup{}
+	billsExpected, billsActual := int64(0), int64(0)
+	for _, raw := range snapshot.Bills {
+		bill, expected, actual, err := buildReportBill(raw.ReportBillData)
+		if err != nil {
+			return DetailedReport{}, apperrors.WrapInternal("calculate detailed budget report", err)
+		}
+		transactions, err := normalizeDetailedTransactions(raw.Transactions)
+		if err != nil {
+			return DetailedReport{}, apperrors.WrapInternal("calculate detailed budget report", err)
+		}
+		detailedBill := DetailedReportBill{ReportBill: bill, Transactions: transactions}
+		billsExpected += expected
+		billsActual += actual
+		if bill.Category != nil {
+			if lineIdx, ok := lineByCategory[bill.Category.ID]; ok {
+				lines[lineIdx].ReportLine.Bills = append(lines[lineIdx].ReportLine.Bills, bill)
+				lines[lineIdx].Bills = append(lines[lineIdx].Bills, detailedBill)
+				continue
+			}
+		}
+		key := int64(0)
+		if bill.Category != nil {
+			key = bill.Category.ID
+		}
+		group := groups[key]
+		if group == nil {
+			group = &detailedCategoryGroup{category: bill.Category}
+			groups[key] = group
+		}
+		group.expected += expected
+		group.actual += actual
+		group.bills = append(group.bills, detailedBill)
+	}
+	billCategories := make([]DetailedReportBillCategory, 0, len(groups))
+	for _, group := range groups {
+		billCategories = append(billCategories, DetailedReportBillCategory{
+			Category:        group.category,
+			ExpectedAmount:  formatCents(group.expected),
+			ActualAmount:    formatCents(group.actual),
+			RemainingAmount: formatCents(group.expected - group.actual),
+			Bills:           group.bills,
+		})
+	}
+	slices.SortFunc(billCategories, func(a, b DetailedReportBillCategory) int {
+		return compareOptionalCategories(a.Category, b.Category)
+	})
+
 	unmapped, err := normalizeDetailedTransactions(snapshot.UnmappedTransactions)
 	if err != nil {
 		return DetailedReport{}, apperrors.WrapInternal("calculate detailed budget report", err)
@@ -204,10 +327,78 @@ func (s *Service) DetailedMonthlyReport(ctx context.Context, input MonthlyInput)
 	}
 	budget := snapshot.Budget
 	return DetailedReport{
-		Budget: BudgetSummary{ID: budget.ID, Owner: budget.Owner, PeriodStart: budget.PeriodStart, PeriodEnd: budget.PeriodEnd, SourceBudgetID: budget.SourceBudgetID},
-		Lines:  lines, UnmappedTransactions: unmapped,
-		Totals: ReportTotals{AllocationAmount: formatCents(totalAllocation), ActualAmount: formatCents(totalActual), RemainingAmount: formatCents(totalAllocation - totalActual), UnmappedActualAmount: formatCents(unmappedTotal), UncategorizedActualAmount: formatCents(uncategorized)},
+		Budget:               BudgetSummary{ID: budget.ID, Owner: budget.Owner, PeriodStart: budget.PeriodStart, PeriodEnd: budget.PeriodEnd, SourceBudgetID: budget.SourceBudgetID},
+		Lines:                lines,
+		BillCategories:       billCategories,
+		UnmappedTransactions: unmapped,
+		Totals:               buildReportTotals(totalAllocation, totalActual, unmappedTotal, uncategorized, billsExpected, billsActual),
 	}, nil
+}
+
+func buildReportBill(raw ReportBillData) (ReportBill, int64, int64, error) {
+	expected, err := cents(raw.ExpectedAmount)
+	if err != nil {
+		return ReportBill{}, 0, 0, fmt.Errorf("invalid bill expected amount: %w", err)
+	}
+	actual, err := cents(raw.ActualAmount)
+	if err != nil {
+		return ReportBill{}, 0, 0, fmt.Errorf("invalid bill actual amount: %w", err)
+	}
+	return ReportBill{
+		PlannedCostID:   raw.PlannedCostID,
+		Name:            raw.Name,
+		Kind:            raw.Kind,
+		Category:        raw.Category,
+		DueOn:           raw.DueOn,
+		Date:            raw.Date,
+		ExpectedAmount:  formatCents(expected),
+		ActualAmount:    formatCents(actual),
+		RemainingAmount: formatCents(expected - actual),
+		Status:          raw.Status,
+		PaidOn:          raw.PaidOn,
+		Rough:           raw.Rough,
+		Matched:         raw.Matched,
+		TransactionIDs:  raw.TransactionIDs,
+	}, expected, actual, nil
+}
+
+func buildReportTotals(totalAllocation, totalActual, unmappedTotal, uncategorized, billsExpected, billsActual int64) ReportTotals {
+	combinedAllocation := totalAllocation + billsExpected
+	combinedActual := totalActual + unmappedTotal + billsActual
+	return ReportTotals{
+		AllocationAmount:          formatCents(totalAllocation),
+		ActualAmount:              formatCents(totalActual),
+		RemainingAmount:           formatCents(totalAllocation - totalActual),
+		UnmappedActualAmount:      formatCents(unmappedTotal),
+		UncategorizedActualAmount: formatCents(uncategorized),
+		BillsExpectedAmount:       formatCents(billsExpected),
+		BillsActualAmount:         formatCents(billsActual),
+		BillsRemainingAmount:      formatCents(billsExpected - billsActual),
+		CombinedAllocationAmount:  formatCents(combinedAllocation),
+		CombinedActualAmount:      formatCents(combinedActual),
+		CombinedRemainingAmount:   formatCents(combinedAllocation - combinedActual),
+	}
+}
+
+func compareOptionalCategories(a, b *Category) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return 1
+	case b == nil:
+		return -1
+	}
+	if cmp := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); cmp != 0 {
+		return cmp
+	}
+	if a.ID < b.ID {
+		return -1
+	}
+	if a.ID > b.ID {
+		return 1
+	}
+	return 0
 }
 
 func normalizeDetailedTransactions(items []DetailedTransaction) ([]DetailedTransaction, error) {

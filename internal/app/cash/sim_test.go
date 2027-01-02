@@ -235,9 +235,8 @@ func snapshot(s simtest.Scenario) cash.Snapshot {
 			if l.Household {
 				b = &both[0]
 			}
-			bills := s.BillsIn(l, month)
-			b.Lines = append(b.Lines, cash.BudgetLine{ID: int64(i + 1), Name: fmt.Sprint(l.Category), AllocationCents: l.Hand + bills,
-				RecurringCents: bills, CategoryIDs: []int64{*category(l.Category)}})
+			b.Lines = append(b.Lines, cash.BudgetLine{ID: int64(i + 1), Name: fmt.Sprint(l.Category), AllocationCents: l.Hand,
+				CategoryIDs: []int64{*category(l.Category)}})
 		}
 		return both
 	}
@@ -382,7 +381,7 @@ func explained(s simtest.Scenario) string {
 			if n.Code == cash.CodeMayBePaid && n.PlannedCostID == cost.PlannedCostID && n.Date == cost.DueOn {
 				held += cost.CountedCents
 				if p.Limit.By == cash.LowestPoint {
-					later += cost.CoveredByBudgetCents
+					later += cost.CoveredByBudgetCents + cost.CountedCents
 				}
 			}
 		}

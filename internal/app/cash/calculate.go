@@ -28,8 +28,9 @@ const (
 //     only asks;
 //   - money for a cost ahead of time is saved up in a pocket. What is not there
 //     yet is held in chequing;
-//   - money is subtracted once. A budget line holds a cost planned in it, so only
-//     the uncovered rest is a planned cost.
+//   - money is subtracted once. Recurring bills are counted directly as planned
+//     costs, separate from manual budget lines; a one-off cost linked to a
+//     manual line is covered by that line first so only any excess is counted.
 func Calculate(snapshot Snapshot, now time.Time) Position {
 	c := newCalculation(snapshot, now)
 	c.run()
@@ -70,8 +71,9 @@ type calculation struct {
 	saved    []*pot            // what is saved up for this month
 	loose    []ChequingUse     // what pockets of chequing hold for nothing that is due
 
-	months    map[int64]Date // the budget month of each transaction linked to a cost
-	elsewhere map[int64]bool // the transactions linked to someone else's cost
+	months        map[int64]Date // the budget month of each transaction linked to a one-off cost
+	recurringPays map[int64]bool // transactions paying a recurring bill (excluded from manual budget lines)
+	elsewhere     map[int64]bool // the transactions linked to someone else's cost
 
 	lines  []*line
 	events []movement // projected
@@ -80,8 +82,7 @@ type calculation struct {
 type line struct {
 	LineItem
 	categories []int64
-	covered    int64 // held for unpaid costs; still part of unspent
-	away       int64 // for bills that savings pays, so never spent from here
+	covered    int64 // held for unpaid one-off costs in this line; still part of unspent
 }
 
 // movement is money expected to leave or reach an account.
@@ -93,7 +94,7 @@ type movement struct {
 
 func newCalculation(in Snapshot, now time.Time) *calculation {
 	today := DateOf(now)
-	c := &calculation{in: in, now: now, today: today, monthEnd: today.MonthEnd(), pays: map[int64]*due{}, months: map[int64]Date{}, elsewhere: map[int64]bool{}}
+	c := &calculation{in: in, now: now, today: today, monthEnd: today.MonthEnd(), pays: map[int64]*due{}, months: map[int64]Date{}, recurringPays: map[int64]bool{}, elsewhere: map[int64]bool{}}
 	c.horizon = max(c.monthEnd, today.AddDays(in.Settings.UpcomingCostsDays))
 	c.until = max(c.horizon, today.AddDays(projectionDays-1))
 	c.p = Position{
@@ -287,18 +288,23 @@ func (c *calculation) budgetLines() {
 			mapped = append(mapped, l.CategoryIDs...)
 			item := &line{
 				LineItem: LineItem{HouseholdID: budget.HouseholdID, Budget: budget.Name, Line: l.Name,
-					AllocationCents: l.AllocationCents, RecurringCents: l.RecurringCents},
+					AllocationCents: l.AllocationCents},
 				categories: l.CategoryIDs,
 			}
 			for _, t := range c.in.Transactions {
+				if c.recurringPays[t.ID] {
+					continue
+				}
 				if c.ownedBy(t, budget.HouseholdID) && t.CategoryID != nil && slices.Contains(l.CategoryIDs, *t.CategoryID) && c.budgetMonth(t) == month {
 					item.SpentCents += t.AmountCents
 				}
 			}
-			item.away = c.fromSavings(month, item)
 			c.lines = append(c.lines, item)
 		}
 		for _, t := range c.in.Transactions {
+			if c.recurringPays[t.ID] {
+				continue
+			}
 			if c.ownedBy(t, budget.HouseholdID) && c.budgetMonth(t) == month &&
 				(t.CategoryID == nil || !slices.Contains(mapped, *t.CategoryID)) {
 				c.p.Unmapped = append(c.p.Unmapped, t)
@@ -350,31 +356,6 @@ func (c *calculation) ownedBy(t Transaction, household *int64) bool {
 	return sameID(t.HouseholdID, household) && (household != nil || t.AuthorID == c.in.UserID)
 }
 
-// fromSavings is the part of a month's line for bills whose money is in savings. That money is there, or held until it is.
-func (c *calculation) fromSavings(month Date, l *line) int64 {
-	var total int64
-	for _, cost := range c.in.Costs {
-		if !cost.Repeats() || !c.away(cost) || cost.CategoryID == nil || !sameID(cost.HouseholdID, l.HouseholdID) || !slices.Contains(l.categories, *cost.CategoryID) {
-			continue
-		}
-		for _, o := range occurrences(cost, month.MonthEnd()) {
-			if o.Status == Skipped || o.DueOn.AddMonths(cost.BudgetMonthOffset) != month {
-				continue
-			}
-			cents := amountOf(cost, o)
-			if d := c.dueOn(cost, o.DueOn); d != nil {
-				for _, t := range d.payments {
-					if c.ownedBy(*t, l.HouseholdID) {
-						cents -= t.AmountCents // paid from elsewhere, it used the line
-					}
-				}
-			}
-			total += max(cents, 0)
-		}
-	}
-	return min(total, l.RecurringCents)
-}
-
 func (c *calculation) lineFor(household, category *int64) *line {
 	for _, l := range c.lines {
 		if sameID(l.HouseholdID, household) && slices.Contains(l.categories, *category) {
@@ -385,7 +366,7 @@ func (c *calculation) lineFor(household, category *int64) *line {
 }
 
 func (l *line) room() int64 {
-	return max(l.AllocationCents-l.away-l.SpentCents-l.covered, 0)
+	return max(l.AllocationCents-l.SpentCents-l.covered, 0)
 }
 
 // ---- pay ----
@@ -507,7 +488,7 @@ func (c *calculation) looksLanded(item PayItem) bool {
 func (c *calculation) results() {
 	var unspent int64
 	for _, l := range c.lines {
-		l.UnspentCents = max(l.AllocationCents-l.away-l.SpentCents, 0)
+		l.UnspentCents = max(l.AllocationCents-l.SpentCents, 0)
 		unspent += l.UnspentCents
 		c.p.BudgetLines = append(c.p.BudgetLines, l.LineItem)
 	}
@@ -647,7 +628,7 @@ func (c *calculation) projection() (projection *Projection, from Date) {
 			}
 		} else {
 			for _, l := range c.linesOf(month) {
-				total += max(l.AllocationCents-l.RecurringCents-c.plannedIn(month, l)-c.spentAhead(month, l), 0) + c.sharedIn(month, l)
+				total += max(l.AllocationCents-c.plannedIn(month, l)-c.spentAhead(month, l), 0)
 			}
 		}
 		first := max(month, c.today)
@@ -718,7 +699,7 @@ func (c *calculation) linesOf(month Date) []*line {
 	for _, budget := range c.in.NextBudgets {
 		for _, l := range budget.Lines {
 			lines = append(lines, &line{
-				LineItem:   LineItem{HouseholdID: budget.HouseholdID, AllocationCents: l.AllocationCents, RecurringCents: l.RecurringCents},
+				LineItem:   LineItem{HouseholdID: budget.HouseholdID, AllocationCents: l.AllocationCents},
 				categories: l.CategoryIDs,
 			})
 		}
@@ -727,7 +708,7 @@ func (c *calculation) linesOf(month Date) []*line {
 }
 
 // plannedIn is the part of a later month's line that one-off costs already
-// spend. Bills and subscriptions have their own part of the line.
+// spend. Recurring bills are separate from manual budget lines.
 func (c *calculation) plannedIn(month Date, l *line) int64 {
 	var total int64
 	for _, cost := range c.in.Costs {
@@ -743,26 +724,17 @@ func (c *calculation) plannedIn(month Date, l *line) int64 {
 	return total
 }
 
-// spentAhead is what was already bought for a later month's line. Payments of its
-// costs are left out: those have their own part of the line.
+// spentAhead is what was already bought for a later month's manual line.
+// Payments of recurring bills and of one-off costs planned in that month are
+// left out.
 func (c *calculation) spentAhead(month Date, l *line) int64 {
 	var total int64
 	for _, t := range c.in.Transactions {
+		if c.recurringPays[t.ID] {
+			continue
+		}
 		if t.BudgetMonth == month && c.costMonth(t.ID) != month && t.CategoryID != nil && slices.Contains(l.categories, *t.CategoryID) && c.ownedBy(t, l.HouseholdID) {
 			total += t.AmountCents
-		}
-	}
-	return total
-}
-
-// sharedIn is what other members' bills and subscriptions take from a line in a
-// month. Their dates do not matter to the user, so it is spread like the rest.
-func (c *calculation) sharedIn(month Date, l *line) int64 {
-	var total int64
-	for _, cost := range c.in.SharedCosts {
-		if sameID(cost.HouseholdID, l.HouseholdID) && cost.CategoryID != nil && slices.Contains(l.categories, *cost.CategoryID) {
-			cents, _ := DueIn(cost, month)
-			total += cents
 		}
 	}
 	return total

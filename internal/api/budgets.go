@@ -30,8 +30,7 @@ type BudgetLine struct {
 	ID               int64         `json:"id"`
 	BudgetID         int64         `json:"budgetId"`
 	Name             string        `json:"name"`
-	AllocationAmount string        `json:"allocationAmount"` // the total
-	RecurringAmount  string        `json:"recurringAmount"`  // the part that is bills and subscriptions due that month
+	AllocationAmount string        `json:"allocationAmount"`
 	SortOrder        int32         `json:"sortOrder"`
 	Categories       []CategoryRef `json:"categories"`
 }
@@ -61,6 +60,7 @@ type UpdateBudgetLineRequest struct {
 type BudgetReport struct {
 	Budget               BudgetSummary               `json:"budget"`
 	Lines                []BudgetReportLine          `json:"lines"`
+	BillCategories       []BudgetReportBillCategory  `json:"billCategories"`
 	UnmappedTransactions []BudgetUnmappedTransaction `json:"unmappedTransactions"`
 	Totals               BudgetReportTotals          `json:"totals"`
 }
@@ -74,16 +74,45 @@ type BudgetSummary struct {
 	SourceBudgetID *int64    `json:"sourceBudgetId,omitempty"`
 }
 
+// BudgetReportBill is a recurring bill or subscription occurrence budgeted in
+// this month.
+type BudgetReportBill struct {
+	PlannedCostID   int64        `json:"plannedCostId"`
+	Name            string       `json:"name"`
+	Kind            string       `json:"kind"` // bill or subscription
+	Category        *CategoryRef `json:"category,omitempty"`
+	DueOn           string       `json:"dueOn"` // YYYY-MM-DD
+	Date            string       `json:"date"`  // YYYY-MM-DD (moved date if moved, else dueOn)
+	ExpectedAmount  string       `json:"expectedAmount"`
+	ActualAmount    string       `json:"actualAmount"`
+	RemainingAmount string       `json:"remainingAmount"`
+	Status          string       `json:"status"` // expected, partly_paid or paid
+	PaidOn          string       `json:"paidOn,omitempty"`
+	Rough           bool         `json:"rough,omitempty"`
+	Matched         bool         `json:"matched,omitempty"`
+	TransactionIDs  []int64      `json:"transactionIds,omitempty"`
+}
+
+// BudgetReportBillCategory groups recurring bills whose category is not mapped
+// to any manual budget line. Category is null for uncategorized bills.
+type BudgetReportBillCategory struct {
+	Category        *CategoryRef       `json:"category,omitempty"`
+	ExpectedAmount  string             `json:"expectedAmount"`
+	ActualAmount    string             `json:"actualAmount"`
+	RemainingAmount string             `json:"remainingAmount"`
+	Bills           []BudgetReportBill `json:"bills"`
+}
+
 type BudgetReportLine struct {
-	ID               int64         `json:"id"`
-	BudgetID         int64         `json:"budgetId"`
-	Name             string        `json:"name"`
-	AllocationAmount string        `json:"allocationAmount"`
-	RecurringAmount  string        `json:"recurringAmount"`
-	ActualAmount     string        `json:"actualAmount"`
-	RemainingAmount  string        `json:"remainingAmount"`
-	SortOrder        int32         `json:"sortOrder"`
-	Categories       []CategoryRef `json:"categories"`
+	ID               int64              `json:"id"`
+	BudgetID         int64              `json:"budgetId"`
+	Name             string             `json:"name"`
+	AllocationAmount string             `json:"allocationAmount"`
+	ActualAmount     string             `json:"actualAmount"`
+	RemainingAmount  string             `json:"remainingAmount"`
+	SortOrder        int32              `json:"sortOrder"`
+	Categories       []CategoryRef      `json:"categories"`
+	Bills            []BudgetReportBill `json:"bills"`
 }
 
 type BudgetUnmappedTransaction struct {
@@ -100,6 +129,12 @@ type BudgetReportTotals struct {
 	RemainingAmount           string `json:"remainingAmount"`
 	UnmappedActualAmount      string `json:"unmappedActualAmount"`
 	UncategorizedActualAmount string `json:"uncategorizedActualAmount"`
+	BillsExpectedAmount       string `json:"billsExpectedAmount"`
+	BillsActualAmount         string `json:"billsActualAmount"`
+	BillsRemainingAmount      string `json:"billsRemainingAmount"`
+	CombinedAllocationAmount  string `json:"combinedAllocationAmount"`
+	CombinedActualAmount      string `json:"combinedActualAmount"`
+	CombinedRemainingAmount   string `json:"combinedRemainingAmount"`
 }
 
 // Attribution says who changed a budget and why.
@@ -149,7 +184,6 @@ type BudgetLineState struct {
 	ID               int64    `json:"id"`
 	Name             string   `json:"name"`
 	AllocationAmount string   `json:"allocationAmount"`
-	RecurringAmount  string   `json:"recurringAmount,omitempty"`
 	SortOrder        int32    `json:"sortOrder"`
 	Categories       []string `json:"categories"` // codes
 }
@@ -159,7 +193,7 @@ type BudgetLineState struct {
 type BudgetChange struct {
 	ID        int64             `json:"id"`
 	BudgetID  int64             `json:"budgetId"`
-	Kind      string            `json:"kind"` // move, line_added, line_updated, line_deleted or recurring
+	Kind      string            `json:"kind"` // move, line_added, line_updated or line_deleted
 	Before    []BudgetLineState `json:"before"`
 	After     []BudgetLineState `json:"after"`
 	Reason    string            `json:"reason,omitempty"`

@@ -31,11 +31,11 @@ func (c *CostListCmd) Run(ctx *runContext) error {
 	return render(ctx, costs, err)
 }
 
-// budgetFlags say which budget line plans for a cost.
+// budgetFlags say which budget scope and category a cost belongs to.
 type budgetFlags struct {
-	Category        string `help:"Category code, when a budget line also plans for it."`
-	HouseholdID     *int64 `xor:"owner" placeholder:"INT-64" help:"Its budget line is in this household's budget."`
-	Personal        bool   `xor:"owner" help:"Its budget line is in your personal budget."`
+	Category        string `help:"Category code for reporting (and for one-off costs planned in a budget line)."`
+	HouseholdID     *int64 `xor:"owner" placeholder:"INT-64" help:"Belongs to this household's monthly budget."`
+	Personal        bool   `xor:"owner" help:"Belongs to your personal monthly budget."`
 	NextMonthBudget bool   `help:"It belongs to the next month's budget (rent paid on the 31st)."`
 }
 
@@ -97,7 +97,7 @@ type costEdits struct {
 	Name            *string `help:"New name."`
 	Due             *string `placeholder:"YYYY-MM-DD" help:"Due date; the first one, for a cost that repeats."`
 	Category        *string `xor:"category" help:"Category code."`
-	NoCategory      bool    `xor:"category" help:"No budget line plans for it."`
+	NoCategory      bool    `xor:"category" help:"Remove its category."`
 	HouseholdID     *int64  `xor:"owner" placeholder:"INT-64" help:"Household budget."`
 	Personal        bool    `xor:"owner" help:"Personal budget."`
 	NextMonthBudget *bool   `help:"Whether it belongs to the next month's budget (=true or =false)."`

@@ -160,16 +160,16 @@ func (c *Client) ListPlannedCosts(ctx context.Context, userID int64) ([]api.Plan
 	return send[[]api.PlannedCost](ctx, c, http.MethodGet, api.CashCostsPath, cashQuery(userID), nil)
 }
 
-func (c *Client) CreatePlannedCost(ctx context.Context, input api.CreatePlannedCostRequest) (api.SavedCost, error) {
-	return send[api.SavedCost](ctx, c, http.MethodPost, api.CashCostsPath, nil, input)
+func (c *Client) CreatePlannedCost(ctx context.Context, input api.CreatePlannedCostRequest) (api.PlannedCost, error) {
+	return send[api.PlannedCost](ctx, c, http.MethodPost, api.CashCostsPath, nil, input)
 }
 
-func (c *Client) UpdatePlannedCost(ctx context.Context, input api.UpdatePlannedCostRequest) (api.SavedCost, error) {
-	return send[api.SavedCost](ctx, c, http.MethodPatch, api.CashCostsPath, nil, input)
+func (c *Client) UpdatePlannedCost(ctx context.Context, input api.UpdatePlannedCostRequest) (api.PlannedCost, error) {
+	return send[api.PlannedCost](ctx, c, http.MethodPatch, api.CashCostsPath, nil, input)
 }
 
-func (c *Client) EndPlannedCost(ctx context.Context, input api.EndPlannedCostRequest) (api.SavedCost, error) {
-	return send[api.SavedCost](ctx, c, http.MethodPost, api.CashCostEndPath, nil, input)
+func (c *Client) EndPlannedCost(ctx context.Context, input api.EndPlannedCostRequest) (api.PlannedCost, error) {
+	return send[api.PlannedCost](ctx, c, http.MethodPost, api.CashCostEndPath, nil, input)
 }
 
 // ListUpcomingCosts takes an empty date for the server's default range.

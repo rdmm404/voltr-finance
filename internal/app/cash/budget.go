@@ -2,79 +2,72 @@ package cash
 
 import (
 	"slices"
-
-	apperrors "rdmm404/voltr-finance/internal/app/errors"
+	"strings"
 )
 
-// BudgetSync asks for the budgets of a month and those after it to follow the
-// bills and subscriptions. Earlier months never change.
-type BudgetSync struct {
-	From   Date
-	Reason string
-	// AlreadyIn is a payment the hand-set part of its line already held, so the
-	// total stays and the hand-set part shrinks.
-	AlreadyIn int64
+// MonthlyBill is one non-skipped recurring bill or subscription occurrence
+// budgeted in a month, with the transactions matched or linked to it.
+type MonthlyBill struct {
+	PlannedCostID  int64
+	Name           string
+	Kind           CostKind
+	CategoryID     *int64
+	HouseholdID    *int64
+	UserID         int64
+	DueOn          Date
+	Date           Date
+	AmountCents    int64
+	PaidCents      int64
+	Status         OccurrenceStatus
+	PaidOn         Date
+	Varies         bool
+	Matched        bool
+	TransactionIDs []int64
 }
 
-// LineChange is a budget line that followed a changed payment.
-type LineChange struct {
-	HouseholdID    *int64 `json:"householdId,omitempty"`
-	Budget         string `json:"budget"`
-	Month          Date   `json:"month"`
-	Line           string `json:"line"`
-	BeforeCents    int64  `json:"beforeCents"`
-	AfterCents     int64  `json:"afterCents"`
-	RecurringCents int64  `json:"recurringCents"`
+// CostMatch is how transactions around a month map to planned costs.
+//
+// RecurringTransactionIDs are every transaction matched or linked to any
+// recurring bill, so manual budget lines and unmapped spending exclude them.
+// OneOffMonths maps transactions paying one-off costs with a category to their
+// cost's budget month.
+// Bills are the non-skipped recurring bill occurrences belonging to the
+// requested owner whose budget month equals the requested month.
+type CostMatch struct {
+	RecurringTransactionIDs []int64
+	OneOffMonths            map[int64]Date
+	Bills                   []MonthlyBill
 }
 
-// FollowPayments sets the recurring part of each line of a month's budget from
-// the payments due in it. costs are only those of the budget's owner. The part
-// set by hand stays as it is, except in the lines of keepTotal, whose total was
-// just given, and in the one holding alreadyIn.
-func FollowPayments(month Date, lines []BudgetLine, costs []PlannedCost, keepTotal []int64, alreadyIn int64) ([]BudgetLine, error) {
-	out := slices.Clone(lines)
-	for i := range out {
-		l := &out[i]
-		hand := l.AllocationCents - l.RecurringCents
-		var recurring, inside int64
-		for _, cost := range costs {
-			if cost.CategoryID == nil || !slices.Contains(l.CategoryIDs, *cost.CategoryID) {
-				continue
-			}
-			cents, _ := DueIn(cost, month)
-			recurring += cents
-			if cost.ID == alreadyIn {
-				inside = cents
-			}
-		}
-		if slices.Contains(keepTotal, l.ID) {
-			hand = l.AllocationCents - recurring
-			if hand < 0 {
-				return nil, apperrors.Validation(l.Name + " cannot be less than " + money(recurring) + ", the bills and subscriptions due in " + string(month[:7]))
-			}
-		}
-		if inside > hand {
-			return nil, apperrors.Validation("only " + money(hand) + " of " + l.Name + " is set by hand in " + string(month[:7]) + ", so " + money(inside) + " cannot already be in it")
-		}
-		l.RecurringCents, l.AllocationCents = recurring, hand-inside+recurring
+// MatchMonth matches transactions to costs up to until (using the exact same
+// rules as Calculate) and returns recurring payment exclusions, one-off budget
+// months, and the recurring bills budgeted in month for the requested owner.
+func MatchMonth(costs []PlannedCost, transactions []Transaction, month, until Date, householdID, userID *int64) CostMatch {
+	out := CostMatch{
+		RecurringTransactionIDs: []int64{},
+		OneOffMonths:            map[int64]Date{},
+		Bills:                   []MonthlyBill{},
 	}
-	return out, nil
-}
-
-// BudgetMonths is the month in which each payment of a cost is budgeted, by
-// transaction. It finds payments the way the position does, for the costs of any
-// number of people.
-func BudgetMonths(costs []PlannedCost, transactions []Transaction, until Date) map[int64]Date {
-	out := map[int64]Date{}
 	var users []int64
 	for _, cost := range costs {
 		if !slices.Contains(users, cost.UserID) {
 			users = append(users, cost.UserID)
 		}
 	}
+	slices.Sort(users)
+
+	recurringSeen := map[int64]bool{}
+	addRecurring := func(id int64) {
+		if !recurringSeen[id] {
+			recurringSeen[id] = true
+			out.RecurringTransactionIDs = append(out.RecurringTransactionIDs, id)
+		}
+	}
+
+	claimed := map[int64]bool{}
 	for _, user := range users {
 		in := Snapshot{UserID: user, Transactions: transactions}
-		for id := range out {
+		for id := range claimed {
 			in.PaidElsewhere = append(in.PaidElsewhere, id)
 		}
 		for _, cost := range costs {
@@ -83,17 +76,99 @@ func BudgetMonths(costs []PlannedCost, transactions []Transaction, until Date) m
 				continue
 			}
 			for _, o := range cost.Occurrences {
-				in.PaidElsewhere = append(in.PaidElsewhere, o.Payments...)
+				if o.Status != Skipped {
+					in.PaidElsewhere = append(in.PaidElsewhere, o.Payments...)
+				}
 			}
 		}
 		c := newCalculation(in, until.Time())
 		c.until = until
 		c.match()
-		for _, t := range transactions {
-			if month := c.costMonth(t.ID); month != "" {
-				out[t.ID] = month
+
+		for _, cost := range in.Costs {
+			for _, o := range cost.Occurrences {
+				if o.Status == Skipped {
+					continue
+				}
+				for _, id := range o.Payments {
+					claimed[id] = true
+					if cost.Repeats() {
+						addRecurring(id)
+					} else if cost.CategoryID != nil {
+						out.OneOffMonths[id] = o.DueOn.AddMonths(cost.BudgetMonthOffset)
+					}
+				}
 			}
 		}
+		for _, d := range c.dues {
+			if d.item.Status == Skipped {
+				continue
+			}
+			for _, t := range d.payments {
+				claimed[t.ID] = true
+				if d.cost.Repeats() {
+					addRecurring(t.ID)
+				} else if d.budgetMonth != "" {
+					out.OneOffMonths[t.ID] = d.budgetMonth
+				}
+			}
+			if !d.cost.Repeats() {
+				continue
+			}
+			if d.o.DueOn.AddMonths(d.cost.BudgetMonthOffset) != month {
+				continue
+			}
+			if !matchesBudgetOwner(d.cost, householdID, userID) {
+				continue
+			}
+			out.Bills = append(out.Bills, MonthlyBill{
+				PlannedCostID:  d.cost.ID,
+				Name:           d.cost.Name,
+				Kind:           d.cost.Kind,
+				CategoryID:     d.cost.CategoryID,
+				HouseholdID:    d.cost.HouseholdID,
+				UserID:         d.cost.UserID,
+				DueOn:          d.o.DueOn,
+				Date:           d.item.Date,
+				AmountCents:    d.item.AmountCents,
+				PaidCents:      d.item.PaidCents,
+				Status:         d.item.Status,
+				PaidOn:         d.item.PaidOn,
+				Varies:         d.cost.Varies,
+				Matched:        d.item.Matched,
+				TransactionIDs: slices.Clone(d.item.TransactionIDs),
+			})
+		}
 	}
+
+	slices.Sort(out.RecurringTransactionIDs)
+	slices.SortStableFunc(out.Bills, func(a, b MonthlyBill) int {
+		if d := compareDates(a.Date, b.Date); d != 0 {
+			return d
+		}
+		if d := compareDates(a.DueOn, b.DueOn); d != 0 {
+			return d
+		}
+		if d := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); d != 0 {
+			return d
+		}
+		if a.PlannedCostID < b.PlannedCostID {
+			return -1
+		}
+		if a.PlannedCostID > b.PlannedCostID {
+			return 1
+		}
+		return 0
+	})
 	return out
+}
+
+func matchesBudgetOwner(cost PlannedCost, householdID, userID *int64) bool {
+	if householdID != nil {
+		return cost.HouseholdID != nil && *cost.HouseholdID == *householdID
+	}
+	if userID != nil {
+		return cost.HouseholdID == nil && cost.UserID == *userID
+	}
+	return false
 }

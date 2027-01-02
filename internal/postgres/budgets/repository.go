@@ -54,9 +54,6 @@ func (r *Repository) CreateMonthlyFromTemplate(ctx context.Context, input appbud
 			if err := copyStructure(ctx, q, prior.ID, created.ID); err != nil {
 				return appbudgets.Budget{}, err
 			}
-			if err := follow(ctx, q, created.ID, nil); err != nil {
-				return appbudgets.Budget{}, err
-			}
 		}
 		return loadBudget(ctx, q, created)
 	})
@@ -86,9 +83,6 @@ func (r *Repository) CreateLineWithCategories(ctx context.Context, input appbudg
 			return appbudgets.Line{}, err
 		}
 		if err := replaceCategories(ctx, q, input.BudgetID, created.ID, categoryIDs); err != nil {
-			return appbudgets.Line{}, err
-		}
-		if err := follow(ctx, q, input.BudgetID, []int64{created.ID}); err != nil {
 			return appbudgets.Line{}, err
 		}
 		line, err := loadLineByID(ctx, q, created.ID)
@@ -130,13 +124,6 @@ func (r *Repository) UpdateLineWithCategories(ctx context.Context, input appbudg
 				return appbudgets.Line{}, err
 			}
 		}
-		var keep []int64
-		if input.AllocationAmount != nil {
-			keep = []int64{existing.ID}
-		}
-		if err := follow(ctx, q, existing.BudgetID, keep); err != nil {
-			return appbudgets.Line{}, err
-		}
 		line, err := loadLineByID(ctx, q, existing.ID)
 		if err != nil {
 			return appbudgets.Line{}, err
@@ -171,11 +158,11 @@ func (r *Repository) LoadReportSnapshot(ctx context.Context, budgetID int64) (ap
 		if err != nil {
 			return appbudgets.ReportSnapshot{}, mapBudgetError(err)
 		}
-		bills, err := recurring.PaymentMonths(ctx, q, budgetID)
+		monthData, err := recurring.ForBudget(ctx, q, budgetID)
 		if err != nil {
 			return appbudgets.ReportSnapshot{}, mapBudgetError(err)
 		}
-		rows, err := listReportLines(ctx, q, budgetID, bills)
+		rows, err := listReportLines(ctx, q, budgetID, monthData)
 		if err != nil {
 			return appbudgets.ReportSnapshot{}, err
 		}
@@ -190,15 +177,19 @@ func (r *Repository) LoadReportSnapshot(ctx context.Context, budgetID int64) (ap
 		for i := range rows {
 			rows[i].Categories = nonNilCategories(categories[rows[i].ID])
 		}
-		uncategorized, err := sumUncategorized(ctx, q, budgetID, bills)
+		bills, err := mapReportBills(ctx, q, monthData.Bills)
 		if err != nil {
 			return appbudgets.ReportSnapshot{}, err
 		}
-		unmapped, err := listUnmappedTransactions(ctx, q, budgetID, bills)
+		uncategorized, err := sumUncategorized(ctx, q, budgetID, monthData)
 		if err != nil {
 			return appbudgets.ReportSnapshot{}, err
 		}
-		return appbudgets.ReportSnapshot{Budget: mapBudget(budgetRow), Lines: rows, UnmappedTransactions: unmapped, UncategorizedAmount: uncategorized}, nil
+		unmapped, err := listUnmappedTransactions(ctx, q, budgetID, monthData)
+		if err != nil {
+			return appbudgets.ReportSnapshot{}, err
+		}
+		return appbudgets.ReportSnapshot{Budget: mapBudget(budgetRow), Lines: rows, Bills: bills, UnmappedTransactions: unmapped, UncategorizedAmount: uncategorized}, nil
 	})
 }
 
@@ -208,11 +199,11 @@ func (r *Repository) LoadDetailedMonthlySnapshot(ctx context.Context, owner appb
 		if err != nil {
 			return appbudgets.DetailedReportSnapshot{}, err
 		}
-		bills, err := recurring.PaymentMonths(ctx, q, budget.ID)
+		monthData, err := recurring.ForBudget(ctx, q, budget.ID)
 		if err != nil {
 			return appbudgets.DetailedReportSnapshot{}, mapBudgetError(err)
 		}
-		lines, err := listReportLines(ctx, q, budget.ID, bills)
+		lines, err := listReportLines(ctx, q, budget.ID, monthData)
 		if err != nil {
 			return appbudgets.DetailedReportSnapshot{}, err
 		}
@@ -231,7 +222,9 @@ func (r *Repository) LoadDetailedMonthlySnapshot(ctx context.Context, owner appb
 			lineIndexes[line.ID] = len(detailedLines)
 			detailedLines = append(detailedLines, appbudgets.DetailedReportLineData{ReportLineData: line, Transactions: []appbudgets.DetailedTransaction{}})
 		}
-		rows, err := q.ListDetailedBudgetTransactions(ctx, sqlc.ListDetailedBudgetTransactionsParams{BudgetID: budget.ID, BillsIn: bills.In, BillsOut: bills.Out})
+		rows, err := q.ListDetailedBudgetTransactions(ctx, sqlc.ListDetailedBudgetTransactionsParams{
+			BudgetID: budget.ID, RecurringIds: monthData.RecurringIDs, CostIn: monthData.CostIn, CostOut: monthData.CostOut,
+		})
 		if err != nil {
 			return appbudgets.DetailedReportSnapshot{}, mapBudgetError(err)
 		}
@@ -256,12 +249,131 @@ func (r *Repository) LoadDetailedMonthlySnapshot(ctx context.Context, owner appb
 			}
 			detailedLines[index].Transactions = append(detailedLines[index].Transactions, transaction)
 		}
-		uncategorized, err := sumUncategorized(ctx, q, budget.ID, bills)
+		detailedBills, err := mapDetailedReportBills(ctx, q, monthData.Bills)
 		if err != nil {
 			return appbudgets.DetailedReportSnapshot{}, err
 		}
-		return appbudgets.DetailedReportSnapshot{Budget: budget, Lines: detailedLines, UnmappedTransactions: unmapped, UncategorizedAmount: uncategorized}, nil
+		uncategorized, err := sumUncategorized(ctx, q, budget.ID, monthData)
+		if err != nil {
+			return appbudgets.DetailedReportSnapshot{}, err
+		}
+		return appbudgets.DetailedReportSnapshot{Budget: budget, Lines: detailedLines, Bills: detailedBills, UnmappedTransactions: unmapped, UncategorizedAmount: uncategorized}, nil
 	})
+}
+
+func mapReportBills(ctx context.Context, q *sqlc.Queries, items []cash.MonthlyBill) ([]appbudgets.ReportBillData, error) {
+	if len(items) == 0 {
+		return []appbudgets.ReportBillData{}, nil
+	}
+	categoryRows, err := q.ListCategories(ctx, true)
+	if err != nil {
+		return nil, mapCategoryError(err)
+	}
+	byID := make(map[int64]appbudgets.Category, len(categoryRows))
+	for _, row := range categoryRows {
+		byID[row.ID] = appbudgets.Category{ID: row.ID, Code: row.Code, Name: row.Name}
+	}
+	out := make([]appbudgets.ReportBillData, 0, len(items))
+	for _, item := range items {
+		status := "expected"
+		switch {
+		case item.Status == cash.Paid:
+			status = "paid"
+		case item.PaidCents > 0:
+			status = "partly_paid"
+		}
+		bill := appbudgets.ReportBillData{
+			PlannedCostID:  item.PlannedCostID,
+			Name:           item.Name,
+			Kind:           string(item.Kind),
+			DueOn:          item.DueOn.Time(),
+			Date:           item.Date.Time(),
+			ExpectedAmount: formatCents(item.AmountCents),
+			ActualAmount:   formatCents(item.PaidCents),
+			Status:         status,
+			Rough:          item.Varies,
+			Matched:        item.Matched,
+			TransactionIDs: item.TransactionIDs,
+		}
+		if item.PaidOn != "" {
+			paidOn := item.PaidOn.Time()
+			bill.PaidOn = &paidOn
+		}
+		if item.CategoryID != nil {
+			if category, ok := byID[*item.CategoryID]; ok {
+				bill.Category = &category
+			}
+		}
+		out = append(out, bill)
+	}
+	return out, nil
+}
+
+func mapDetailedReportBills(ctx context.Context, q *sqlc.Queries, items []cash.MonthlyBill) ([]appbudgets.DetailedReportBillData, error) {
+	bills, err := mapReportBills(ctx, q, items)
+	if err != nil {
+		return nil, err
+	}
+	if len(bills) == 0 {
+		return []appbudgets.DetailedReportBillData{}, nil
+	}
+	var ids []int64
+	seen := map[int64]struct{}{}
+	for _, bill := range bills {
+		for _, id := range bill.TransactionIDs {
+			if _, ok := seen[id]; !ok {
+				seen[id] = struct{}{}
+				ids = append(ids, id)
+			}
+		}
+	}
+	txByID := map[int64]appbudgets.DetailedTransaction{}
+	if len(ids) > 0 {
+		rows, err := q.GetTransactionsByIdWithDetails(ctx, sqlc.GetTransactionsByIdWithDetailsParams{Ids: ids, IncludeDeleted: false})
+		if err != nil {
+			return nil, mapBudgetError(err)
+		}
+		for _, row := range rows {
+			tx := appbudgets.DetailedTransaction{
+				ID:              row.Transaction.ID,
+				TransactionDate: row.Transaction.TransactionDate.Time,
+				Amount:          formatCents(postgres.RoundCents(row.Transaction.Amount)),
+				Description:     row.Transaction.Description,
+				Notes:           row.Transaction.Notes,
+				Author:          appbudgets.Author{ID: row.AuthorID, Name: row.AuthorName},
+			}
+			if row.CategoryID != nil {
+				code, name := "", ""
+				if row.CategoryCode != nil {
+					code = *row.CategoryCode
+				}
+				if row.CategoryName != nil {
+					name = *row.CategoryName
+				}
+				tx.Category = &appbudgets.Category{ID: *row.CategoryID, Code: code, Name: name}
+			}
+			txByID[row.Transaction.ID] = tx
+		}
+	}
+	out := make([]appbudgets.DetailedReportBillData, 0, len(bills))
+	for _, bill := range bills {
+		txs := make([]appbudgets.DetailedTransaction, 0, len(bill.TransactionIDs))
+		for _, id := range bill.TransactionIDs {
+			if tx, ok := txByID[id]; ok {
+				txs = append(txs, tx)
+			}
+		}
+		out = append(out, appbudgets.DetailedReportBillData{ReportBillData: bill, Transactions: txs})
+	}
+	return out, nil
+}
+
+func formatCents(cents int64) string {
+	sign := ""
+	if cents < 0 {
+		sign, cents = "-", -cents
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, cents/100, cents%100)
 }
 
 func mapDetailedTransaction(row sqlc.ListDetailedBudgetTransactionsRow) (appbudgets.DetailedTransaction, error) {
@@ -340,7 +452,6 @@ func copyStructure(ctx context.Context, q *sqlc.Queries, sourceID, targetID int6
 		byLine[mapping.lineID] = append(byLine[mapping.lineID], mapping.category.ID)
 	}
 	for _, source := range lines {
-		// Only what was set by hand carries over; the new month has its own bills.
 		created, err := q.CopyBudgetLine(ctx, sqlc.CopyBudgetLineParams{BudgetID: targetID, SourceID: source.ID})
 		if err != nil {
 			return mapLineError(err)
@@ -352,20 +463,6 @@ func copyStructure(ctx context.Context, q *sqlc.Queries, sourceID, targetID int6
 		}
 	}
 	return nil
-}
-
-// follow gives each line the bills and subscriptions due in the budget's month.
-// A past month keeps what it had.
-func follow(ctx context.Context, q *sqlc.Queries, budgetID int64, keepTotal []int64) error {
-	budget, err := q.GetBudgetById(ctx, budgetID)
-	if err != nil {
-		return mapBudgetError(err)
-	}
-	if postgres.Day(budget.PeriodStart) < cash.DateOf(time.Now()).MonthStart() {
-		return nil
-	}
-	_, err = recurring.Follow(ctx, q, budget, recurring.Options{KeepTotal: keepTotal})
-	return mapBudgetError(err)
 }
 
 func loadBudget(ctx context.Context, q *sqlc.Queries, budget appbudgets.Budget) (appbudgets.Budget, error) {
@@ -513,8 +610,10 @@ func createLineCategory(ctx context.Context, q *sqlc.Queries, budgetID, lineID, 
 	return mapLineCategoryError(q.CreateBudgetLineCategory(ctx, sqlc.CreateBudgetLineCategoryParams{BudgetID: budgetID, BudgetLineID: lineID, CategoryID: categoryID}))
 }
 
-func listReportLines(ctx context.Context, q *sqlc.Queries, budgetID int64, bills recurring.Months) ([]appbudgets.ReportLineData, error) {
-	rows, err := q.ListBudgetReportLines(ctx, sqlc.ListBudgetReportLinesParams{BudgetID: budgetID, BillsIn: bills.In, BillsOut: bills.Out})
+func listReportLines(ctx context.Context, q *sqlc.Queries, budgetID int64, monthData recurring.MonthData) ([]appbudgets.ReportLineData, error) {
+	rows, err := q.ListBudgetReportLines(ctx, sqlc.ListBudgetReportLinesParams{
+		BudgetID: budgetID, RecurringIds: monthData.RecurringIDs, CostIn: monthData.CostIn, CostOut: monthData.CostOut,
+	})
 	if err != nil {
 		return nil, mapBudgetError(err)
 	}
@@ -528,17 +627,15 @@ func listReportLines(ctx context.Context, q *sqlc.Queries, budgetID int64, bills
 		if err != nil {
 			return nil, apperrors.Internal(err)
 		}
-		recurring, err := numericString(row.RecurringAmount)
-		if err != nil {
-			return nil, apperrors.Internal(err)
-		}
-		items = append(items, appbudgets.ReportLineData{Line: appbudgets.Line{ID: row.ID, BudgetID: row.BudgetID, Name: row.Name, AllocationAmount: allocation, RecurringAmount: recurring, SortOrder: row.SortOrder}, ActualAmount: actual})
+		items = append(items, appbudgets.ReportLineData{Line: appbudgets.Line{ID: row.ID, BudgetID: row.BudgetID, Name: row.Name, AllocationAmount: allocation, SortOrder: row.SortOrder}, ActualAmount: actual})
 	}
 	return items, nil
 }
 
-func listUnmappedTransactions(ctx context.Context, q *sqlc.Queries, budgetID int64, bills recurring.Months) ([]appbudgets.UnmappedTransaction, error) {
-	rows, err := q.ListUnmappedBudgetTransactions(ctx, sqlc.ListUnmappedBudgetTransactionsParams{BudgetID: budgetID, BillsIn: bills.In, BillsOut: bills.Out})
+func listUnmappedTransactions(ctx context.Context, q *sqlc.Queries, budgetID int64, monthData recurring.MonthData) ([]appbudgets.UnmappedTransaction, error) {
+	rows, err := q.ListUnmappedBudgetTransactions(ctx, sqlc.ListUnmappedBudgetTransactionsParams{
+		BudgetID: budgetID, RecurringIds: monthData.RecurringIDs, CostIn: monthData.CostIn, CostOut: monthData.CostOut,
+	})
 	if err != nil {
 		return nil, mapBudgetError(err)
 	}
@@ -564,8 +661,10 @@ func listUnmappedTransactions(ctx context.Context, q *sqlc.Queries, budgetID int
 	return items, nil
 }
 
-func sumUncategorized(ctx context.Context, q *sqlc.Queries, budgetID int64, bills recurring.Months) (string, error) {
-	value, err := q.SumUncategorizedBudgetTransactions(ctx, sqlc.SumUncategorizedBudgetTransactionsParams{BudgetID: budgetID, BillsIn: bills.In, BillsOut: bills.Out})
+func sumUncategorized(ctx context.Context, q *sqlc.Queries, budgetID int64, monthData recurring.MonthData) (string, error) {
+	value, err := q.SumUncategorizedBudgetTransactions(ctx, sqlc.SumUncategorizedBudgetTransactionsParams{
+		BudgetID: budgetID, RecurringIds: monthData.RecurringIDs, CostIn: monthData.CostIn, CostOut: monthData.CostOut,
+	})
 	if err != nil {
 		return "", mapBudgetError(err)
 	}
@@ -601,11 +700,7 @@ func mapLine(row sqlc.BudgetLine) (appbudgets.Line, error) {
 	if err != nil {
 		return appbudgets.Line{}, apperrors.Internal(err)
 	}
-	recurring, err := numericString(row.RecurringAmount)
-	if err != nil {
-		return appbudgets.Line{}, apperrors.Internal(err)
-	}
-	return appbudgets.Line{ID: row.ID, BudgetID: row.BudgetID, Name: row.Name, AllocationAmount: amount, RecurringAmount: recurring, SortOrder: row.SortOrder}, nil
+	return appbudgets.Line{ID: row.ID, BudgetID: row.BudgetID, Name: row.Name, AllocationAmount: amount, SortOrder: row.SortOrder}, nil
 }
 func date(value time.Time) pgtype.Date { return pgtype.Date{Time: value, Valid: true} }
 func numeric(value string) (pgtype.Numeric, error) {

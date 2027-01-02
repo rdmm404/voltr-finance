@@ -65,10 +65,6 @@ type Repository interface {
 	// SetUnlinked records that a transaction does not pay a cost, or forgets it.
 	SetUnlinked(ctx context.Context, userID, costID, transactionID int64, unlinked bool) error
 
-	// SyncBudgets brings budgets in line with the bills and subscriptions due in
-	// their months, and records what changed.
-	SyncBudgets(ctx context.Context, userID int64, sync BudgetSync) ([]LineChange, error)
-
 	// ListSpending returns the user's own live transactions since a day.
 	ListSpending(ctx context.Context, userID int64, since Date) ([]Transaction, error)
 	// FindTransaction returns a live transaction the user wrote or shares through a household.

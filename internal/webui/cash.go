@@ -152,9 +152,6 @@ func recurring(items []appcash.RecurringItem, today appcash.Date) *RecurringView
 				notes = append(notes, formatCAD(item.Saved.HeldCents)+" more this month")
 			}
 		}
-		if item.NoBudgetLine {
-			notes = append(notes, "in no budget line")
-		}
 		row.Note = strings.Join(notes, ", ")
 		view.Items = append(view.Items, row)
 	}

@@ -19,11 +19,11 @@ func (r *Repository) MoveAllocation(ctx context.Context, budgetID int64, by appb
 			return appbudgets.Change{}, mapBudgetError(err)
 		}
 		// The same actuals as the report.
-		bills, err := recurring.PaymentMonths(ctx, q, budgetID)
+		monthData, err := recurring.ForBudget(ctx, q, budgetID)
 		if err != nil {
 			return appbudgets.Change{}, mapBudgetError(err)
 		}
-		lines, err := listReportLines(ctx, q, budgetID, bills)
+		lines, err := listReportLines(ctx, q, budgetID, monthData)
 		if err != nil {
 			return appbudgets.Change{}, err
 		}
@@ -104,7 +104,7 @@ func state(line appbudgets.Line) appbudgets.LineState {
 		codes = append(codes, category.Code)
 	}
 	slices.Sort(codes)
-	return appbudgets.LineState{ID: line.ID, Name: line.Name, AllocationAmount: line.AllocationAmount, RecurringAmount: line.RecurringAmount, SortOrder: line.SortOrder, Categories: codes}
+	return appbudgets.LineState{ID: line.ID, Name: line.Name, AllocationAmount: line.AllocationAmount, SortOrder: line.SortOrder, Categories: codes}
 }
 
 func record(ctx context.Context, q *sqlc.Queries, budgetID int64, kind appbudgets.ChangeKind, before, after []appbudgets.LineState, by appbudgets.Attribution) (appbudgets.Change, error) {

@@ -26,8 +26,7 @@ type Line struct {
 	ID               int64
 	BudgetID         int64
 	Name             string
-	AllocationAmount string // the total
-	RecurringAmount  string // the part of it that is bills and subscriptions due that month
+	AllocationAmount string
 	SortOrder        int32
 	Categories       []Category
 }
@@ -69,6 +68,27 @@ type ReportLineData struct {
 	ActualAmount string
 }
 
+type ReportBillData struct {
+	PlannedCostID  int64
+	Name           string
+	Kind           string // "bill" or "subscription"
+	Category       *Category
+	DueOn          time.Time
+	Date           time.Time
+	ExpectedAmount string
+	ActualAmount   string
+	Status         string // "expected", "partly_paid", or "paid"
+	PaidOn         *time.Time
+	Rough          bool
+	Matched        bool
+	TransactionIDs []int64
+}
+
+type DetailedReportBillData struct {
+	ReportBillData
+	Transactions []DetailedTransaction
+}
+
 type UnmappedTransaction struct {
 	ID              int64
 	TransactionDate time.Time
@@ -102,6 +122,7 @@ type DetailedReportLineData struct {
 type DetailedReportSnapshot struct {
 	Budget               Budget
 	Lines                []DetailedReportLineData
+	Bills                []DetailedReportBillData
 	UnmappedTransactions []DetailedTransaction
 	UncategorizedAmount  string
 }
@@ -109,6 +130,7 @@ type DetailedReportSnapshot struct {
 type ReportSnapshot struct {
 	Budget               Budget
 	Lines                []ReportLineData
+	Bills                []ReportBillData
 	UnmappedTransactions []UnmappedTransaction
 	UncategorizedAmount  string
 }
@@ -116,6 +138,7 @@ type ReportSnapshot struct {
 type Report struct {
 	Budget               BudgetSummary
 	Lines                []ReportLine
+	BillCategories       []ReportBillCategory
 	UnmappedTransactions []UnmappedTransaction
 	Totals               ReportTotals
 }
@@ -128,10 +151,49 @@ type BudgetSummary struct {
 	SourceBudgetID *int64
 }
 
+type ReportBill struct {
+	PlannedCostID   int64
+	Name            string
+	Kind            string
+	Category        *Category
+	DueOn           time.Time
+	Date            time.Time
+	ExpectedAmount  string
+	ActualAmount    string
+	RemainingAmount string
+	Status          string
+	PaidOn          *time.Time
+	Rough           bool
+	Matched         bool
+	TransactionIDs  []int64
+}
+
+type DetailedReportBill struct {
+	ReportBill
+	Transactions []DetailedTransaction
+}
+
+type ReportBillCategory struct {
+	Category        *Category
+	ExpectedAmount  string
+	ActualAmount    string
+	RemainingAmount string
+	Bills           []ReportBill
+}
+
+type DetailedReportBillCategory struct {
+	Category        *Category
+	ExpectedAmount  string
+	ActualAmount    string
+	RemainingAmount string
+	Bills           []DetailedReportBill
+}
+
 type ReportLine struct {
 	Line
 	ActualAmount    string
 	RemainingAmount string
+	Bills           []ReportBill
 }
 
 type ReportTotals struct {
@@ -140,11 +202,18 @@ type ReportTotals struct {
 	RemainingAmount           string
 	UnmappedActualAmount      string
 	UncategorizedActualAmount string
+	BillsExpectedAmount       string
+	BillsActualAmount         string
+	BillsRemainingAmount      string
+	CombinedAllocationAmount  string
+	CombinedActualAmount      string
+	CombinedRemainingAmount   string
 }
 
 type DetailedReport struct {
 	Budget               BudgetSummary
 	Lines                []DetailedReportLine
+	BillCategories       []DetailedReportBillCategory
 	UnmappedTransactions []DetailedTransaction
 	Totals               ReportTotals
 }
@@ -152,6 +221,7 @@ type DetailedReport struct {
 type DetailedReportLine struct {
 	ReportLine
 	Transactions []DetailedTransaction
+	Bills        []DetailedReportBill
 }
 
 type EnsureResult struct {

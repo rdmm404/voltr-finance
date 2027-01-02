@@ -17,7 +17,6 @@ type memory struct {
 	readings    []appcash.Reading
 	transfers   []appcash.Transfer
 	spending    []appcash.Transaction
-	changes     []appcash.LineChange
 	checkpoints []appcash.Date
 	sources     []appcash.IncomeSource
 	costs       []appcash.PlannedCost
@@ -97,9 +96,6 @@ func (m *memory) DeleteTransfer(_ context.Context, _, id int64) error {
 		return apperrors.NotFound(appcash.CodeNotFound, "transfer was not found", nil)
 	}
 	return nil
-}
-func (m *memory) SyncBudgets(context.Context, int64, appcash.BudgetSync) ([]appcash.LineChange, error) {
-	return m.changes, nil
 }
 func (m *memory) ListSpending(context.Context, int64, appcash.Date) ([]appcash.Transaction, error) {
 	return m.spending, nil

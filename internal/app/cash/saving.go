@@ -647,7 +647,7 @@ func (c *calculation) leftNextMonth() *int64 {
 	}
 	lines := c.linesOf(month)
 	for _, l := range lines {
-		left -= max(l.AllocationCents-c.fromSavings(month, l)-c.spentAhead(month, l)-c.paidAhead(month, l), 0)
+		left -= max(l.AllocationCents-c.spentAhead(month, l)-c.paidAhead(month, l), 0)
 	}
 	for _, cost := range c.in.Costs {
 		if c.away(cost) {
@@ -657,7 +657,7 @@ func (c *calculation) leftNextMonth() *int64 {
 			if p.on < month || p.on > end {
 				continue
 			}
-			covered := cost.CategoryID != nil && p.dueOn.AddMonths(cost.BudgetMonthOffset) == month &&
+			covered := !cost.Repeats() && cost.CategoryID != nil && p.dueOn.AddMonths(cost.BudgetMonthOffset) == month &&
 				slices.ContainsFunc(lines, func(l *line) bool {
 					return sameID(l.HouseholdID, cost.HouseholdID) && slices.Contains(l.categories, *cost.CategoryID)
 				})
@@ -678,12 +678,12 @@ func (c *calculation) leftNextMonth() *int64 {
 	return &left
 }
 
-// paidAhead is the part of a later month's line for costs that earlier money
-// pays, such as rent due on the last day of the month before.
+// paidAhead is the part of a later month's manual line for one-off costs that
+// earlier money pays. Recurring bills are separate from manual budget lines.
 func (c *calculation) paidAhead(month Date, l *line) int64 {
 	var total int64
 	for _, cost := range c.in.Costs {
-		if c.away(cost) || cost.CategoryID == nil || !sameID(cost.HouseholdID, l.HouseholdID) || !slices.Contains(l.categories, *cost.CategoryID) {
+		if cost.Repeats() || c.away(cost) || cost.CategoryID == nil || !sameID(cost.HouseholdID, l.HouseholdID) || !slices.Contains(l.categories, *cost.CategoryID) {
 			continue
 		}
 		for _, o := range occurrences(cost, month.MonthEnd()) {

@@ -369,14 +369,16 @@ func TestCase07Pays(t *testing.T) {
 	})
 }
 
-// rentWorld is December 30 with no pay coming: December's rent is spent, and
-// January's is planned in January's budget and leaves chequing on the 31st.
+// rentWorld is December 30 with no pay coming: Rent is a recurring bill due on
+// the 31st (for next month's budget) and manual budget lines are Food, Fun,
+// Transit, Health.
 func rentWorld() *world {
 	w := base()
 	w.Sources = nil
 	w.opened("2026-12-30", 5000, 500, 300)
 	w.CompleteThrough = "2026-12-30"
-	w.Budgets[0].Lines[0].RecurringCents = dollars(2000)
+	// Remove the manual Rent line; Rent is a recurring bill, separate from manual lines.
+	w.Budgets[0].Lines = w.Budgets[0].Lines[1:]
 	w.Costs = []PlannedCost{{ID: 1, Name: "Rent", Kind: Bill, AmountCents: dollars(2000), FirstDueOn: "2026-12-31", Every: &Every{1, Months},
 		CategoryID: ptr(rent), HouseholdID: ptr(household), BudgetMonthOffset: 1}}
 	return w
@@ -390,7 +392,7 @@ func (w *world) newMonth() *world {
 
 func TestCase08EarlyRent(t *testing.T) {
 	const december = 410
-	const january = 600 + 300 + 100 + 100 // January's lines besides rent
+	const january = 600 + 300 + 100 + 100 // January's manual lines
 	const before = 5000 - 800
 	// The lowest point is January 31: both rents, December's money and January's
 	// have left by then, whichever of them already did.
@@ -420,18 +422,18 @@ func TestCase08EarlyRent(t *testing.T) {
 	t.Run("Dec 31 paid", func(t *testing.T) {
 		p := paid().position("2026-12-31")
 		wantOK(t, p, before-2000-december, lowest)
-		if p.Totals.ChequingCents != dollars(3000) || p.BudgetLines[0].SpentCents != dollars(2000) {
+		if p.Totals.ChequingCents != dollars(3000) || p.Totals.CostsCents != 0 {
 			t.Fatalf("totals=%+v lines=%+v", p.Totals, p.BudgetLines)
 		}
 	})
 	// From January 1 December's unspent money is free, and the rent of January
 	// 31 is within the horizon.
 	const free = before - 2000 - january - 2000 - 1500
-	t.Run("Jan 1: December's payment is on January's line", func(t *testing.T) {
+	t.Run("Jan 1: December's payment paid the bill, not manual lines", func(t *testing.T) {
 		p := paid().position("2027-01-01")
 		wantOK(t, p, before-2000-january, free)
-		if l := p.BudgetLines[0]; l.SpentCents != dollars(2000) || l.UnspentCents != 0 {
-			t.Fatalf("rent line=%+v", l)
+		if p.Totals.CostsCents != dollars(2000) || p.Totals.UnspentCents != dollars(january) {
+			t.Fatalf("totals=%+v", p.Totals)
 		}
 	})
 	t.Run("in two transfers", func(t *testing.T) {
@@ -441,9 +443,9 @@ func TestCase08EarlyRent(t *testing.T) {
 		w.on(chequingID)
 		w.paid(0, "2026-12-31", first)
 		p := w.position("2027-01-02")
-		wantOK(t, p, before-1200-(2000-1200)-january, free)
+		wantOK(t, p, before-1200-january, free)
 		wantWarning(t, p, CodePartlyPaid)
-		if c := p.Costs[0]; c.Status != Expected || c.PaidCents != dollars(1200) || c.CoveredByBudgetCents != dollars(800) {
+		if c := p.Costs[0]; c.Status != Expected || c.PaidCents != dollars(1200) || c.CoveredByBudgetCents != 0 || c.CountedCents != dollars(800) {
 			t.Fatalf("costs=%+v", p.Costs)
 		}
 		second := w.spend("2027-01-01", 800, rent, &h)
@@ -463,8 +465,8 @@ func TestCase08EarlyRent(t *testing.T) {
 		t.Run("closed early", func(t *testing.T) {
 			w.Costs[0].Occurrences[0].Status, w.Costs[0].Occurrences[0].Payments = Paid, []int64{first}
 			p := w.position("2027-01-02")
-			// The 800 is still January's rent money: a budget is not cut by a bill.
-			wantOK(t, p, before-1200-800-january, free)
+			// Closing the bill at 1200 frees the unpaid 800.
+			wantOK(t, p, before-1200-january, free+800)
 			wantNoWarning(t, p, CodePartlyPaid)
 		})
 	})
@@ -478,7 +480,7 @@ func TestCase08EarlyRent(t *testing.T) {
 		w.paid(0, "2026-12-31", mine, theirs)
 		p := w.position("2027-01-01")
 		wantOK(t, p, before-1200-january, free+800)
-		if len(p.Costs) != 1 || p.Totals.ChequingCents != dollars(3800) || p.BudgetLines[0].SpentCents != dollars(2000) {
+		if len(p.Costs) != 1 || p.Totals.ChequingCents != dollars(3800) {
 			t.Fatalf("costs=%+v totals=%+v", p.Costs, p.Totals)
 		}
 	})
@@ -489,16 +491,16 @@ func TestCase08EarlyRent(t *testing.T) {
 		w.on(chequingID).Description = "RENT january"
 		p := w.position("2027-01-02")
 		wantOK(t, p, before-2000-january, free)
-		if p.BudgetLines[0].SpentCents != dollars(2000) || len(p.Costs) != 1 || p.Costs[0].DueOn != "2027-01-31" {
+		if len(p.Costs) != 1 || p.Costs[0].DueOn != "2027-01-31" {
 			t.Fatalf("costs=%+v lines=%+v", p.Costs, p.BudgetLines)
 		}
 	})
-	t.Run("Jan 1 unpaid: in the line, not a planned cost", func(t *testing.T) {
+	t.Run("Jan 1 unpaid: counted directly as planned costs", func(t *testing.T) {
 		w := rentWorld().newMonth()
 		w.CompleteThrough = "2027-01-01"
 		p := w.position("2027-01-01")
-		wantOK(t, p, before-2000-january, free)
-		if p.Totals.CostsCents != dollars(2000) || p.Totals.UnspentCents != dollars(2000+january) || p.Costs[0].CoveredByBudgetCents != dollars(2000) {
+		wantOK(t, p, before-january, free)
+		if p.Totals.CostsCents != dollars(4000) || p.Totals.UnspentCents != dollars(january) || p.Costs[0].CoveredByBudgetCents != 0 {
 			t.Fatalf("totals=%+v costs=%+v", p.Totals, p.Costs)
 		}
 	})

@@ -3,6 +3,7 @@ package budgets
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"rdmm404/voltr-finance/internal/api"
 	appbudgets "rdmm404/voltr-finance/internal/app/budgets"
@@ -182,13 +183,37 @@ func budget(item appbudgets.Budget) api.Budget {
 
 func line(item appbudgets.Line) api.BudgetLine {
 	result := api.BudgetLine{
-		ID: item.ID, BudgetID: item.BudgetID, Name: item.Name, AllocationAmount: item.AllocationAmount, RecurringAmount: item.RecurringAmount,
+		ID: item.ID, BudgetID: item.BudgetID, Name: item.Name, AllocationAmount: item.AllocationAmount,
 		SortOrder: item.SortOrder, Categories: make([]api.CategoryRef, 0, len(item.Categories)),
 	}
 	for _, value := range item.Categories {
 		result.Categories = append(result.Categories, api.CategoryRef{ID: value.ID, Code: value.Code, Name: value.Name})
 	}
 	return result
+}
+
+func reportBill(value appbudgets.ReportBill) api.BudgetReportBill {
+	mapped := api.BudgetReportBill{
+		PlannedCostID:   value.PlannedCostID,
+		Name:            value.Name,
+		Kind:            value.Kind,
+		DueOn:           value.DueOn.Format(time.DateOnly),
+		Date:            value.Date.Format(time.DateOnly),
+		ExpectedAmount:  value.ExpectedAmount,
+		ActualAmount:    value.ActualAmount,
+		RemainingAmount: value.RemainingAmount,
+		Status:          value.Status,
+		Rough:           value.Rough,
+		Matched:         value.Matched,
+		TransactionIDs:  value.TransactionIDs,
+	}
+	if value.PaidOn != nil {
+		mapped.PaidOn = value.PaidOn.Format(time.DateOnly)
+	}
+	if value.Category != nil {
+		mapped.Category = &api.CategoryRef{ID: value.Category.ID, Code: value.Category.Code, Name: value.Category.Name}
+	}
+	return mapped
 }
 
 func report(item appbudgets.Report) api.BudgetReport {
@@ -198,20 +223,49 @@ func report(item appbudgets.Report) api.BudgetReport {
 			PeriodStart: item.Budget.PeriodStart, PeriodEnd: item.Budget.PeriodEnd, SourceBudgetID: item.Budget.SourceBudgetID,
 		},
 		Lines:                make([]api.BudgetReportLine, 0, len(item.Lines)),
+		BillCategories:       make([]api.BudgetReportBillCategory, 0, len(item.BillCategories)),
 		UnmappedTransactions: make([]api.BudgetUnmappedTransaction, 0, len(item.UnmappedTransactions)),
 		Totals: api.BudgetReportTotals{
-			AllocationAmount: item.Totals.AllocationAmount, ActualAmount: item.Totals.ActualAmount,
-			RemainingAmount: item.Totals.RemainingAmount, UnmappedActualAmount: item.Totals.UnmappedActualAmount,
+			AllocationAmount:          item.Totals.AllocationAmount,
+			ActualAmount:              item.Totals.ActualAmount,
+			RemainingAmount:           item.Totals.RemainingAmount,
+			UnmappedActualAmount:      item.Totals.UnmappedActualAmount,
 			UncategorizedActualAmount: item.Totals.UncategorizedActualAmount,
+			BillsExpectedAmount:       item.Totals.BillsExpectedAmount,
+			BillsActualAmount:         item.Totals.BillsActualAmount,
+			BillsRemainingAmount:      item.Totals.BillsRemainingAmount,
+			CombinedAllocationAmount:  item.Totals.CombinedAllocationAmount,
+			CombinedActualAmount:      item.Totals.CombinedActualAmount,
+			CombinedRemainingAmount:   item.Totals.CombinedRemainingAmount,
 		},
 	}
 	for _, value := range item.Lines {
 		mapped := line(value.Line)
+		bills := make([]api.BudgetReportBill, 0, len(value.Bills))
+		for _, bill := range value.Bills {
+			bills = append(bills, reportBill(bill))
+		}
 		result.Lines = append(result.Lines, api.BudgetReportLine{
-			ID: mapped.ID, BudgetID: mapped.BudgetID, Name: mapped.Name, AllocationAmount: mapped.AllocationAmount, RecurringAmount: mapped.RecurringAmount,
+			ID: mapped.ID, BudgetID: mapped.BudgetID, Name: mapped.Name, AllocationAmount: mapped.AllocationAmount,
 			ActualAmount: value.ActualAmount, RemainingAmount: value.RemainingAmount,
-			SortOrder: mapped.SortOrder, Categories: mapped.Categories,
+			SortOrder: mapped.SortOrder, Categories: mapped.Categories, Bills: bills,
 		})
+	}
+	for _, group := range item.BillCategories {
+		bills := make([]api.BudgetReportBill, 0, len(group.Bills))
+		for _, bill := range group.Bills {
+			bills = append(bills, reportBill(bill))
+		}
+		mapped := api.BudgetReportBillCategory{
+			ExpectedAmount:  group.ExpectedAmount,
+			ActualAmount:    group.ActualAmount,
+			RemainingAmount: group.RemainingAmount,
+			Bills:           bills,
+		}
+		if group.Category != nil {
+			mapped.Category = &api.CategoryRef{ID: group.Category.ID, Code: group.Category.Code, Name: group.Category.Name}
+		}
+		result.BillCategories = append(result.BillCategories, mapped)
 	}
 	for _, value := range item.UnmappedTransactions {
 		mapped := api.BudgetUnmappedTransaction{ID: value.ID, TransactionDate: value.TransactionDate, Description: value.Description, Amount: value.Amount}

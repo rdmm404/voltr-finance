@@ -80,7 +80,7 @@ func (b *pocketBooks) refused(err error, kind apperrors.Kind, mentions string) {
 }
 
 // add plans a cost as if it were added today; the database stamps the real day.
-func (b *pocketBooks) add(input appcash.PlannedCostInput) appcash.SavedCost {
+func (b *pocketBooks) add(input appcash.PlannedCostInput) appcash.PlannedCost {
 	b.Helper()
 	cost, err := b.AddPlannedCost(b.ctx, b.user, input)
 	b.ok(err)
@@ -88,7 +88,7 @@ func (b *pocketBooks) add(input appcash.PlannedCostInput) appcash.SavedCost {
 	return cost
 }
 
-func (b *pocketBooks) edit(cost appcash.SavedCost, edit appcash.PlannedCostPatch) appcash.SavedCost {
+func (b *pocketBooks) edit(cost appcash.PlannedCost, edit appcash.PlannedCostPatch) appcash.PlannedCost {
 	b.Helper()
 	out, err := b.EditPlannedCost(b.ctx, b.user, appcash.Ref{ID: cost.ID}, edit)
 	b.ok(err)

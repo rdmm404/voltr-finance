@@ -1,22 +1,15 @@
-// Package recurring keeps budget lines in step with the bills and subscriptions
-// due in their month. Both the cash and the budget adapters change what it reads,
-// so each calls it inside its own transaction.
+// Package recurring reads stored planned costs and matches recurring bill
+// payments for budget reports, using the same rules as the cash position.
 package recurring
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"slices"
 
-	"rdmm404/voltr-finance/internal/app/budgets"
 	"rdmm404/voltr-finance/internal/app/cash"
 	"rdmm404/voltr-finance/internal/database/sqlc"
 	"rdmm404/voltr-finance/internal/postgres"
 )
-
-// Actor is who the budget history says made these changes.
-const Actor = "voltr"
 
 // Costs turns stored costs into whole ones, with their occurrences and prices.
 func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cash.PlannedCost, error) {
@@ -89,130 +82,34 @@ func Costs(ctx context.Context, q *sqlc.Queries, rows []sqlc.PlannedCost) ([]cas
 	return out, m.Err
 }
 
-type Options struct {
-	// KeepTotal are lines whose total was just given: the hand-set part gives way.
-	KeepTotal []int64
-	// AlreadyIn is a payment the hand-set part of its line already held.
-	AlreadyIn int64
-	// Record adds the change to the budget's history.
-	Record bool
-	Reason string
+// MonthData describes how planned costs touch a budget's month.
+//
+// RecurringIDs are every transaction paying a recurring bill (excluded from
+// manual budget lines and unmapped spending). CostIn and CostOut are
+// transactions paying one-off costs whose budget month is / is not this
+// budget's month. Bills are the recurring bill occurrences budgeted in this
+// month for this budget's owner.
+type MonthData struct {
+	RecurringIDs []int64
+	CostIn       []int64
+	CostOut      []int64
+	Bills        []cash.MonthlyBill
 }
 
-// Follow brings a budget's lines in line with the payments due in its month. The
-// caller holds the budget's lock.
-func Follow(ctx context.Context, q *sqlc.Queries, budget sqlc.Budget, options Options) ([]cash.LineChange, error) {
-	rows, err := q.ListRepeatingCosts(ctx, sqlc.ListRepeatingCostsParams{HouseholdID: budget.HouseholdID, UserID: budget.UserID})
-	if err != nil {
-		return nil, err
-	}
-	costs, err := Costs(ctx, q, rows)
-	if err != nil {
-		return nil, err
-	}
-	stored, err := q.ListBudgetLines(ctx, budget.ID)
-	if err != nil {
-		return nil, err
-	}
-	categories, err := q.ListBudgetLineCategories(ctx, budget.ID)
-	if err != nil {
-		return nil, err
-	}
-	var m postgres.Money
-	lines := make([]cash.BudgetLine, 0, len(stored))
-	codes := map[int64][]string{}
-	for _, row := range stored {
-		line := cash.BudgetLine{ID: row.ID, Name: row.Name, AllocationCents: m.Cents(row.AllocationAmount), RecurringCents: m.Cents(row.RecurringAmount)}
-		codes[row.ID] = []string{}
-		for _, category := range categories {
-			if category.BudgetLineID == row.ID {
-				line.CategoryIDs = append(line.CategoryIDs, category.CategoryID)
-				codes[row.ID] = append(codes[row.ID], category.CategoryCode)
-			}
-		}
-		slices.Sort(codes[row.ID])
-		lines = append(lines, line)
-	}
-	if m.Err != nil {
-		return nil, m.Err
-	}
-	month := postgres.Day(budget.PeriodStart)
-	followed, err := cash.FollowPayments(month, lines, costs, options.KeepTotal, options.AlreadyIn)
-	if err != nil {
-		return nil, err
-	}
-
-	name := "personal"
-	if budget.HouseholdID != nil {
-		household, err := q.GetHouseholdById(ctx, *budget.HouseholdID)
-		if err != nil {
-			return nil, err
-		}
-		name = household.Name
-	}
-	var out []cash.LineChange
-	var before, after []budgets.LineState
-	for i, line := range followed {
-		if old := lines[i]; line.AllocationCents == old.AllocationCents && line.RecurringCents == old.RecurringCents {
-			continue
-		}
-		err := q.SetBudgetLineAmounts(ctx, sqlc.SetBudgetLineAmountsParams{
-			ID: line.ID, AllocationAmount: postgres.Numeric(&line.AllocationCents), RecurringAmount: postgres.Numeric(&line.RecurringCents),
-		})
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, cash.LineChange{
-			HouseholdID: budget.HouseholdID, Budget: name, Month: month, Line: line.Name,
-			BeforeCents: lines[i].AllocationCents, AfterCents: line.AllocationCents, RecurringCents: line.RecurringCents,
-		})
-		state := func(x cash.BudgetLine) budgets.LineState {
-			return budgets.LineState{ID: x.ID, Name: x.Name, AllocationAmount: text(x.AllocationCents), RecurringAmount: text(x.RecurringCents),
-				SortOrder: stored[i].SortOrder, Categories: codes[x.ID]}
-		}
-		before, after = append(before, state(lines[i])), append(after, state(line))
-	}
-	if !options.Record || len(out) == 0 {
-		return out, nil
-	}
-	beforeJSON, err := json.Marshal(before)
-	if err != nil {
-		return nil, err
-	}
-	afterJSON, err := json.Marshal(after)
-	if err != nil {
-		return nil, err
-	}
-	_, err = q.InsertBudgetChange(ctx, sqlc.InsertBudgetChangeParams{
-		BudgetID: budget.ID, Kind: string(budgets.ChangeRecurring), BeforeLines: beforeJSON, AfterLines: afterJSON, Reason: options.Reason, Actor: Actor,
-	})
-	return out, err
-}
-
-func text(cents int64) string {
-	value, _ := postgres.Numeric(&cents).Value()
-	amount, _ := value.(string)
-	return amount
-}
-
-// Months says which transactions a budget's month gains and loses because they
-// paid a bill that is budgeted in another month than that of their date.
-type Months struct{ In, Out []int64 }
-
-// PaymentMonths finds the payments of every cost that could touch a budget.
-func PaymentMonths(ctx context.Context, q *sqlc.Queries, budgetID int64) (Months, error) {
-	months := Months{In: []int64{}, Out: []int64{}}
+// ForBudget loads recurring bills and cost-payment exclusions for one budget.
+func ForBudget(ctx context.Context, q *sqlc.Queries, budgetID int64) (MonthData, error) {
+	data := MonthData{RecurringIDs: []int64{}, CostIn: []int64{}, CostOut: []int64{}, Bills: []cash.MonthlyBill{}}
 	budget, err := q.GetBudgetById(ctx, budgetID)
 	if err != nil {
-		return months, err
+		return data, err
 	}
 	rows, err := q.ListCostsAround(ctx, sqlc.ListCostsAroundParams{HouseholdID: budget.HouseholdID, UserID: budget.UserID})
 	if err != nil || len(rows) == 0 {
-		return months, err
+		return data, err
 	}
 	costs, err := Costs(ctx, q, rows)
 	if err != nil {
-		return months, err
+		return data, err
 	}
 	month := postgres.Day(budget.PeriodStart)
 	// A bill of next month may have been paid in this one.
@@ -234,20 +131,23 @@ func PaymentMonths(ctx context.Context, q *sqlc.Queries, budgetID int64) (Months
 		UserIds: users, HouseholdIds: households, Since: postgres.Instant(&first), Until: postgres.Instant(&last), LinkedIds: linked,
 	})
 	if err != nil {
-		return months, err
+		return data, err
 	}
 	transactions := make([]cash.Transaction, 0, len(paid))
 	for _, row := range paid {
 		transactions = append(transactions, Transaction(row))
 	}
-	for id, in := range cash.BudgetMonths(costs, transactions, until) {
+	matched := cash.MatchMonth(costs, transactions, month, until, budget.HouseholdID, budget.UserID)
+	data.RecurringIDs = matched.RecurringTransactionIDs
+	data.Bills = matched.Bills
+	for id, in := range matched.OneOffMonths {
 		if in == month {
-			months.In = append(months.In, id)
+			data.CostIn = append(data.CostIn, id)
 		} else {
-			months.Out = append(months.Out, id)
+			data.CostOut = append(data.CostOut, id)
 		}
 	}
-	return months, nil
+	return data, nil
 }
 
 // Transaction is a stored transaction as the cash rules see it.

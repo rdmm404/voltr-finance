@@ -11,7 +11,7 @@ import (
 
 type RecurringCmd struct {
 	List    RecurringListCmd    `cmd:"" help:"List bills and subscriptions: state, price, next date, and cost per month and year."`
-	Add     RecurringAddCmd     `cmd:"" help:"Add a bill or subscription. Its budget line grows in the months it is due."`
+	Add     RecurringAddCmd     `cmd:"" help:"Add a bill or subscription."`
 	Edit    RecurringEditCmd    `cmd:"" help:"Change a bill or subscription. For a new price, use 'recurring price'."`
 	Price   RecurringPriceCmd   `cmd:"" help:"Set a new price from a day on. Earlier months keep the old one."`
 	End     CostEndCmd          `cmd:"" help:"Stop one after a day, for example when cancelled."`
@@ -75,7 +75,6 @@ type RecurringAddCmd struct {
 	StatementPattern string `placeholder:"REGEX" help:"What statements call it, when not its name: a regular expression like 'acme|telco .*mobile'. Case does not matter. A logged transaction it matches marks the payment paid."`
 	SaveUp           *bool  `negatable:"" help:"Save for it a share a month, or not. Default: when due every 3 months or more and 100 or more, see 'cash settings'."`
 	SaveFrom         string `placeholder:"YYYY-MM" help:"The month saving for it starts. Default: this one."`
-	AlreadyInBudget  bool   `help:"Its budget line already includes it, so the line's total stays."`
 	Notes            string `help:"Notes."`
 }
 
@@ -98,7 +97,7 @@ func (c *RecurringAddCmd) Run(ctx *runContext) error {
 	cost, err := ctx.cash.CreatePlannedCost(ctx.Context, api.CreatePlannedCostRequest{
 		UserID: userID, Name: c.Name, Kind: kind, Amount: c.Amount, Rough: c.Rough, FirstDueOn: c.Due, Every: repeats, EndsOn: c.Until,
 		Category: c.Category, HouseholdID: c.HouseholdID, BudgetMonthOffset: c.offset(), FromAccount: c.FromAccount,
-		Pocket: c.Pocket, StatementPattern: c.StatementPattern, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, AlreadyInBudget: c.AlreadyInBudget, Notes: c.Notes,
+		Pocket: c.Pocket, StatementPattern: c.StatementPattern, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, Notes: c.Notes,
 	})
 	return render(ctx, cost, err)
 }

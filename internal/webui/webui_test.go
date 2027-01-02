@@ -210,3 +210,100 @@ func TestMissingBudgetsRenderSuccessfulEmptyState(t *testing.T) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
 }
+
+func TestDashboardRendersRecurringBillsUnderCategoriesAndSplitsTotals(t *testing.T) {
+	pets := &appbudgets.Category{ID: 10, Code: "pets", Name: "Pets"}
+	rent := &appbudgets.Category{ID: 11, Code: "rent", Name: "Rent"}
+	paidOn := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	petValu := "Pet Valu"
+	jamesonDesc := "JAMESON QUEEN VET"
+	rentDesc := "Rent e-transfer"
+
+	householdReport := appbudgets.DetailedReport{
+		Budget: appbudgets.BudgetSummary{ID: 20},
+		Lines: []appbudgets.DetailedReportLine{{
+			ReportLine: appbudgets.ReportLine{
+				Line:            appbudgets.Line{ID: 1, Name: "Pets", AllocationAmount: "100.00", Categories: []appbudgets.Category{*pets}},
+				ActualAmount:    "40.00",
+				RemainingAmount: "60.00",
+			},
+			Transactions: []appbudgets.DetailedTransaction{{
+				ID: 1, TransactionDate: paidOn, Amount: "40.00", Description: &petValu, Category: pets, Author: appbudgets.Author{ID: 1, Name: "Alex"},
+			}},
+			Bills: []appbudgets.DetailedReportBill{{
+				ReportBill: appbudgets.ReportBill{
+					PlannedCostID: 10, Name: "Jameson Queen", Kind: "bill", Category: pets,
+					DueOn: paidOn, Date: paidOn, ExpectedAmount: "198.56", ActualAmount: "198.56", RemainingAmount: "0.00",
+					Status: "paid", PaidOn: &paidOn,
+				},
+				Transactions: []appbudgets.DetailedTransaction{{
+					ID: 2, TransactionDate: paidOn, Amount: "198.56", Description: &jamesonDesc, Category: pets, Author: appbudgets.Author{ID: 1, Name: "Alex"},
+				}},
+			}},
+		}},
+		BillCategories: []appbudgets.DetailedReportBillCategory{{
+			Category: rent, ExpectedAmount: "2000.00", ActualAmount: "2000.00", RemainingAmount: "0.00",
+			Bills: []appbudgets.DetailedReportBill{{
+				ReportBill: appbudgets.ReportBill{
+					PlannedCostID: 11, Name: "Rent", Kind: "bill", Category: rent,
+					DueOn: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), Date: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+					ExpectedAmount: "2000.00", ActualAmount: "2000.00", RemainingAmount: "0.00",
+					Status: "paid", PaidOn: &paidOn,
+				},
+				Transactions: []appbudgets.DetailedTransaction{{
+					ID: 3, TransactionDate: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), Amount: "2000.00", Description: &rentDesc, Category: rent, Author: appbudgets.Author{ID: 1, Name: "Alex"},
+				}},
+			}},
+		}},
+		Totals: appbudgets.ReportTotals{
+			AllocationAmount: "100.00", ActualAmount: "40.00", RemainingAmount: "60.00",
+			UnmappedActualAmount: "0.00", UncategorizedActualAmount: "0.00",
+			BillsExpectedAmount: "2198.56", BillsActualAmount: "2198.56", BillsRemainingAmount: "0.00",
+			CombinedAllocationAmount: "2298.56", CombinedActualAmount: "2238.56", CombinedRemainingAmount: "60.00",
+		},
+	}
+	personalReport := appbudgets.DetailedReport{
+		Budget: appbudgets.BudgetSummary{ID: 10},
+		Totals: appbudgets.ReportTotals{AllocationAmount: "200.00", ActualAmount: "50.00", RemainingAmount: "150.00", UnmappedActualAmount: "0.00", UncategorizedActualAmount: "0.00"},
+	}
+
+	budgets := &budgetStub{reports: map[bool]appbudgets.DetailedReport{false: personalReport, true: householdReport}, errs: map[bool]error{}}
+	handler, err := New(Config{DefaultUserID: 1, DefaultHouseholdID: 2}, Services{
+		Budgets: budgets, Users: userStub{users: []appusers.User{{ID: 1, Name: "Alex"}}}, Households: householdStub{items: []apphouseholds.Household{{ID: 2, Name: "Home"}}},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	handler.Register(mux)
+
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/?month=2026-12", nil))
+	body := response.Body.String()
+	if response.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", response.Code, body)
+	}
+	// Pets line stays at $40.00 of $100.00 (40%), Jameson Queen appears under Pets,
+	// Rent appears under its own Recurring category group, and split totals are shown.
+	for _, want := range []string{
+		"$40.00", "$100.00", "40%",
+		"Jameson Queen", "JAMESON QUEEN VET", "$198.56",
+		"Recurring bills under Pets",
+		"Recurring bills in Rent", "Rent e-transfer", "$2,000.00",
+		"Recurring bills:", "$2,198.56",
+		// Combined total across Personal ($200 manual, $50 spent) + Household ($100 manual + $2198.56 bills):
+		"$2,498.56", "$2,288.56", "$210.00",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in rendered dashboard", want)
+		}
+	}
+
+	// Past month with no bills renders cleanly with no Recurring bills split.
+	budgets.reports[true] = personalReport
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/?month=2025-06", nil))
+	if strings.Contains(response.Body.String(), "Recurring bills:") {
+		t.Fatalf("unexpected Recurring bills split for past month without bills")
+	}
+}

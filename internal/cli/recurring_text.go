@@ -47,9 +47,6 @@ func RenderRecurring(w io.Writer, payments api.RecurringPayments) error {
 				fmt.Fprintf(&out, ", %s more this month", p.Saved.Held)
 			}
 		}
-		if p.NoBudgetLine {
-			out.WriteString(". In no budget line")
-		}
 		out.WriteString("\n")
 	}
 	_, err := io.WriteString(w, out.String())

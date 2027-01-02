@@ -136,7 +136,7 @@ func lineStates(items []appbudgets.LineState) []api.BudgetLineState {
 	result := make([]api.BudgetLineState, 0, len(items))
 	for _, item := range items {
 		result = append(result, api.BudgetLineState{
-			ID: item.ID, Name: item.Name, AllocationAmount: item.AllocationAmount, RecurringAmount: item.RecurringAmount, SortOrder: item.SortOrder,
+			ID: item.ID, Name: item.Name, AllocationAmount: item.AllocationAmount, SortOrder: item.SortOrder,
 			Categories: httpapi.NonNilSlice(item.Categories),
 		})
 	}

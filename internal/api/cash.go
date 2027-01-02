@@ -445,7 +445,7 @@ type CashCostItem struct {
 	MoreComing      bool    `json:"moreComing,omitempty"`  // said not to be all paid yet
 	Rough           bool    `json:"rough,omitempty"`       // the amount is only about right
 	FromSavings     bool    `json:"fromSavings,omitempty"` // never touches free to spend or the projection
-	CoveredByBudget string  `json:"coveredByBudget"`
+	CoveredByBudget string  `json:"coveredByBudget,omitempty"`
 	Counted         string  `json:"counted"`
 }
 
@@ -454,7 +454,6 @@ type CashBudgetLine struct {
 	Budget      string `json:"budget"`
 	Line        string `json:"line"`
 	Allocation  string `json:"allocation"`
-	Recurring   string `json:"recurring"` // the part of it that is bills and subscriptions
 	Spent       string `json:"spent"`
 	Unspent     string `json:"unspent"`
 }
@@ -579,23 +578,6 @@ type PlannedCost struct {
 	Notes             string  `json:"notes,omitempty"`
 }
 
-// SavedCost is a cost after a write, with the budget lines that followed it.
-type SavedCost struct {
-	PlannedCost
-	BudgetChanges []BudgetLineChange `json:"budgetChanges"`
-	Remarks       []string           `json:"remarks,omitempty"`
-}
-
-type BudgetLineChange struct {
-	HouseholdID *int64 `json:"householdId,omitempty"`
-	Budget      string `json:"budget"`
-	Month       string `json:"month"` // YYYY-MM
-	Line        string `json:"line"`
-	Before      string `json:"before"`
-	After       string `json:"after"`
-	Recurring   string `json:"recurring"` // the part of After that is bills and subscriptions
-}
-
 // RecurringPayment is a bill or subscription as it stands today.
 type RecurringPayment struct {
 	PlannedCost
@@ -609,9 +591,6 @@ type RecurringPayment struct {
 	PerMonth   string     `json:"perMonth"`
 	PerYear    string     `json:"perYear"`
 	Saved      *SavedBill `json:"saved,omitempty"`
-	// NoBudgetLine: nothing in this month's budget plans for it, so it is
-	// subtracted as a planned cost.
-	NoBudgetLine bool `json:"noBudgetLine,omitempty"`
 }
 
 type RecurringPayments struct {
@@ -656,9 +635,6 @@ type CreatePlannedCostRequest struct {
 	SaveFrom          string `json:"saveFrom,omitempty"` // YYYY-MM
 	BudgetMonthOffset int    `json:"budgetMonthOffset,omitempty"`
 	Notes             string `json:"notes,omitempty"`
-	// AlreadyInBudget takes it out of the part of its line set by hand, so the
-	// line's total stays.
-	AlreadyInBudget bool `json:"alreadyInBudget,omitempty"`
 }
 
 type UpdatePlannedCostRequest struct {

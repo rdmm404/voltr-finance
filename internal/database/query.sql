@@ -123,8 +123,11 @@ SELECT COALESCE(MAX(sort_order), 0)::INTEGER AS sort_order
 FROM budget_line
 WHERE budget_id = sqlc.arg(budget_id)::BIGINT;
 
--- The reports below count a transaction in its own budget month if it has one, in
--- that of the bill it paid (bills_in, bills_out), or else in the month of its date.
+-- The reports below track manual budget spending only: transactions paying
+-- recurring bills (recurring_ids) are excluded here and shown under their
+-- recurring bill instead. Remaining transactions count in their own budget
+-- month if given, in that of a one-off cost they paid (cost_in, cost_out), or
+-- else in the month of their date.
 
 -- name: ListBudgetReportLines :many
 SELECT
@@ -132,7 +135,6 @@ SELECT
     bl.budget_id,
     bl.name,
     bl.allocation_amount,
-    bl.recurring_amount,
     ROUND(COALESCE(SUM(t.amount), 0)::NUMERIC, 2) AS actual_amount,
     bl.sort_order
 FROM budget b
@@ -142,11 +144,12 @@ LEFT JOIN budget_line_category blc
    AND blc.budget_line_id = bl.id
 LEFT JOIN transaction t
     ON t.deleted_at IS NULL
+   AND NOT (t.id = ANY(sqlc.arg(recurring_ids)::BIGINT[]))
    AND t.category_id = blc.category_id
    AND CASE
        WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
-       WHEN t.id = ANY(sqlc.arg(bills_in)::BIGINT[]) THEN TRUE
-       WHEN t.id = ANY(sqlc.arg(bills_out)::BIGINT[]) THEN FALSE
+       WHEN t.id = ANY(sqlc.arg(cost_in)::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY(sqlc.arg(cost_out)::BIGINT[]) THEN FALSE
        ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
         AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
    END
@@ -164,11 +167,12 @@ SELECT ROUND(COALESCE(SUM(t.amount), 0)::NUMERIC, 2) AS actual_amount
 FROM budget b
 LEFT JOIN transaction t
     ON t.deleted_at IS NULL
+   AND NOT (t.id = ANY(sqlc.arg(recurring_ids)::BIGINT[]))
    AND t.category_id IS NULL
    AND CASE
        WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
-       WHEN t.id = ANY(sqlc.arg(bills_in)::BIGINT[]) THEN TRUE
-       WHEN t.id = ANY(sqlc.arg(bills_out)::BIGINT[]) THEN FALSE
+       WHEN t.id = ANY(sqlc.arg(cost_in)::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY(sqlc.arg(cost_out)::BIGINT[]) THEN FALSE
        ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
         AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
    END
@@ -192,10 +196,11 @@ SELECT
 FROM budget b
 JOIN transaction t
     ON t.deleted_at IS NULL
+   AND NOT (t.id = ANY(sqlc.arg(recurring_ids)::BIGINT[]))
    AND CASE
        WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
-       WHEN t.id = ANY(sqlc.arg(bills_in)::BIGINT[]) THEN TRUE
-       WHEN t.id = ANY(sqlc.arg(bills_out)::BIGINT[]) THEN FALSE
+       WHEN t.id = ANY(sqlc.arg(cost_in)::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY(sqlc.arg(cost_out)::BIGINT[]) THEN FALSE
        ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
         AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
    END
@@ -230,10 +235,11 @@ SELECT
 FROM budget b
 JOIN transaction t
     ON t.deleted_at IS NULL
+   AND NOT (t.id = ANY(sqlc.arg(recurring_ids)::BIGINT[]))
    AND CASE
        WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
-       WHEN t.id = ANY(sqlc.arg(bills_in)::BIGINT[]) THEN TRUE
-       WHEN t.id = ANY(sqlc.arg(bills_out)::BIGINT[]) THEN FALSE
+       WHEN t.id = ANY(sqlc.arg(cost_in)::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY(sqlc.arg(cost_out)::BIGINT[]) THEN FALSE
        ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
         AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
    END
@@ -286,7 +292,7 @@ RETURNING *;
 
 -- name: CopyBudgetLine :one
 INSERT INTO budget_line (budget_id, name, allocation_amount, sort_order)
-SELECT sqlc.arg(budget_id)::BIGINT, name, allocation_amount - recurring_amount, sort_order
+SELECT sqlc.arg(budget_id)::BIGINT, name, allocation_amount, sort_order
 FROM budget_line WHERE id = sqlc.arg(source_id)::BIGINT
 RETURNING *;
 
@@ -301,11 +307,6 @@ SET
         WHEN sqlc.arg(set_allocation_amount)::bool THEN sqlc.arg(allocation_amount)::NUMERIC
         ELSE allocation_amount
     END,
-    -- Worked out again right after; until then it only has to fit.
-    recurring_amount = CASE
-        WHEN sqlc.arg(set_allocation_amount)::bool THEN LEAST(recurring_amount, sqlc.arg(allocation_amount)::NUMERIC)
-        ELSE recurring_amount
-    END,
     sort_order = CASE
         WHEN sqlc.arg(set_sort_order)::bool THEN sqlc.arg(sort_order)::INTEGER
         ELSE sort_order
@@ -313,12 +314,6 @@ SET
     updated_at = CURRENT_TIMESTAMP
 WHERE id = sqlc.arg(id)::BIGINT
 RETURNING *;
-
--- name: SetBudgetLineAmounts :exec
-UPDATE budget_line
-SET allocation_amount = sqlc.arg(allocation_amount)::NUMERIC, recurring_amount = sqlc.arg(recurring_amount)::NUMERIC,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = sqlc.arg(id)::BIGINT;
 
 -- name: DeleteBudgetLine :exec
 DELETE FROM budget_line
@@ -764,9 +759,9 @@ ORDER BY p.pay_on;
 SELECT * FROM planned_cost WHERE user_id = sqlc.arg(user_id)::BIGINT ORDER BY id;
 
 -- name: ListRepeatingCosts :many
--- Every bill and subscription one budget owner's lines plan for, whoever added it.
+-- Every bill and subscription belonging to one budget owner, whoever added it.
 SELECT * FROM planned_cost
-WHERE every_count IS NOT NULL AND category_id IS NOT NULL
+WHERE every_count IS NOT NULL
   AND (household_id = sqlc.narg(household_id)::BIGINT
        OR (household_id IS NULL AND user_id = sqlc.narg(user_id)::BIGINT))
 ORDER BY id;
@@ -801,15 +796,6 @@ SELECT * FROM planned_cost_unlinked WHERE planned_cost_id = ANY(sqlc.arg(ids)::B
 
 -- name: ListPlannedCostPrices :many
 SELECT * FROM planned_cost_price WHERE planned_cost_id = ANY(sqlc.arg(ids)::BIGINT[]) ORDER BY planned_cost_id, starts_on;
-
--- name: ListLaterBudgets :many
-SELECT b.* FROM budget b
-WHERE b.period_start >= sqlc.arg(since)::DATE
-  AND (b.user_id = sqlc.arg(user_id)::BIGINT OR b.household_id IN (
-      SELECT hu.household_id FROM household_user hu WHERE hu.user_id = sqlc.arg(user_id)::BIGINT
-  ))
-ORDER BY b.period_start, b.id
-FOR UPDATE;
 
 -- name: ListBudgetOwners :many
 -- Owners who have budgeted by this day, so a missing month can be named.

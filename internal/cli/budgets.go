@@ -41,13 +41,17 @@ func (c *BudgetGetCmd) Run(ctx *runContext) error {
 }
 
 type BudgetReportCmd struct {
-	ID int64 `arg:"" required:"" help:"Budget ID."`
+	ID     int64  `arg:"" required:"" help:"Budget ID."`
+	Format string `enum:"json,text" default:"json" help:"json or text."`
 }
 
 func (c *BudgetReportCmd) Run(ctx *runContext) error {
 	report, err := ctx.budgets.GetBudgetReport(ctx.Context, c.ID)
 	if err != nil {
 		return err
+	}
+	if c.Format == "text" {
+		return RenderBudgetReport(ctx.stdout, report)
 	}
 	return RenderJSON(ctx.stdout, report)
 }

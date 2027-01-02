@@ -224,7 +224,7 @@ type PlannedCost struct {
 	FirstDueOn  Date     `json:"firstDueOn"`
 	Every       *Every   `json:"every,omitempty"` // nil is a one-off
 	EndsOn      Date     `json:"endsOn,omitempty"`
-	CategoryID  *int64   `json:"categoryId,omitempty"`  // set when a budget line also plans for it
+	CategoryID  *int64   `json:"categoryId,omitempty"`  // category for reporting, and for one-off costs planned in a budget line
 	HouseholdID *int64   `json:"householdId,omitempty"` // nil is the personal budget
 	// Statement is a regular expression for what statements call it, if that is not
 	// its name. Case does not matter.
@@ -298,8 +298,7 @@ type Budget struct {
 type BudgetLine struct {
 	ID              int64
 	Name            string
-	AllocationCents int64 // the total
-	RecurringCents  int64 // the part of it that is bills and subscriptions due that month
+	AllocationCents int64
 	CategoryIDs     []int64
 }
 
@@ -568,9 +567,10 @@ type CostItem struct {
 	// FromSavings is paid from savings or investments: listed, but it never
 	// touches free to spend or the projection.
 	FromSavings bool `json:"fromSavings,omitempty"`
-	// A cost budgeted in the current month stays in its line's unspent amount:
-	// CoveredByBudgetCents is that part, and only the rest is counted here.
-	CoveredByBudgetCents int64 `json:"coveredByBudgetCents"`
+	// A one-off cost budgeted in the current month stays in its manual line's
+	// unspent amount: CoveredByBudgetCents is that part, and only the rest is
+	// counted here. Recurring bills are always separate and counted directly.
+	CoveredByBudgetCents int64 `json:"coveredByBudgetCents,omitempty"`
 	CountedCents         int64 `json:"countedCents"` // subtracted as a planned cost
 }
 
@@ -579,7 +579,6 @@ type LineItem struct {
 	Budget          string `json:"budget"`
 	Line            string `json:"line"`
 	AllocationCents int64  `json:"allocationCents"`
-	RecurringCents  int64  `json:"recurringCents,omitempty"`
 	SpentCents      int64  `json:"spentCents"`
 	UnspentCents    int64  `json:"unspentCents"`
 }

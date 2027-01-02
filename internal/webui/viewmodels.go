@@ -34,6 +34,9 @@ type SummaryView struct {
 	Allocation, Spent, Remaining, Unmapped string
 	Progress                               string
 	State                                  SemanticState
+	HasBills                               bool
+	ManualAllocation, ManualSpent          string
+	BillsExpected, BillsActual             string
 }
 
 type ScopeView struct {
@@ -41,6 +44,7 @@ type ScopeView struct {
 	Empty            bool
 	Summary          SummaryView
 	Lines            []LineView
+	BillGroups       []BillGroupView
 	Unmapped         []TransactionView
 }
 
@@ -49,6 +53,21 @@ type LineView struct {
 	State                                         SemanticState
 	Categories                                    string
 	Transactions                                  []TransactionView
+	Bills                                         []BillView
+}
+
+type BillGroupView struct {
+	Category, Expected, Actual, Remaining, Progress string
+	State                                           SemanticState
+	Bills                                           []BillView
+}
+
+type BillView struct {
+	Name, Kind, Category, DueLabel, Expected, Actual, Remaining string
+	Status, StatusLabel                                         string
+	State                                                       SemanticState
+	Rough                                                       bool
+	Transactions                                                []TransactionView
 }
 
 type TransactionView struct {
@@ -69,9 +88,24 @@ func mapScope(report appbudgets.DetailedReport, label, ownerName string) (ScopeV
 	if err != nil {
 		return ScopeView{}, err
 	}
-	spent, remaining := mapped+unmapped, allocation-mapped-unmapped
-	view := ScopeView{Label: label, OwnerName: ownerName, Lines: make([]LineView, 0, len(report.Lines)), Unmapped: mapTransactions(report.UnmappedTransactions)}
-	view.Summary = summary(allocation, spent, remaining, unmapped)
+	billsExpected, err := optionalMoneyCents(report.Totals.BillsExpectedAmount)
+	if err != nil {
+		return ScopeView{}, err
+	}
+	billsActual, err := optionalMoneyCents(report.Totals.BillsActualAmount)
+	if err != nil {
+		return ScopeView{}, err
+	}
+
+	view := ScopeView{
+		Label:      label,
+		OwnerName:  ownerName,
+		Lines:      make([]LineView, 0, len(report.Lines)),
+		BillGroups: make([]BillGroupView, 0, len(report.BillCategories)),
+		Unmapped:   mapTransactions(report.UnmappedTransactions),
+	}
+
+	hasBills := len(report.BillCategories) > 0 || billsExpected != 0 || billsActual != 0
 	for _, line := range report.Lines {
 		lineAllocation, err := moneyCents(line.AllocationAmount)
 		if err != nil {
@@ -82,52 +116,176 @@ func mapScope(report appbudgets.DetailedReport, label, ownerName string) (ScopeV
 			return ScopeView{}, err
 		}
 		remaining := lineAllocation - actual
-		percentage := int64(0)
-		if lineAllocation > 0 {
-			percentage = actual * 100 / lineAllocation
-		}
-		if percentage < 0 {
-			percentage = 0
-		}
+		percentage := progressPercent(actual, lineAllocation)
 		categories := make([]string, 0, len(line.Categories))
 		for _, category := range line.Categories {
 			categories = append(categories, category.Name)
+		}
+		bills, err := mapBills(line.Bills)
+		if err != nil {
+			return ScopeView{}, err
+		}
+		if len(bills) > 0 {
+			hasBills = true
 		}
 		view.Lines = append(view.Lines, LineView{
 			Name: line.Name, Allocation: formatCAD(lineAllocation), Actual: formatCAD(actual), Remaining: formatCAD(remaining),
 			Progress: strconv.FormatInt(percentage, 10), State: varianceState(remaining, actual, lineAllocation),
 			Categories: strings.Join(categories, ", "), Transactions: mapTransactions(line.Transactions),
+			Bills: bills,
 		})
 	}
+
+	for _, group := range report.BillCategories {
+		expected, err := moneyCents(group.ExpectedAmount)
+		if err != nil {
+			return ScopeView{}, err
+		}
+		actual, err := moneyCents(group.ActualAmount)
+		if err != nil {
+			return ScopeView{}, err
+		}
+		bills, err := mapBills(group.Bills)
+		if err != nil {
+			return ScopeView{}, err
+		}
+		name := "Uncategorized"
+		if group.Category != nil && strings.TrimSpace(group.Category.Name) != "" {
+			name = group.Category.Name
+		}
+		remaining := expected - actual
+		view.BillGroups = append(view.BillGroups, BillGroupView{
+			Category:  name,
+			Expected:  formatCAD(expected),
+			Actual:    formatCAD(actual),
+			Remaining: formatCAD(remaining),
+			Progress:  strconv.FormatInt(progressPercent(actual, expected), 10),
+			State:     billState(remaining, ""),
+			Bills:     bills,
+		})
+	}
+
+	manualSpent := mapped + unmapped
+	totalAllocation := allocation + billsExpected
+	totalSpent := manualSpent + billsActual
+	totalRemaining := totalAllocation - totalSpent
+	view.Summary = summaryWithBills(totalAllocation, totalSpent, totalRemaining, unmapped, hasBills, allocation, manualSpent, billsExpected, billsActual)
 	return view, nil
+}
+
+func mapBills(items []appbudgets.DetailedReportBill) ([]BillView, error) {
+	result := make([]BillView, 0, len(items))
+	for _, item := range items {
+		expected, err := moneyCents(item.ExpectedAmount)
+		if err != nil {
+			return nil, err
+		}
+		actual, err := moneyCents(item.ActualAmount)
+		if err != nil {
+			return nil, err
+		}
+		remaining := expected - actual
+		category := "Uncategorized"
+		if item.Category != nil && strings.TrimSpace(item.Category.Name) != "" {
+			category = item.Category.Name
+		}
+		dueLabel := item.Date.Format("Jan 2")
+		statusLabel := "Due " + dueLabel
+		switch item.Status {
+		case "paid":
+			if item.PaidOn != nil {
+				statusLabel = "Paid " + item.PaidOn.Format("Jan 2")
+			} else {
+				statusLabel = "Paid"
+			}
+		case "partly_paid":
+			statusLabel = "Partly paid"
+		}
+		result = append(result, BillView{
+			Name:         item.Name,
+			Kind:         item.Kind,
+			Category:     category,
+			DueLabel:     dueLabel,
+			Expected:     formatCAD(expected),
+			Actual:       formatCAD(actual),
+			Remaining:    formatCAD(remaining),
+			Status:       item.Status,
+			StatusLabel:  statusLabel,
+			State:        billState(remaining, item.Status),
+			Rough:        item.Rough,
+			Transactions: mapTransactions(item.Transactions),
+		})
+	}
+	return result, nil
+}
+
+func billState(remaining int64, status string) SemanticState {
+	if remaining < 0 {
+		return StateDanger
+	}
+	if status == "partly_paid" {
+		return StateWarning
+	}
+	return StateNormal
 }
 
 func combineScopes(scopes ...ScopeView) SummaryView {
 	var allocation, spent, remaining, unmapped int64
+	var manualAllocation, manualSpent, billsExpected, billsActual int64
+	hasBills := false
 	for _, scope := range scopes {
 		if scope.Empty {
 			continue
 		}
-		allocation += mustMoneyCents(scope.Summary.Allocation)
-		spent += mustMoneyCents(scope.Summary.Spent)
-		remaining += mustMoneyCents(scope.Summary.Remaining)
-		unmapped += mustMoneyCents(scope.Summary.Unmapped)
+		s := scope.Summary
+		alloc := mustMoneyCents(s.Allocation)
+		sp := mustMoneyCents(s.Spent)
+		allocation += alloc
+		spent += sp
+		remaining += mustMoneyCents(s.Remaining)
+		unmapped += mustMoneyCents(s.Unmapped)
+		if s.HasBills {
+			hasBills = true
+			manualAllocation += mustMoneyCents(s.ManualAllocation)
+			manualSpent += mustMoneyCents(s.ManualSpent)
+			billsExpected += mustMoneyCents(s.BillsExpected)
+			billsActual += mustMoneyCents(s.BillsActual)
+		} else {
+			manualAllocation += alloc
+			manualSpent += sp
+		}
 	}
-	return summary(allocation, spent, remaining, unmapped)
+	return summaryWithBills(allocation, spent, remaining, unmapped, hasBills, manualAllocation, manualSpent, billsExpected, billsActual)
 }
 
 func summary(allocation, spent, remaining, unmapped int64) SummaryView {
-	percentage := int64(0)
-	if allocation > 0 {
-		percentage = spent * 100 / allocation
-	}
-	if percentage < 0 {
-		percentage = 0
-	}
-	return SummaryView{
+	return summaryWithBills(allocation, spent, remaining, unmapped, false, allocation, spent, 0, 0)
+}
+
+func summaryWithBills(allocation, spent, remaining, unmapped int64, hasBills bool, manualAllocation, manualSpent, billsExpected, billsActual int64) SummaryView {
+	view := SummaryView{
 		Allocation: formatCAD(allocation), Spent: formatCAD(spent), Remaining: formatCAD(remaining), Unmapped: formatCAD(unmapped),
-		Progress: strconv.FormatInt(percentage, 10), State: varianceState(remaining, spent, allocation),
+		Progress: strconv.FormatInt(progressPercent(spent, allocation), 10), State: varianceState(remaining, spent, allocation),
+		HasBills: hasBills,
 	}
+	if hasBills {
+		view.ManualAllocation = formatCAD(manualAllocation)
+		view.ManualSpent = formatCAD(manualSpent)
+		view.BillsExpected = formatCAD(billsExpected)
+		view.BillsActual = formatCAD(billsActual)
+	}
+	return view
+}
+
+func progressPercent(actual, total int64) int64 {
+	if total <= 0 {
+		return 0
+	}
+	percentage := actual * 100 / total
+	if percentage < 0 {
+		return 0
+	}
+	return percentage
 }
 
 func varianceState(remaining, spent, allocation int64) SemanticState {
@@ -156,6 +314,13 @@ func mapTransactions(items []appbudgets.DetailedTransaction) []TransactionView {
 		result = append(result, view)
 	}
 	return result
+}
+
+func optionalMoneyCents(value string) (int64, error) {
+	if strings.TrimSpace(value) == "" {
+		return 0, nil
+	}
+	return moneyCents(value)
 }
 
 func moneyCents(value string) (int64, error) {

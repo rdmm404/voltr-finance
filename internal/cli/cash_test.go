@@ -67,9 +67,9 @@ func TestCashCommandsSendWhatWasAsked(t *testing.T) {
 		"transfer list":   {args: []string{"transfers", "list", "--account", "visa"}, response: `[]`, method: "GET", uri: "/v1/cash/transfers?account=visa&userId=1"},
 		"transfer delete": {args: []string{"transfers", "delete", "4"}, response: `{}`, method: "POST", uri: "/v1/cash/transfers/delete", body: `{"userId":1,"id":4}`},
 		"recurring add": {
-			args:     []string{"recurring", "add", "Phone", "--subscription", "--amount", "55", "--due", "2026-03-15", "--every", "month", "--category", "phone", "--personal", "--from-account", "visa", "--statement-pattern", "telco|mobile co", "--already-in-budget"},
+			args:     []string{"recurring", "add", "Phone", "--subscription", "--amount", "55", "--due", "2026-03-15", "--every", "month", "--category", "phone", "--personal", "--from-account", "visa", "--statement-pattern", "telco|mobile co"},
 			response: `{}`, method: "POST", uri: "/v1/cash/costs",
-			body: `{"userId":1,"name":"Phone","kind":"subscription","amount":"55","firstDueOn":"2026-03-15","every":{"count":1,"unit":"month"},"category":"phone","fromAccount":"visa","statementPattern":"telco|mobile co","alreadyInBudget":true}`,
+			body: `{"userId":1,"name":"Phone","kind":"subscription","amount":"55","firstDueOn":"2026-03-15","every":{"count":1,"unit":"month"},"category":"phone","fromAccount":"visa","statementPattern":"telco|mobile co"}`,
 		},
 		"recurring rough": {
 			args:     []string{"recurring", "add", "Hydro", "--amount", "90", "--rough", "--due", "2026-03-15", "--every", "3 months", "--no-save-up"},

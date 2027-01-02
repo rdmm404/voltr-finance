@@ -223,7 +223,7 @@ func (r *Repository) budgets(ctx context.Context, userID int64, householdIDs []i
 		}
 		for _, line := range lines {
 			var m postgres.Money
-			item := appcash.BudgetLine{ID: line.ID, Name: line.Name, AllocationCents: m.Cents(line.AllocationAmount), RecurringCents: m.Cents(line.RecurringAmount)}
+			item := appcash.BudgetLine{ID: line.ID, Name: line.Name, AllocationCents: m.Cents(line.AllocationAmount)}
 			if m.Err != nil {
 				return nil, m.Err
 			}
@@ -627,23 +627,6 @@ func (r *Repository) savePrices(ctx context.Context, c appcash.PlannedCost) erro
 		}
 	}
 	return nil
-}
-
-func (r *Repository) SyncBudgets(ctx context.Context, userID int64, sync appcash.BudgetSync) ([]appcash.LineChange, error) {
-	q := r.queries()
-	budgets, err := q.ListLaterBudgets(ctx, sqlc.ListLaterBudgetsParams{UserID: userID, Since: postgres.Date(sync.From)})
-	if err != nil {
-		return nil, mapError(err)
-	}
-	var out []appcash.LineChange
-	for _, budget := range budgets {
-		changes, err := recurring.Follow(ctx, q, budget, recurring.Options{AlreadyIn: sync.AlreadyIn, Record: true, Reason: sync.Reason})
-		if err != nil {
-			return nil, mapError(err)
-		}
-		out = append(out, changes...)
-	}
-	return out, nil
 }
 
 func (r *Repository) SaveOccurrence(ctx context.Context, userID, costID int64, o appcash.Occurrence) error {

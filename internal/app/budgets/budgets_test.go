@@ -282,3 +282,105 @@ func TestDetailedMonthlyReportNormalizesEmptyCollectionsAndErrors(t *testing.T) 
 }
 
 func int64Pointer(value int64) *int64 { return &value }
+
+func TestReportGroupsRecurringBillsUnderLinesAndStandaloneCategories(t *testing.T) {
+	householdID := int64(1)
+	pets := &Category{ID: 10, Code: "pets", Name: "Pets"}
+	rent := &Category{ID: 11, Code: "rent", Name: "Rent"}
+	utilities := &Category{ID: 12, Code: "utilities", Name: "Utilities"}
+	paidOn := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	desc := "JAMESON QUEEN VET"
+
+	bills := []ReportBillData{
+		{
+			PlannedCostID: 1, Name: "Jameson Queen", Kind: "bill", Category: pets,
+			DueOn: paidOn, Date: paidOn, ExpectedAmount: "198.56", ActualAmount: "198.56",
+			Status: "paid", PaidOn: &paidOn, Matched: true, TransactionIDs: []int64{501},
+		},
+		{
+			PlannedCostID: 2, Name: "Rent", Kind: "bill", Category: rent,
+			DueOn: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), Date: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+			ExpectedAmount: "2000.00", ActualAmount: "2000.00", Status: "paid", PaidOn: &paidOn, TransactionIDs: []int64{502},
+		},
+		{
+			PlannedCostID: 3, Name: "Bell Internet", Kind: "bill", Category: utilities,
+			DueOn: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC), Date: time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC),
+			ExpectedAmount: "80.00", ActualAmount: "80.00", Status: "paid",
+		},
+		{
+			PlannedCostID: 4, Name: "Hydro One", Kind: "bill", Category: utilities,
+			DueOn: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC), Date: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+			ExpectedAmount: "120.00", ActualAmount: "0.00", Status: "expected", Rough: true,
+		},
+		{
+			PlannedCostID: 5, Name: "Loose Sub", Kind: "subscription", Category: nil,
+			DueOn: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC), Date: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC),
+			ExpectedAmount: "10.00", ActualAmount: "0.00", Status: "expected",
+		},
+	}
+
+	repo := &fakeRepository{
+		snapshot: ReportSnapshot{
+			Budget: Budget{ID: 12, Owner: Owner{HouseholdID: &householdID}},
+			Lines: []ReportLineData{{
+				Line:         Line{ID: 1, BudgetID: 12, Name: "Pets", AllocationAmount: "100.00", Categories: []Category{*pets}},
+				ActualAmount: "40.00",
+			}},
+			Bills:                bills,
+			UnmappedTransactions: []UnmappedTransaction{{ID: 9, Amount: "15.00"}},
+			UncategorizedAmount:  "15.00",
+		},
+		detailedSnapshot: DetailedReportSnapshot{
+			Budget: Budget{ID: 12, Owner: Owner{HouseholdID: &householdID}},
+			Lines: []DetailedReportLineData{{
+				ReportLineData: ReportLineData{
+					Line:         Line{ID: 1, BudgetID: 12, Name: "Pets", AllocationAmount: "100.00", Categories: []Category{*pets}},
+					ActualAmount: "40.00",
+				},
+			}},
+			Bills: []DetailedReportBillData{
+				{ReportBillData: bills[0], Transactions: []DetailedTransaction{{ID: 501, Amount: "198.56", Description: &desc, Category: pets, Author: Author{ID: 1, Name: "Robert"}}}},
+				{ReportBillData: bills[1]},
+				{ReportBillData: bills[2]},
+				{ReportBillData: bills[3]},
+				{ReportBillData: bills[4]},
+			},
+			UnmappedTransactions: []DetailedTransaction{{ID: 9, Amount: "15.00", Author: Author{ID: 1, Name: "Robert"}}},
+			UncategorizedAmount:  "15.00",
+		},
+	}
+
+	report, err := NewService(repo).Report(context.Background(), 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Manual Pets line stays uncorrupted (40 of 100) while Jameson Queen attaches to it.
+	if report.Lines[0].ActualAmount != "40.00" || report.Lines[0].RemainingAmount != "60.00" || len(report.Lines[0].Bills) != 1 || report.Lines[0].Bills[0].Name != "Jameson Queen" {
+		t.Fatalf("pets line = %+v", report.Lines[0])
+	}
+	// Standalone bill categories sorted: Rent, Utilities, then nil (Uncategorized).
+	if len(report.BillCategories) != 3 ||
+		report.BillCategories[0].Category.Name != "Rent" ||
+		report.BillCategories[1].Category.Name != "Utilities" || report.BillCategories[1].ExpectedAmount != "200.00" || report.BillCategories[1].ActualAmount != "80.00" ||
+		report.BillCategories[2].Category != nil {
+		t.Fatalf("billCategories = %+v", report.BillCategories)
+	}
+	// Totals surface manual, bills, and combined cleanly.
+	wantTotals := ReportTotals{
+		AllocationAmount: "100.00", ActualAmount: "40.00", RemainingAmount: "60.00",
+		UnmappedActualAmount: "15.00", UncategorizedActualAmount: "15.00",
+		BillsExpectedAmount: "2408.56", BillsActualAmount: "2278.56", BillsRemainingAmount: "130.00",
+		CombinedAllocationAmount: "2508.56", CombinedActualAmount: "2333.56", CombinedRemainingAmount: "175.00",
+	}
+	if report.Totals != wantTotals {
+		t.Fatalf("totals = %+v, want %+v", report.Totals, wantTotals)
+	}
+
+	detailed, err := NewService(repo).DetailedMonthlyReport(context.Background(), MonthlyInput{Owner: Owner{HouseholdID: &householdID}, Year: 2026, Month: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detailed.Totals != wantTotals || len(detailed.Lines[0].Bills) != 1 || len(detailed.Lines[0].Bills[0].Transactions) != 1 {
+		t.Fatalf("detailed = %+v", detailed)
+	}
+}

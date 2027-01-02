@@ -13,9 +13,9 @@ import (
 
 const copyBudgetLine = `-- name: CopyBudgetLine :one
 INSERT INTO budget_line (budget_id, name, allocation_amount, sort_order)
-SELECT $1::BIGINT, name, allocation_amount - recurring_amount, sort_order
+SELECT $1::BIGINT, name, allocation_amount, sort_order
 FROM budget_line WHERE id = $2::BIGINT
-RETURNING id, budget_id, name, allocation_amount, sort_order, created_at, updated_at, recurring_amount
+RETURNING id, budget_id, name, allocation_amount, sort_order, created_at, updated_at
 `
 
 type CopyBudgetLineParams struct {
@@ -34,7 +34,6 @@ func (q *Queries) CopyBudgetLine(ctx context.Context, arg CopyBudgetLineParams) 
 		&i.SortOrder,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RecurringAmount,
 	)
 	return i, err
 }
@@ -47,7 +46,7 @@ VALUES (
     $3::NUMERIC,
     $4::INTEGER
 )
-RETURNING id, budget_id, name, allocation_amount, sort_order, created_at, updated_at, recurring_amount
+RETURNING id, budget_id, name, allocation_amount, sort_order, created_at, updated_at
 `
 
 type CreateBudgetLineParams struct {
@@ -73,7 +72,6 @@ func (q *Queries) CreateBudgetLine(ctx context.Context, arg CreateBudgetLinePara
 		&i.SortOrder,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RecurringAmount,
 	)
 	return i, err
 }
@@ -700,7 +698,7 @@ func (q *Queries) GetBudgetById(ctx context.Context, id int64) (Budget, error) {
 }
 
 const getBudgetLineById = `-- name: GetBudgetLineById :one
-SELECT id, budget_id, name, allocation_amount, sort_order, created_at, updated_at, recurring_amount FROM budget_line
+SELECT id, budget_id, name, allocation_amount, sort_order, created_at, updated_at FROM budget_line
 WHERE id = $1::BIGINT
 `
 
@@ -715,7 +713,6 @@ func (q *Queries) GetBudgetLineById(ctx context.Context, id int64) (BudgetLine, 
 		&i.SortOrder,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RecurringAmount,
 	)
 	return i, err
 }
@@ -2036,7 +2033,7 @@ func (q *Queries) ListBudgetLineCategories(ctx context.Context, budgetID int64) 
 }
 
 const listBudgetLines = `-- name: ListBudgetLines :many
-SELECT id, budget_id, name, allocation_amount, sort_order, created_at, updated_at, recurring_amount FROM budget_line
+SELECT id, budget_id, name, allocation_amount, sort_order, created_at, updated_at FROM budget_line
 WHERE budget_id = $1::BIGINT
 ORDER BY sort_order ASC, id ASC
 `
@@ -2058,7 +2055,6 @@ func (q *Queries) ListBudgetLines(ctx context.Context, budgetID int64) ([]Budget
 			&i.SortOrder,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.RecurringAmount,
 		); err != nil {
 			return nil, err
 		}
@@ -2118,7 +2114,6 @@ SELECT
     bl.budget_id,
     bl.name,
     bl.allocation_amount,
-    bl.recurring_amount,
     ROUND(COALESCE(SUM(t.amount), 0)::NUMERIC, 2) AS actual_amount,
     bl.sort_order
 FROM budget b
@@ -2128,11 +2123,12 @@ LEFT JOIN budget_line_category blc
    AND blc.budget_line_id = bl.id
 LEFT JOIN transaction t
     ON t.deleted_at IS NULL
+   AND NOT (t.id = ANY($1::BIGINT[]))
    AND t.category_id = blc.category_id
    AND CASE
        WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
-       WHEN t.id = ANY($1::BIGINT[]) THEN TRUE
-       WHEN t.id = ANY($2::BIGINT[]) THEN FALSE
+       WHEN t.id = ANY($2::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY($3::BIGINT[]) THEN FALSE
        ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
         AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
    END
@@ -2141,15 +2137,16 @@ LEFT JOIN transaction t
        OR
        (b.user_id IS NOT NULL AND t.author_id = b.user_id AND t.household_id IS NULL)
    )
-WHERE b.id = $3::BIGINT
+WHERE b.id = $4::BIGINT
 GROUP BY bl.id, bl.budget_id, bl.name, bl.allocation_amount, bl.sort_order
 ORDER BY bl.sort_order ASC, bl.id ASC
 `
 
 type ListBudgetReportLinesParams struct {
-	BillsIn  []int64 `json:"billsIn"`
-	BillsOut []int64 `json:"billsOut"`
-	BudgetID int64   `json:"budgetId"`
+	RecurringIds []int64 `json:"recurringIds"`
+	CostIn       []int64 `json:"costIn"`
+	CostOut      []int64 `json:"costOut"`
+	BudgetID     int64   `json:"budgetId"`
 }
 
 type ListBudgetReportLinesRow struct {
@@ -2157,15 +2154,22 @@ type ListBudgetReportLinesRow struct {
 	BudgetID         int64          `json:"budgetId"`
 	Name             string         `json:"name"`
 	AllocationAmount pgtype.Numeric `json:"allocationAmount"`
-	RecurringAmount  pgtype.Numeric `json:"recurringAmount"`
 	ActualAmount     pgtype.Numeric `json:"actualAmount"`
 	SortOrder        int32          `json:"sortOrder"`
 }
 
-// The reports below count a transaction in its own budget month if it has one, in
-// that of the bill it paid (bills_in, bills_out), or else in the month of its date.
+// The reports below track manual budget spending only: transactions paying
+// recurring bills (recurring_ids) are excluded here and shown under their
+// recurring bill instead. Remaining transactions count in their own budget
+// month if given, in that of a one-off cost they paid (cost_in, cost_out), or
+// else in the month of their date.
 func (q *Queries) ListBudgetReportLines(ctx context.Context, arg ListBudgetReportLinesParams) ([]ListBudgetReportLinesRow, error) {
-	rows, err := q.db.Query(ctx, listBudgetReportLines, arg.BillsIn, arg.BillsOut, arg.BudgetID)
+	rows, err := q.db.Query(ctx, listBudgetReportLines,
+		arg.RecurringIds,
+		arg.CostIn,
+		arg.CostOut,
+		arg.BudgetID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -2178,7 +2182,6 @@ func (q *Queries) ListBudgetReportLines(ctx context.Context, arg ListBudgetRepor
 			&i.BudgetID,
 			&i.Name,
 			&i.AllocationAmount,
-			&i.RecurringAmount,
 			&i.ActualAmount,
 			&i.SortOrder,
 		); err != nil {
@@ -2455,10 +2458,11 @@ SELECT
 FROM budget b
 JOIN transaction t
     ON t.deleted_at IS NULL
+   AND NOT (t.id = ANY($1::BIGINT[]))
    AND CASE
        WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
-       WHEN t.id = ANY($1::BIGINT[]) THEN TRUE
-       WHEN t.id = ANY($2::BIGINT[]) THEN FALSE
+       WHEN t.id = ANY($2::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY($3::BIGINT[]) THEN FALSE
        ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
         AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
    END
@@ -2472,14 +2476,15 @@ LEFT JOIN category c ON c.id = t.category_id
 LEFT JOIN budget_line_category blc
     ON blc.budget_id = b.id
    AND blc.category_id = t.category_id
-WHERE b.id = $3::BIGINT
+WHERE b.id = $4::BIGINT
 ORDER BY blc.budget_line_id ASC NULLS LAST, t.transaction_date ASC, t.id ASC
 `
 
 type ListDetailedBudgetTransactionsParams struct {
-	BillsIn  []int64 `json:"billsIn"`
-	BillsOut []int64 `json:"billsOut"`
-	BudgetID int64   `json:"budgetId"`
+	RecurringIds []int64 `json:"recurringIds"`
+	CostIn       []int64 `json:"costIn"`
+	CostOut      []int64 `json:"costOut"`
+	BudgetID     int64   `json:"budgetId"`
 }
 
 type ListDetailedBudgetTransactionsRow struct {
@@ -2497,7 +2502,12 @@ type ListDetailedBudgetTransactionsRow struct {
 }
 
 func (q *Queries) ListDetailedBudgetTransactions(ctx context.Context, arg ListDetailedBudgetTransactionsParams) ([]ListDetailedBudgetTransactionsRow, error) {
-	rows, err := q.db.Query(ctx, listDetailedBudgetTransactions, arg.BillsIn, arg.BillsOut, arg.BudgetID)
+	rows, err := q.db.Query(ctx, listDetailedBudgetTransactions,
+		arg.RecurringIds,
+		arg.CostIn,
+		arg.CostOut,
+		arg.BudgetID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -2583,50 +2593,6 @@ func (q *Queries) ListIncomeSources(ctx context.Context, userID int64) ([]Income
 			&i.EndsOn,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLaterBudgets = `-- name: ListLaterBudgets :many
-SELECT b.id, b.user_id, b.household_id, b.created_at, b.updated_at, b.period_start, b.period_end, b.source_budget_id FROM budget b
-WHERE b.period_start >= $1::DATE
-  AND (b.user_id = $2::BIGINT OR b.household_id IN (
-      SELECT hu.household_id FROM household_user hu WHERE hu.user_id = $2::BIGINT
-  ))
-ORDER BY b.period_start, b.id
-FOR UPDATE
-`
-
-type ListLaterBudgetsParams struct {
-	Since  pgtype.Date `json:"since"`
-	UserID int64       `json:"userId"`
-}
-
-func (q *Queries) ListLaterBudgets(ctx context.Context, arg ListLaterBudgetsParams) ([]Budget, error) {
-	rows, err := q.db.Query(ctx, listLaterBudgets, arg.Since, arg.UserID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []Budget
-	for rows.Next() {
-		var i Budget
-		if err := rows.Scan(
-			&i.ID,
-			&i.UserID,
-			&i.HouseholdID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.PeriodStart,
-			&i.PeriodEnd,
-			&i.SourceBudgetID,
 		); err != nil {
 			return nil, err
 		}
@@ -3053,7 +3019,7 @@ func (q *Queries) ListPossiblePayments(ctx context.Context, arg ListPossiblePaym
 
 const listRepeatingCosts = `-- name: ListRepeatingCosts :many
 SELECT id, user_id, name, statement_pattern, kind, varies, first_due_on, every_count, every_unit, save_up, save_from, ends_on, category_id, household_id, paid_from_account_id, pocket_id, budget_month_offset, notes, created_at, updated_at FROM planned_cost
-WHERE every_count IS NOT NULL AND category_id IS NOT NULL
+WHERE every_count IS NOT NULL
   AND (household_id = $1::BIGINT
        OR (household_id IS NULL AND user_id = $2::BIGINT))
 ORDER BY id
@@ -3064,7 +3030,7 @@ type ListRepeatingCostsParams struct {
 	UserID      *int64 `json:"userId"`
 }
 
-// Every bill and subscription one budget owner's lines plan for, whoever added it.
+// Every bill and subscription belonging to one budget owner, whoever added it.
 func (q *Queries) ListRepeatingCosts(ctx context.Context, arg ListRepeatingCostsParams) ([]PlannedCost, error) {
 	rows, err := q.db.Query(ctx, listRepeatingCosts, arg.HouseholdID, arg.UserID)
 	if err != nil {
@@ -3347,10 +3313,11 @@ SELECT
 FROM budget b
 JOIN transaction t
     ON t.deleted_at IS NULL
+   AND NOT (t.id = ANY($1::BIGINT[]))
    AND CASE
        WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
-       WHEN t.id = ANY($1::BIGINT[]) THEN TRUE
-       WHEN t.id = ANY($2::BIGINT[]) THEN FALSE
+       WHEN t.id = ANY($2::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY($3::BIGINT[]) THEN FALSE
        ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
         AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
    END
@@ -3360,7 +3327,7 @@ JOIN transaction t
        (b.user_id IS NOT NULL AND t.author_id = b.user_id AND t.household_id IS NULL)
    )
 LEFT JOIN category c ON c.id = t.category_id
-WHERE b.id = $3::BIGINT
+WHERE b.id = $4::BIGINT
   AND NOT EXISTS (
       SELECT 1
       FROM budget_line_category blc
@@ -3371,9 +3338,10 @@ ORDER BY t.transaction_date ASC, t.id ASC
 `
 
 type ListUnmappedBudgetTransactionsParams struct {
-	BillsIn  []int64 `json:"billsIn"`
-	BillsOut []int64 `json:"billsOut"`
-	BudgetID int64   `json:"budgetId"`
+	RecurringIds []int64 `json:"recurringIds"`
+	CostIn       []int64 `json:"costIn"`
+	CostOut      []int64 `json:"costOut"`
+	BudgetID     int64   `json:"budgetId"`
 }
 
 type ListUnmappedBudgetTransactionsRow struct {
@@ -3387,7 +3355,12 @@ type ListUnmappedBudgetTransactionsRow struct {
 }
 
 func (q *Queries) ListUnmappedBudgetTransactions(ctx context.Context, arg ListUnmappedBudgetTransactionsParams) ([]ListUnmappedBudgetTransactionsRow, error) {
-	rows, err := q.db.Query(ctx, listUnmappedBudgetTransactions, arg.BillsIn, arg.BillsOut, arg.BudgetID)
+	rows, err := q.db.Query(ctx, listUnmappedBudgetTransactions,
+		arg.RecurringIds,
+		arg.CostIn,
+		arg.CostOut,
+		arg.BudgetID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -3857,24 +3830,6 @@ func (q *Queries) SaveUnlinked(ctx context.Context, arg SaveUnlinkedParams) erro
 	return err
 }
 
-const setBudgetLineAmounts = `-- name: SetBudgetLineAmounts :exec
-UPDATE budget_line
-SET allocation_amount = $1::NUMERIC, recurring_amount = $2::NUMERIC,
-    updated_at = CURRENT_TIMESTAMP
-WHERE id = $3::BIGINT
-`
-
-type SetBudgetLineAmountsParams struct {
-	AllocationAmount pgtype.Numeric `json:"allocationAmount"`
-	RecurringAmount  pgtype.Numeric `json:"recurringAmount"`
-	ID               int64          `json:"id"`
-}
-
-func (q *Queries) SetBudgetLineAmounts(ctx context.Context, arg SetBudgetLineAmountsParams) error {
-	_, err := q.db.Exec(ctx, setBudgetLineAmounts, arg.AllocationAmount, arg.RecurringAmount, arg.ID)
-	return err
-}
-
 const softDeleteTransactionsById = `-- name: SoftDeleteTransactionsById :many
 UPDATE transaction
 SET
@@ -3935,11 +3890,12 @@ SELECT ROUND(COALESCE(SUM(t.amount), 0)::NUMERIC, 2) AS actual_amount
 FROM budget b
 LEFT JOIN transaction t
     ON t.deleted_at IS NULL
+   AND NOT (t.id = ANY($1::BIGINT[]))
    AND t.category_id IS NULL
    AND CASE
        WHEN t.budget_month IS NOT NULL THEN t.budget_month = b.period_start::DATE
-       WHEN t.id = ANY($1::BIGINT[]) THEN TRUE
-       WHEN t.id = ANY($2::BIGINT[]) THEN FALSE
+       WHEN t.id = ANY($2::BIGINT[]) THEN TRUE
+       WHEN t.id = ANY($3::BIGINT[]) THEN FALSE
        ELSE t.transaction_date >= (b.period_start::DATE::TIMESTAMP AT TIME ZONE 'America/Toronto')
         AND t.transaction_date < ((b.period_end::DATE + INTERVAL '1 day')::TIMESTAMP AT TIME ZONE 'America/Toronto')
    END
@@ -3948,18 +3904,24 @@ LEFT JOIN transaction t
        OR
        (b.user_id IS NOT NULL AND t.author_id = b.user_id AND t.household_id IS NULL)
    )
-WHERE b.id = $3::BIGINT
+WHERE b.id = $4::BIGINT
 GROUP BY b.id
 `
 
 type SumUncategorizedBudgetTransactionsParams struct {
-	BillsIn  []int64 `json:"billsIn"`
-	BillsOut []int64 `json:"billsOut"`
-	BudgetID int64   `json:"budgetId"`
+	RecurringIds []int64 `json:"recurringIds"`
+	CostIn       []int64 `json:"costIn"`
+	CostOut      []int64 `json:"costOut"`
+	BudgetID     int64   `json:"budgetId"`
 }
 
 func (q *Queries) SumUncategorizedBudgetTransactions(ctx context.Context, arg SumUncategorizedBudgetTransactionsParams) (pgtype.Numeric, error) {
-	row := q.db.QueryRow(ctx, sumUncategorizedBudgetTransactions, arg.BillsIn, arg.BillsOut, arg.BudgetID)
+	row := q.db.QueryRow(ctx, sumUncategorizedBudgetTransactions,
+		arg.RecurringIds,
+		arg.CostIn,
+		arg.CostOut,
+		arg.BudgetID,
+	)
 	var actual_amount pgtype.Numeric
 	err := row.Scan(&actual_amount)
 	return actual_amount, err
@@ -3976,18 +3938,13 @@ SET
         WHEN $3::bool THEN $4::NUMERIC
         ELSE allocation_amount
     END,
-    -- Worked out again right after; until then it only has to fit.
-    recurring_amount = CASE
-        WHEN $3::bool THEN LEAST(recurring_amount, $4::NUMERIC)
-        ELSE recurring_amount
-    END,
     sort_order = CASE
         WHEN $5::bool THEN $6::INTEGER
         ELSE sort_order
     END,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = $7::BIGINT
-RETURNING id, budget_id, name, allocation_amount, sort_order, created_at, updated_at, recurring_amount
+RETURNING id, budget_id, name, allocation_amount, sort_order, created_at, updated_at
 `
 
 type UpdateBudgetLineParams struct {
@@ -4019,7 +3976,6 @@ func (q *Queries) UpdateBudgetLine(ctx context.Context, arg UpdateBudgetLinePara
 		&i.SortOrder,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.RecurringAmount,
 	)
 	return i, err
 }

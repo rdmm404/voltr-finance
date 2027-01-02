@@ -90,9 +90,6 @@ type RecurringItem struct {
 	MonthCents int64      `json:"perMonthCents"`
 	YearCents  int64      `json:"perYearCents"`
 	Saved      *SavedBill `json:"saved,omitempty"`
-	// NoBudgetLine is a category no line of this month's budget covers, so the
-	// payment is counted as a planned cost.
-	NoBudgetLine bool `json:"noBudgetLine,omitempty"`
 }
 
 // Recurring lists every bill and subscription with its state.
@@ -100,7 +97,6 @@ func Recurring(in Snapshot, now time.Time) []RecurringItem {
 	c := newCalculation(in, now)
 	c.match()
 	c.settle()
-	c.budgetLines()
 	c.savings()
 	out := []RecurringItem{}
 	for _, cost := range in.Costs {
@@ -141,7 +137,6 @@ func Recurring(in Snapshot, now time.Time) []RecurringItem {
 				item.Saved = &c.p.SavedForBills[i]
 			}
 		}
-		item.NoBudgetLine = cost.CategoryID == nil || c.lineFor(cost.HouseholdID, cost.CategoryID) == nil
 		out = append(out, item)
 	}
 	slices.SortStableFunc(out, func(a, b RecurringItem) int {

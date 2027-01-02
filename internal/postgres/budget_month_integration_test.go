@@ -131,10 +131,16 @@ func TestReportsCountTheBudgetMonth(t *testing.T) {
 			for _, line := range report.Lines {
 				got[line.Name] = line.ActualAmount
 			}
-			if text := fmt.Sprintf("rent %s food %s, %d outside", got["Rent"], got["Food"], len(report.UnmappedTransactions)); text != want[name] {
+			billActual := "none"
+			for _, b := range report.Bills {
+				if b.Name == "Rent" {
+					billActual = b.ActualAmount
+				}
+			}
+			if text := fmt.Sprintf("rentLine %s rentBill %s food %s, %d outside", got["Rent"], billActual, got["Food"], len(report.UnmappedTransactions)); text != want[name] {
 				t.Errorf("%s: %s, want %s", name, text, want[name])
 			}
-			// The page shows the same transactions under each line.
+			// The page shows the same transactions under each line and bill.
 			owner := appbudgets.Owner{HouseholdID: &household}
 			if report.Budget.Owner.UserID != nil {
 				owner = appbudgets.Owner{UserID: &user}
@@ -148,21 +154,31 @@ func TestReportsCountTheBudgetMonth(t *testing.T) {
 				}
 				count += len(line.Transactions)
 			}
-			if total := map[string]int{"2026-12": 2, "2027-01": 3, "2027-01 mine": 1}[name]; count != total {
-				t.Errorf("%s: the page lists %d transactions, want %d", name, count, total)
+			billCount := 0
+			for _, b := range detailed.Bills {
+				billCount += len(b.Transactions)
+			}
+			if total := map[string]int{"2026-12": 1, "2027-01": 2, "2027-01 mine": 1}[name]; count != total {
+				t.Errorf("%s: the page lists %d manual transactions, want %d", name, count, total)
+			}
+			if total := map[string]int{"2026-12": 1, "2027-01": 1}[name]; billCount != total {
+				t.Errorf("%s: the page lists %d bill transactions, want %d", name, billCount, total)
 			}
 		}
 	}
+	// Recurring bill payments (november, december) count against the Rent bill in
+	// its budget month (respecting budget_month_offset=1) and NEVER eat manual
+	// budget lines (even though a manual Rent line shares the rent category).
 	reports(map[string]string{
-		"2026-12":      "rent 2001.00 food 100.00, 0 outside",
-		"2027-01":      "rent 2002.00 food 40.00, 1 outside",
-		"2027-02":      "rent 0 food 0, 0 outside",
-		"2026-12 mine": "rent 0 food 0, 0 outside",
-		"2027-01 mine": "rent 0 food 5.00, 0 outside",
+		"2026-12":      "rentLine 0 rentBill 2001.00 food 100.00, 0 outside",
+		"2027-01":      "rentLine 0 rentBill 2002.00 food 40.00, 1 outside",
+		"2027-02":      "rentLine 0 rentBill 0.00 food 0, 0 outside",
+		"2026-12 mine": "rentLine 0 rentBill none food 0, 0 outside",
+		"2027-01 mine": "rentLine 0 rentBill none food 5.00, 0 outside",
 	})
 
-	// Given by hand, the month wins over the bill; cleared, it is the bill's again.
-	setMonth(december, patch.Set("2026-12"))
+	// Manual budget_month overrides move manual transactions between months,
+	// while recurring bill payments stay excluded from manual budget lines.
 	setMonth(groceries, january)
 	actual := func(budget, line, want string) {
 		t.Helper()
@@ -174,14 +190,12 @@ func TestReportsCountTheBudgetMonth(t *testing.T) {
 			}
 		}
 	}
-	actual("2026-12", "Rent", "4003.00")
+	actual("2026-12", "Rent", "0")
 	actual("2027-01", "Rent", "0")
 	actual("2027-01", "Food", "140.00")
-	setMonth(december, patch.Clear[string]())
 	if item := setMonth(stockUp, patch.Clear[string]()); item.BudgetMonth != "" {
 		t.Fatalf("%+v", item)
 	}
-	actual("2026-12", "Rent", "2001.00")
 	actual("2026-12", "Food", "40.00")
 	if _, err := pool.Exec(ctx, `UPDATE transaction SET budget_month='2027-01-02' WHERE id=$1`, november); err == nil {
 		t.Fatal("a day that starts no month was stored")

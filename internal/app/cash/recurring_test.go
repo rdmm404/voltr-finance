@@ -56,22 +56,41 @@ func TestRecurringStates(t *testing.T) {
 	}
 }
 
-func TestRecurringPaymentUsesItsBudgetLineOnce(t *testing.T) {
+func TestRecurringPaymentIsSeparateFromManualBudgetLine(t *testing.T) {
 	w := base()
 	w.Costs = []PlannedCost{phone()}
 	w.Costs[0].FirstDueOn = "2026-12-24"
+	// Phone ($55, category health) is counted directly in plannedCosts,
+	// leaving the $100 manual Health line untouched.
 	unpaid := w.position("2026-12-23")
-	wantOK(t, unpaid, 6290, 4790) // held by the health line
+	wantOK(t, unpaid, 6290, 4790-55)
+	if unpaid.Totals.CostsCents != dollars(55) || unpaid.Costs[0].CoveredByBudgetCents != 0 {
+		t.Fatalf("totals=%+v costs=%+v", unpaid.Totals, unpaid.Costs)
+	}
+	// When Phone charges $60 on card A, it pays the Phone bill and does NOT eat
+	// the $100 manual Health line (free to spend only changes by the $5 price delta).
 	w.spend("2026-12-23", 60, health, nil)
 	w.on(cardAID).Description = "Phone"
 	paid := w.position("2026-12-23")
-	wantOK(t, paid, 6290, 4790)
+	wantOK(t, paid, 6290-60, 4790-60)
+	if got := lineSpent(t, paid, "Health"); got != 0 {
+		t.Fatalf("Health manual line spent = %d, want 0", got)
+	}
 	if !paid.Costs[0].Matched || paid.Costs[0].Status != Paid || paid.Costs[0].PaidOn != "2026-12-23" {
 		t.Fatalf("costs=%+v", paid.Costs)
 	}
 	wantWarning(t, paid, CodePriceChanged)
 	w.Costs[0].Varies = true
 	wantNoWarning(t, w.position("2026-12-23"), CodePriceChanged)
+
+	// A regular purchase in the same category (health) DOES count against the manual line.
+	w.spend("2026-12-23", 40, health, nil)
+	w.on(cardAID).Description = "Pharmacy"
+	afterManual := w.position("2026-12-23")
+	if got := lineSpent(t, afterManual, "Health"); got != 40 {
+		t.Fatalf("Health manual line spent = %d, want 40", got)
+	}
+	wantOK(t, afterManual, 6290-60, 4790-60)
 }
 
 func TestAPartnerCanPayAHouseholdBill(t *testing.T) {
@@ -169,20 +188,27 @@ func TestSavingForRareBills(t *testing.T) {
 	})
 }
 
-func TestWhatOthersRepeatIsSpentFromTheSharedLine(t *testing.T) {
+func TestAPartnersHouseholdBillDoesNotEatMyManualLineOrMyChequing(t *testing.T) {
 	last := func(w *world) int64 { return w.position("2026-12-22").Projection.Days[41].BalanceCents }
 	w := base()
-	w.Budgets[0].Lines[1].AllocationCents = dollars(700)
-	w.Budgets[0].Lines[1].RecurringCents = dollars(100) // the partner's
 	without := last(w)
-	partners := PlannedCost{ID: 9, UserID: 2, Name: "Internet", Kind: Bill, AmountCents: dollars(100), FirstDueOn: "2026-12-05", Every: &Every{1, Months},
+	partners := PlannedCost{ID: 9, UserID: 2, Name: "Internet", Kind: Bill, AmountCents: dollars(100), FirstDueOn: "2026-12-15", Every: &Every{1, Months},
 		CategoryID: ptr(food), HouseholdID: ptr(household)}
 	w.SharedCosts = []PlannedCost{partners}
-	if got := last(w); got != without-dollars(100) { // January's
+	// A partner's recurring bill is neither in the user's costs nor in their manual line.
+	if got := last(w); got != without {
 		t.Fatalf("got %d, without %d", got/100, without/100)
 	}
-	if p := w.position("2026-12-22"); len(p.Costs) != 0 {
+	// When the partner pays Internet in the food category, it does not eat the manual Food line.
+	w.spend("2026-12-15", 100, food, ptr(household))
+	w.Transactions[len(w.Transactions)-1].AuthorID = 2
+	w.Transactions[len(w.Transactions)-1].Description = "Internet"
+	p := w.position("2026-12-22")
+	if len(p.Costs) != 0 {
 		t.Fatalf("a partner's bill is not the user's to pay: %+v", p.Costs)
+	}
+	if got := lineSpent(t, p, "Food"); got != 350 {
+		t.Fatalf("Food manual line spent = %d, want 350", got)
 	}
 }
 
@@ -332,4 +358,94 @@ func TestAnUnlinkedTransactionIsNotRecognisedAgain(t *testing.T) {
 	}
 	// Nor is it asked about.
 	wantNoWarning(t, w.position("2026-12-22"), CodeMayBePaid)
+}
+
+func TestJamesonQueenAndPetsManualLine(t *testing.T) {
+	const pets int64 = 77
+	w := base()
+	w.Sources = nil
+	w.Transactions = nil
+	w.opened("2026-12-20", 1000, 0, 0)
+	w.Settings.CushionCents = 0
+	w.CompleteThrough = "2026-12-25"
+	w.Budgets = []Budget{{Name: "personal", Lines: []BudgetLine{{ID: 1, Name: "Pets", AllocationCents: dollars(100), CategoryIDs: []int64{pets}}}}}
+	w.Costs = []PlannedCost{{
+		ID: 10, UserID: me, Name: "Jameson Queen", Kind: Bill, AmountCents: 19856,
+		FirstDueOn: "2026-12-24", Every: &Every{1, Months}, CategoryID: ptr(pets), CreatedOn: "2026-12-01",
+	}}
+
+	// Before Jameson charges: Pets manual line = $100 unspent, Jameson = $198.56 plannedCost.
+	before := w.position("2026-12-23")
+	if before.Status != StatusOK || before.Limit.MonthCents != dollars(1000)-dollars(100)-19856 {
+		t.Fatalf("before: limit=%+v totals=%+v", before.Limit, before.Totals)
+	}
+
+	// Jameson charges $198.56: pays the recurring bill, does NOT eat the $100 Pets manual line.
+	jamesonID := w.spend("2026-12-24", 1, pets, nil)
+	w.Transactions[len(w.Transactions)-1].AmountCents = 19856
+	w.on(chequingID).Description = "JAMESON QUEEN VET"
+	afterJameson := w.position("2026-12-24")
+	if got := lineSpent(t, afterJameson, "Pets"); got != 0 {
+		t.Fatalf("Pets manual line spent = %d, want 0", got)
+	}
+	if afterJameson.Limit.MonthCents != before.Limit.MonthCents {
+		t.Fatalf("month left changed from %d to %d", before.Limit.MonthCents, afterJameson.Limit.MonthCents)
+	}
+
+	// Pet Valu charges $40 in category pets: counts against the $100 Pets manual line.
+	w.spend("2026-12-25", 40, pets, nil)
+	w.on(chequingID).Description = "Pet Valu"
+	afterPetValu := w.position("2026-12-25")
+	if got := lineSpent(t, afterPetValu, "Pets"); got != 40 {
+		t.Fatalf("Pets manual line spent = %d, want 40", got)
+	}
+	if afterPetValu.Limit.MonthCents != before.Limit.MonthCents {
+		t.Fatalf("month left changed after manual pet purchase: %d vs %d", afterPetValu.Limit.MonthCents, before.Limit.MonthCents)
+	}
+
+	// MatchMonth agrees: excludes Jameson from manual lines and returns it as the month's bill.
+	matched := MatchMonth(w.Costs, w.Transactions, "2026-12-01", "2027-02-01", nil, ptr(me))
+	if !slices.Equal(matched.RecurringTransactionIDs, []int64{jamesonID}) {
+		t.Fatalf("excluded=%v want [%d]", matched.RecurringTransactionIDs, jamesonID)
+	}
+	if len(matched.Bills) != 1 || matched.Bills[0].Name != "Jameson Queen" || matched.Bills[0].PaidCents != 19856 || matched.Bills[0].Status != Paid {
+		t.Fatalf("bills=%+v", matched.Bills)
+	}
+}
+
+func TestFourWeekBillTwoChargeMonth(t *testing.T) {
+	w := base()
+	w.Sources = nil
+	w.Transactions = nil
+	w.opened("2026-12-01", 5000, 0, 0)
+	w.Settings.CushionCents = 0
+	w.CompleteThrough = "2026-12-03"
+	w.Budgets = []Budget{{Name: "personal", Lines: []BudgetLine{{ID: 1, Name: "Food", AllocationCents: dollars(500), CategoryIDs: []int64{food}}}}}
+	w.Costs = []PlannedCost{{
+		ID: 1, UserID: me, Name: "Coffee", Kind: Subscription, AmountCents: dollars(80),
+		FirstDueOn: "2026-12-02", Every: &Every{4, Weeks}, CategoryID: ptr(food), CreatedOn: "2026-12-01",
+	}}
+
+	// Before either charge: both Dec 2 and Dec 30 are counted ($160).
+	p1 := w.position("2026-12-01")
+	if p1.Totals.CostsCents != dollars(160) {
+		t.Fatalf("two-charge costs = %d, want 160", p1.Totals.CostsCents/100)
+	}
+
+	// Dec 2 paid: $80 remains for Dec 30, Food manual line still has $0 spent.
+	firstID := w.spend("2026-12-02", 80, food, nil)
+	w.on(chequingID).Description = "Coffee"
+	p2 := w.position("2026-12-03")
+	if p2.Totals.CostsCents != dollars(80) || lineSpent(t, p2, "Food") != 0 {
+		t.Fatalf("after first charge: costs=%d food=%d", p2.Totals.CostsCents/100, lineSpent(t, p2, "Food"))
+	}
+
+	// MatchMonth returns BOTH occurrences in December (Dec 2 paid, Dec 30 expected).
+	matched := MatchMonth(w.Costs, w.Transactions, "2026-12-01", "2027-02-01", nil, ptr(me))
+	if !slices.Equal(matched.RecurringTransactionIDs, []int64{firstID}) {
+		t.Fatalf("excluded=%v", matched.RecurringTransactionIDs)
+	}
+	if len(matched.Bills) != 2 || matched.Bills[0].DueOn != "2026-12-02" || matched.Bills[0].Status != Paid || matched.Bills[1].DueOn != "2026-12-30" || matched.Bills[1].Status != Expected {
+		t.Fatalf("bills=%+v", matched.Bills)
+	}
 }

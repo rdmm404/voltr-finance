@@ -46,9 +46,9 @@ type Service interface {
 	WaitForPay(context.Context, int64, appcash.Ref, appcash.Date) error
 
 	ListPlannedCosts(context.Context, int64) ([]appcash.PlannedCost, error)
-	AddPlannedCost(context.Context, int64, appcash.PlannedCostInput) (appcash.SavedCost, error)
-	EditPlannedCost(context.Context, int64, appcash.Ref, appcash.PlannedCostPatch) (appcash.SavedCost, error)
-	EndPlannedCost(context.Context, int64, appcash.Ref, appcash.Date) (appcash.SavedCost, error)
+	AddPlannedCost(context.Context, int64, appcash.PlannedCostInput) (appcash.PlannedCost, error)
+	EditPlannedCost(context.Context, int64, appcash.Ref, appcash.PlannedCostPatch) (appcash.PlannedCost, error)
+	EndPlannedCost(context.Context, int64, appcash.Ref, appcash.Date) (appcash.PlannedCost, error)
 	Recurring(context.Context, int64, []int64) ([]appcash.RecurringItem, error)
 	Suggestions(context.Context, int64) ([]appcash.Suggestion, error)
 	Dues(context.Context, int64, *appcash.Ref, appcash.Date) ([]appcash.CostItem, error)

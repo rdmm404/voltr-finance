@@ -1202,9 +1202,6 @@ type PlannedCostInput struct {
 	SaveFrom          Date // any day of the month saving starts in
 	BudgetMonthOffset int
 	Notes             string
-	// AlreadyInBudget takes the payment out of the hand-set part of its line
-	// instead of raising the total.
-	AlreadyInBudget bool
 }
 
 type PlannedCostPatch struct {
@@ -1320,17 +1317,10 @@ func findCost(ctx context.Context, repo Repository, userID int64, ref Ref) (Plan
 	return found, nil
 }
 
-// SavedCost is a cost as stored and what it did to the budgets.
-type SavedCost struct {
-	PlannedCost
-	Budgets []LineChange `json:"budgetChanges"`
-	Notes   []string     `json:"remarks,omitempty"`
-}
-
-func (s *Service) AddPlannedCost(ctx context.Context, userID int64, input PlannedCostInput) (SavedCost, error) {
+func (s *Service) AddPlannedCost(ctx context.Context, userID int64, input PlannedCostInput) (PlannedCost, error) {
 	name, err := cleanName(input.Name)
 	if err != nil {
-		return SavedCost{}, err
+		return PlannedCost{}, err
 	}
 	cost := PlannedCost{
 		Name: name, Kind: input.Kind, AmountCents: input.AmountCents, Varies: input.Varies, FirstDueOn: input.FirstDueOn, Every: input.Every,
@@ -1345,9 +1335,9 @@ func (s *Service) AddPlannedCost(ctx context.Context, userID int64, input Planne
 	}
 	// Every past date of a repeating cost counts as unpaid, so a distant start is a mistake.
 	if cost.Repeats() && cost.FirstDueOn.Valid() && DaysBetween(cost.FirstDueOn, s.today()) > 31 {
-		return SavedCost{}, apperrors.Validation("start a repeating payment from its next or latest due date")
+		return PlannedCost{}, apperrors.Validation("start a repeating payment from its next or latest due date")
 	}
-	var out SavedCost
+	var out PlannedCost
 	err = s.moving(ctx, userID, func(repo Repository) error {
 		if input.CategoryID != nil || input.CategoryCode != "" {
 			id, err := repo.ResolveCategory(ctx, input.CategoryID, input.CategoryCode)
@@ -1366,56 +1356,13 @@ func (s *Service) AddPlannedCost(ctx context.Context, userID int64, input Planne
 		if err := validCost(ctx, repo, userID, cost); err != nil {
 			return err
 		}
-		if input.AlreadyInBudget {
-			if out.Notes, err = s.alreadyInBudget(cost); err != nil {
-				return err
-			}
-		}
 		if cost, err = repo.InsertPlannedCost(ctx, userID, cost); err != nil {
 			return err
 		}
-		if out.PlannedCost, err = s.rearranged(ctx, repo, userID, cost.ID, cost.ID); err != nil {
-			return err
-		}
-		sync := BudgetSync{From: s.today().MonthStart(), Reason: "added " + cost.Name}
-		if input.AlreadyInBudget {
-			sync.AlreadyIn = cost.ID
-		}
-		return s.sync(ctx, repo, userID, cost, sync, &out.Budgets)
+		out, err = s.rearranged(ctx, repo, userID, cost.ID, cost.ID)
+		return err
 	})
 	return out, err
-}
-
-// alreadyInBudget says whether a payment can be taken out of the hand-set part
-// of a line. One due every month has to be in this month's budget: next month's
-// would otherwise copy a hand-set part that still holds it.
-func (s *Service) alreadyInBudget(cost PlannedCost) ([]string, error) {
-	switch due, _ := DueIn(cost, s.today()); {
-	case !cost.Repeats():
-		return nil, apperrors.Validation("only a bill or subscription can already be in the budget")
-	case cost.CategoryID == nil:
-		return nil, apperrors.Validation("say its category, so its budget line is known")
-	case due > 0:
-		return nil, nil
-	case !cost.Every.rarerThan(2):
-		return nil, apperrors.Validation("this month's budget does not pay for it yet: start it from its due date in " + string(s.today().AddMonths(-cost.BudgetMonthOffset))[:7])
-	}
-	return []string{"It is not due this month, so nothing was taken out of the hand-set part of its line"}, nil
-}
-
-// sync brings this and later months' budgets in line with a changed payment.
-func (s *Service) sync(ctx context.Context, repo Repository, userID int64, cost PlannedCost, sync BudgetSync, into *[]LineChange) error {
-	*into = []LineChange{}
-	if !cost.Repeats() || cost.CategoryID == nil {
-		return nil
-	}
-	return s.syncAll(ctx, repo, userID, sync, into)
-}
-
-func (s *Service) syncAll(ctx context.Context, repo Repository, userID int64, sync BudgetSync, into *[]LineChange) error {
-	changes, err := repo.SyncBudgets(ctx, userID, sync)
-	*into = nonNil(changes)
-	return err
 }
 
 func optional[T any](field patch.Field[T], target **T) {
@@ -1424,8 +1371,8 @@ func optional[T any](field patch.Field[T], target **T) {
 	}
 }
 
-func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, edit PlannedCostPatch) (SavedCost, error) {
-	var out SavedCost
+func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, edit PlannedCostPatch) (PlannedCost, error) {
+	var out PlannedCost
 	err := s.moving(ctx, userID, func(repo Repository) error {
 		cost, err := findCost(ctx, repo, userID, ref)
 		if err != nil {
@@ -1518,14 +1465,8 @@ func (s *Service) EditPlannedCost(ctx context.Context, userID int64, ref Ref, ed
 		if err := s.follow(ctx, repo, userID, before, cost, accounts, stood); err != nil {
 			return err
 		}
-		if out.PlannedCost, err = s.rearranged(ctx, repo, userID, cost.ID, cost.ID); err != nil {
-			return err
-		}
-		out.Budgets = []LineChange{}
-		if !before.Repeats() && !cost.Repeats() {
-			return nil
-		}
-		return s.syncAll(ctx, repo, userID, BudgetSync{From: s.today().MonthStart(), Reason: "changed " + cost.Name}, &out.Budgets)
+		out, err = s.rearranged(ctx, repo, userID, cost.ID, cost.ID)
+		return err
 	})
 	return out, err
 }
@@ -1575,11 +1516,11 @@ func (s *Service) reprice(ctx context.Context, repo Repository, userID int64, co
 
 // EndPlannedCost drops occurrences after a day. Ending before the first due date
 // cancels the cost.
-func (s *Service) EndPlannedCost(ctx context.Context, userID int64, ref Ref, endsOn Date) (SavedCost, error) {
+func (s *Service) EndPlannedCost(ctx context.Context, userID int64, ref Ref, endsOn Date) (PlannedCost, error) {
 	if !endsOn.Valid() {
-		return SavedCost{}, apperrors.Validation("the end date is required")
+		return PlannedCost{}, apperrors.Validation("the end date is required")
 	}
-	var out SavedCost
+	var out PlannedCost
 	err := s.moving(ctx, userID, func(repo Repository) error {
 		cost, err := findCost(ctx, repo, userID, ref)
 		if err != nil {
@@ -1589,10 +1530,8 @@ func (s *Service) EndPlannedCost(ctx context.Context, userID int64, ref Ref, end
 		if err := repo.UpdatePlannedCost(ctx, userID, cost); err != nil {
 			return err
 		}
-		if out.PlannedCost, err = s.rearranged(ctx, repo, userID, cost.ID, 0); err != nil {
-			return err
-		}
-		return s.sync(ctx, repo, userID, cost, BudgetSync{From: s.today().MonthStart(), Reason: "ended " + cost.Name}, &out.Budgets)
+		out, err = s.rearranged(ctx, repo, userID, cost.ID, 0)
+		return err
 	})
 	return out, err
 }
@@ -1651,12 +1590,7 @@ func (s *Service) editOccurrence(ctx context.Context, userID int64, ref Ref, due
 		if err != nil {
 			return err
 		}
-		if err := s.arrange(ctx, repo, userID, 0); err != nil {
-			return err
-		}
-		// Skipping one payment, or changing its amount, changes its month's budget.
-		var changes []LineChange
-		return s.sync(ctx, repo, userID, cost, BudgetSync{From: s.today().MonthStart(), Reason: "changed " + cost.Name + " due " + string(dueOn)}, &changes)
+		return s.arrange(ctx, repo, userID, 0)
 	})
 }
 

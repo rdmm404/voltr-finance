@@ -38,9 +38,9 @@ type cashClient interface {
 	WaitForPay(context.Context, api.PayRequest) (api.Pay, error)
 
 	ListPlannedCosts(context.Context, int64) ([]api.PlannedCost, error)
-	CreatePlannedCost(context.Context, api.CreatePlannedCostRequest) (api.SavedCost, error)
-	UpdatePlannedCost(context.Context, api.UpdatePlannedCostRequest) (api.SavedCost, error)
-	EndPlannedCost(context.Context, api.EndPlannedCostRequest) (api.SavedCost, error)
+	CreatePlannedCost(context.Context, api.CreatePlannedCostRequest) (api.PlannedCost, error)
+	UpdatePlannedCost(context.Context, api.UpdatePlannedCostRequest) (api.PlannedCost, error)
+	EndPlannedCost(context.Context, api.EndPlannedCostRequest) (api.PlannedCost, error)
 	ListUpcomingCosts(context.Context, int64, string) ([]api.Occurrence, error)
 	SkipOccurrence(context.Context, api.OccurrenceRequest) (api.Occurrence, error)
 	ChangeOccurrence(context.Context, api.ChangeOccurrenceRequest) (api.Occurrence, error)

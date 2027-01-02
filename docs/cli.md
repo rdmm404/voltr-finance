@@ -406,9 +406,12 @@ Show budget actuals:
 
 ```bash
 $VOLTR budgets report 12
+$VOLTR budgets report 12 --format text
 ```
 
-The report returns budget metadata, report lines, and totals. Line actuals are derived from the categorized transactions that count in the budget's month: those with its `budgetMonth`, payments of bills and planned costs budgeted in it, and everything else dated in it. The actuals of `budgets move` are the same. Transactions without categories are reported separately in `totals.uncategorizedActualAmount`.
+Budget lines are manual variable spending caps; recurring bills are tracked separately and never alter budget line allocations. The report returns budget metadata, manual report lines (each with any recurring bills in the same category attached under `bills` without affecting the line's own actuals), standalone recurring bill categories (`billCategories`, for bills whose category has no manual line), unmapped manual transactions, and totals (`allocationAmount`/`actualAmount`/`remainingAmount` for manual lines, `billsExpectedAmount`/`billsActualAmount`/`billsRemainingAmount` for recurring bills, and `combinedAllocationAmount`/`combinedActualAmount`/`combinedRemainingAmount` for the full month).
+
+Transactions matched or linked to a recurring bill count against that bill in the bill's budget month (respecting `budgetMonthOffset`) and are excluded from manual budget line actuals and unmapped spending. Non-recurring transactions count in their own `budgetMonth` if given, in that of a one-off cost they paid, or else in the month of their date. The actuals of `budgets move` follow the same rule. Transactions without categories are reported separately in `totals.uncategorizedActualAmount`.
 
 ## Dates and times
 
@@ -630,7 +633,7 @@ or a mark, means the day alone.
 $VOLTR recurring suggest
 $VOLTR recurring add Music --subscription --amount 12.00 --due 2026-05-08 \
   --category subscriptions --personal --from-account "TD Visa" \
-  --statement-pattern 'music ?co' --already-in-budget
+  --statement-pattern 'music ?co'
 $VOLTR recurring add Rent --amount 1500.00 --due 2026-05-31 \
   --category rent --household-id 1 --next-month-budget
 $VOLTR recurring add "Home insurance" --amount 360.00 --due 2026-11-14 --every year \
@@ -678,12 +681,15 @@ hand or recognised by name. It is not recognised as that bill again, unless it i
 linked. `recurring undo` only forgets what was said by hand, so a transaction that
 carries the name is recognised again.
 
-With `--category`, its budget line grows by the amount in the months it is due,
-from this month on, and each change is in the budget's history. The result lists
-them in `budgetChanges`. `--already-in-budget` takes it out of the part of the
-line set by hand, so the total stays; the payment then has to be in this month's
-budget. `recurring price` keeps the old price for earlier due dates and cannot
-start before this month. A charge at another price is only pointed out.
+Recurring bills are decoupled from manual budget lines: adding, editing,
+repricing, skipping, or ending a recurring bill never modifies `budget_line`
+allocations. With `--category` (and `--household-id` or `--personal`), the bill
+is displayed transparently under that category in the monthly budget report and
+web dashboard (attached beneath a matching manual budget line without affecting
+its manual cap, or grouped under its category when no manual line exists). In
+`cash position`, unpaid recurring bills are counted directly in `plannedCosts`.
+`recurring price` keeps the old price for earlier due dates and cannot start
+before this month. A charge at another price is only pointed out.
 
 A payment due every `auto-save-min-interval-months` months or less often, of
 `auto-save-min-amount` or more, is saved for a part each month. See Saving ahead.
@@ -691,7 +697,7 @@ A payment due every `auto-save-min-interval-months` months or less often, of
 `recurring suggest` looks for charges with the same name, steady gaps and about
 the same amount, and gives the command that adds each in `add`. It adds nothing.
 A charge every four weeks is told apart from a monthly one: added as `4weeks`,
-its budget line grows by two payments in a month that has two.
+both occurrences appear in a month that has two.
 
 ### costs
 
@@ -760,8 +766,9 @@ full, saved for or not.
 `savedForBills` has what is `saved` for each, where (`account`), and what chequing
 still holds back (`held`).
 
-A bill that savings pays can be in a budget line too. Its part of the line is not
-held back again, and does not count as left to spend.
+A bill that savings pays (`--from-account` or a pocket in savings) is paid from
+savings rather than chequing, so it is not counted in `plannedCosts`; if savings
+is short of what it owes soon, chequing holds only the shortfall.
 
 ## Nanobot Mapping
 
