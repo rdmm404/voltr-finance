@@ -141,10 +141,6 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, 
 	return 0
 }
 
-func identity(userID *int64, discordID, telegramID, phoneNumber, whatsappID *string) api.IdentitySelector {
-	return api.IdentitySelector{UserID: userID, DiscordID: discordID, TelegramID: telegramID, PhoneNumber: phoneNumber, WhatsAppID: whatsappID}
-}
-
 func renderBulkResult(w io.Writer, result api.BulkResult) error {
 	if err := RenderJSON(w, result); err != nil {
 		return err

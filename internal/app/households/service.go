@@ -29,10 +29,10 @@ func (s *Service) Get(ctx context.Context, id int64) (Household, error) {
 
 func (s *Service) Resolve(ctx context.Context, selector Selector) (Household, error) {
 	count := 0
-	if selector.Name != nil {
+	if selector.ID != nil {
 		count++
 	}
-	if selector.GuildID != nil {
+	if selector.Name != nil {
 		count++
 	}
 	if count != 1 {
@@ -40,18 +40,17 @@ func (s *Service) Resolve(ctx context.Context, selector Selector) (Household, er
 	}
 	var item Household
 	var err error
-	if selector.Name != nil {
+	if selector.ID != nil {
+		if *selector.ID < 1 {
+			return Household{}, apperrors.Validation("household id must be positive")
+		}
+		item, err = s.repo.GetByID(ctx, *selector.ID)
+	} else {
 		name := strings.TrimSpace(*selector.Name)
 		if name == "" {
 			return Household{}, apperrors.Validation("household name is required")
 		}
 		item, err = s.repo.GetByName(ctx, name)
-	} else {
-		guildID := strings.TrimSpace(*selector.GuildID)
-		if guildID == "" {
-			return Household{}, apperrors.Validation("guild id is required")
-		}
-		item, err = s.repo.GetByGuildID(ctx, guildID)
 	}
 	return item, apperrors.WrapInternal("resolve household", err)
 }

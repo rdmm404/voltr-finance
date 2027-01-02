@@ -31,10 +31,7 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (User, error) {
 		}
 		input.Name = &name
 	}
-	user, err := s.repo.Update(ctx, input.ID, Update{
-		Name: input.Name, DiscordID: input.DiscordID, TelegramID: input.TelegramID,
-		PhoneNumber: input.PhoneNumber, WhatsAppID: input.WhatsAppID,
-	})
+	user, err := s.repo.Update(ctx, input.ID, Update{Name: input.Name})
 	return user, apperrors.WrapInternal("update user", err)
 }
 
@@ -47,7 +44,6 @@ func (s *Service) Get(ctx context.Context, id int64) (User, error) {
 }
 
 func (s *Service) Resolve(ctx context.Context, selector Selector) (User, error) {
-	selector = selector.normalized()
 	if err := selector.validate(); err != nil {
 		return User{}, err
 	}
@@ -55,15 +51,16 @@ func (s *Service) Resolve(ctx context.Context, selector Selector) (User, error) 
 	var err error
 	switch {
 	case selector.UserID != nil:
+		if *selector.UserID < 1 {
+			return User{}, apperrors.Validation("user id must be positive")
+		}
 		user, err = s.repo.GetByID(ctx, *selector.UserID)
-	case selector.DiscordID != nil:
-		user, err = s.repo.GetByDiscordID(ctx, *selector.DiscordID)
-	case selector.TelegramID != nil:
-		user, err = s.repo.GetByTelegramID(ctx, *selector.TelegramID)
-	case selector.PhoneNumber != nil:
-		user, err = s.repo.GetByPhoneNumber(ctx, *selector.PhoneNumber)
-	case selector.WhatsAppID != nil:
-		user, err = s.repo.GetByWhatsAppID(ctx, *selector.WhatsAppID)
+	case selector.Name != nil:
+		name := strings.TrimSpace(*selector.Name)
+		if name == "" {
+			return User{}, apperrors.Validation("user name is required")
+		}
+		user, err = s.repo.GetByName(ctx, name)
 	}
 	return user, apperrors.WrapInternal("resolve user", err)
 }
@@ -76,17 +73,9 @@ func (s *Service) List(ctx context.Context) ([]User, error) {
 	return items, apperrors.WrapInternal("list users", err)
 }
 
-func (s Selector) normalized() Selector {
-	if s.TelegramID != nil {
-		value, _, _ := strings.Cut(*s.TelegramID, "|")
-		s.TelegramID = &value
-	}
-	return s
-}
-
 func (s Selector) validate() error {
 	count := 0
-	for _, set := range []bool{s.UserID != nil, s.DiscordID != nil, s.TelegramID != nil, s.PhoneNumber != nil, s.WhatsAppID != nil} {
+	for _, set := range []bool{s.UserID != nil, s.Name != nil} {
 		if set {
 			count++
 		}

@@ -12,7 +12,6 @@ import (
 
 type queries interface {
 	GetHouseholdById(context.Context, int64) (sqlc.Household, error)
-	GetHouseholdByGuildId(context.Context, string) (sqlc.Household, error)
 	GetHouseholdByName(context.Context, string) (sqlc.Household, error)
 	ListHouseholds(context.Context) ([]sqlc.Household, error)
 	GetHouseholdUsers(context.Context, int64) ([]sqlc.User, error)
@@ -41,10 +40,6 @@ func (r *Repository) GetByName(ctx context.Context, name string) (apphouseholds.
 	row, err := r.queries.GetHouseholdByName(ctx, name)
 	return mapHousehold(row), mapError(err)
 }
-func (r *Repository) GetByGuildID(ctx context.Context, id string) (apphouseholds.Household, error) {
-	row, err := r.queries.GetHouseholdByGuildId(ctx, id)
-	return mapHousehold(row), mapError(err)
-}
 func (r *Repository) ListUsers(ctx context.Context, householdID int64) ([]apphouseholds.User, error) {
 	rows, err := r.queries.GetHouseholdUsers(ctx, householdID)
 	if err != nil {
@@ -58,10 +53,10 @@ func (r *Repository) ListUsers(ctx context.Context, householdID int64) ([]apphou
 }
 
 func mapHousehold(row sqlc.Household) apphouseholds.Household {
-	return apphouseholds.Household{ID: row.ID, Name: row.Name, GuildID: row.GuildID, CreatedAt: timestamp(row.CreatedAt.Time, row.CreatedAt.Valid), UpdatedAt: timestamp(row.UpdatedAt.Time, row.UpdatedAt.Valid)}
+	return apphouseholds.Household{ID: row.ID, Name: row.Name, CreatedAt: timestamp(row.CreatedAt.Time, row.CreatedAt.Valid), UpdatedAt: timestamp(row.UpdatedAt.Time, row.UpdatedAt.Valid)}
 }
 func mapUser(row sqlc.User) apphouseholds.User {
-	return apphouseholds.User{ID: row.ID, Name: row.Name, DiscordID: row.DiscordID, TelegramID: row.TelegramID, PhoneNumber: row.PhoneNumber, WhatsAppID: row.WhatsappID, CreatedAt: timestamp(row.CreatedAt.Time, row.CreatedAt.Valid), UpdatedAt: timestamp(row.UpdatedAt.Time, row.UpdatedAt.Valid)}
+	return apphouseholds.User{ID: row.ID, Name: row.Name, CreatedAt: timestamp(row.CreatedAt.Time, row.CreatedAt.Valid), UpdatedAt: timestamp(row.UpdatedAt.Time, row.UpdatedAt.Valid)}
 }
 func timestamp(value time.Time, valid bool) *time.Time {
 	if !valid {

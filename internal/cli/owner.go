@@ -20,10 +20,15 @@ type userFlag struct {
 
 // user resolves the flag, then the environment, then the config file.
 func (ctx *runContext) user(flag userFlag) (int64, error) {
+	return ctx.resolveUserID(flag.UserID, "--user-id")
+}
+
+// resolveUserID resolves an explicit user ID flag, then VOLTR_USER_ID, then defaults.userId.
+func (ctx *runContext) resolveUserID(explicit *int64, flagName string) (int64, error) {
 	id := ctx.defaults.UserID
 	switch value := strings.TrimSpace(os.Getenv("VOLTR_USER_ID")); {
-	case flag.UserID != nil:
-		id = *flag.UserID
+	case explicit != nil:
+		id = *explicit
 	case value != "":
 		parsed, err := strconv.ParseInt(value, 10, 64)
 		if err != nil {
@@ -32,7 +37,7 @@ func (ctx *runContext) user(flag userFlag) (int64, error) {
 		id = parsed
 	}
 	if id < 1 {
-		return 0, NewCLIError("no user: pass --user-id N, set VOLTR_USER_ID, or add \"defaults\": {\"userId\": N} to the config file")
+		return 0, NewCLIError(fmt.Sprintf("no user: pass %s N, set VOLTR_USER_ID, or add \"defaults\": {\"userId\": N} to the config file", flagName))
 	}
 	return id, nil
 }

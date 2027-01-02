@@ -168,63 +168,6 @@ func (q *Queries) CreateHouseholdBudget(ctx context.Context, arg CreateHousehold
 	return i, err
 }
 
-const createLlmMessage = `-- name: CreateLlmMessage :one
-INSERT INTO
-    llm_message (session_id, user_id, role, contents, parent_id)
-VALUES
-    ($1, $2, $3, $4, $5)
-RETURNING id
-`
-
-type CreateLlmMessageParams struct {
-	SessionID int64  `json:"sessionId"`
-	UserID    int64  `json:"userId"`
-	Role      string `json:"role"`
-	Contents  []byte `json:"contents"`
-	ParentID  *int64 `json:"parentId"`
-}
-
-// Messages
-func (q *Queries) CreateLlmMessage(ctx context.Context, arg CreateLlmMessageParams) (int64, error) {
-	row := q.db.QueryRow(ctx, createLlmMessage,
-		arg.SessionID,
-		arg.UserID,
-		arg.Role,
-		arg.Contents,
-		arg.ParentID,
-	)
-	var id int64
-	err := row.Scan(&id)
-	return id, err
-}
-
-const createLlmSession = `-- name: CreateLlmSession :one
-INSERT INTO
-    llm_session (user_id, source_id)
-VALUES
-    ($1, $2) RETURNING id, user_id, source_id, created_at, updated_at
-`
-
-type CreateLlmSessionParams struct {
-	UserID   int64  `json:"userId"`
-	SourceID string `json:"sourceId"`
-}
-
-// ******************* LLM *******************
-// Session
-func (q *Queries) CreateLlmSession(ctx context.Context, arg CreateLlmSessionParams) (LlmSession, error) {
-	row := q.db.QueryRow(ctx, createLlmSession, arg.UserID, arg.SourceID)
-	var i LlmSession
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.SourceID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const createTransaction = `-- name: CreateTransaction :one
 
 INSERT INTO transaction
@@ -295,37 +238,19 @@ func (q *Queries) CreateTransaction(ctx context.Context, arg CreateTransactionPa
 }
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (discord_id, telegram_id, phone_number, whatsapp_id, name)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, discord_id, name, created_at, updated_at, telegram_id, phone_number, whatsapp_id
+INSERT INTO users (name)
+VALUES ($1)
+RETURNING id, name, created_at, updated_at
 `
 
-type CreateUserParams struct {
-	DiscordID   *string `json:"discordId"`
-	TelegramID  *string `json:"telegramId"`
-	PhoneNumber *string `json:"phoneNumber"`
-	WhatsappID  *string `json:"whatsappId"`
-	Name        string  `json:"name"`
-}
-
-func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, error) {
-	row := q.db.QueryRow(ctx, createUser,
-		arg.DiscordID,
-		arg.TelegramID,
-		arg.PhoneNumber,
-		arg.WhatsappID,
-		arg.Name,
-	)
+func (q *Queries) CreateUser(ctx context.Context, name string) (User, error) {
+	row := q.db.QueryRow(ctx, createUser, name)
 	var i User
 	err := row.Scan(
 		&i.ID,
-		&i.DiscordID,
 		&i.Name,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.TelegramID,
-		&i.PhoneNumber,
-		&i.WhatsappID,
 	)
 	return i, err
 }
@@ -653,29 +578,6 @@ func (q *Queries) GetActiveCategoryById(ctx context.Context, id int64) (Category
 	return i, err
 }
 
-const getActiveSessionBySourceId = `-- name: GetActiveSessionBySourceId :one
-SELECT
-    id, user_id, source_id, created_at, updated_at
-FROM
-    llm_session
-WHERE
-    source_id = $1
-ORDER BY created_at DESC
-`
-
-func (q *Queries) GetActiveSessionBySourceId(ctx context.Context, sourceID string) (LlmSession, error) {
-	row := q.db.QueryRow(ctx, getActiveSessionBySourceId, sourceID)
-	var i LlmSession
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.SourceID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getBudgetById = `-- name: GetBudgetById :one
 SELECT id, user_id, household_id, created_at, updated_at, period_start, period_end, source_budget_id FROM budget
 WHERE id = $1::BIGINT
@@ -811,25 +713,8 @@ func (q *Queries) GetHouseholdBudgetByPeriod(ctx context.Context, arg GetHouseho
 	return i, err
 }
 
-const getHouseholdByGuildId = `-- name: GetHouseholdByGuildId :one
-SELECT id, name, guild_id, created_at, updated_at from household where guild_id = $1
-`
-
-func (q *Queries) GetHouseholdByGuildId(ctx context.Context, guildID string) (Household, error) {
-	row := q.db.QueryRow(ctx, getHouseholdByGuildId, guildID)
-	var i Household
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.GuildID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getHouseholdById = `-- name: GetHouseholdById :one
-SELECT id, name, guild_id, created_at, updated_at FROM household WHERE id = $1
+SELECT id, name, created_at, updated_at FROM household WHERE id = $1
 `
 
 func (q *Queries) GetHouseholdById(ctx context.Context, id int64) (Household, error) {
@@ -838,7 +723,6 @@ func (q *Queries) GetHouseholdById(ctx context.Context, id int64) (Household, er
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
-		&i.GuildID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -846,7 +730,7 @@ func (q *Queries) GetHouseholdById(ctx context.Context, id int64) (Household, er
 }
 
 const getHouseholdByName = `-- name: GetHouseholdByName :one
-SELECT id, name, guild_id, created_at, updated_at FROM household WHERE name = $1
+SELECT id, name, created_at, updated_at FROM household WHERE name = $1
 `
 
 func (q *Queries) GetHouseholdByName(ctx context.Context, name string) (Household, error) {
@@ -855,7 +739,6 @@ func (q *Queries) GetHouseholdByName(ctx context.Context, name string) (Househol
 	err := row.Scan(
 		&i.ID,
 		&i.Name,
-		&i.GuildID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -863,7 +746,7 @@ func (q *Queries) GetHouseholdByName(ctx context.Context, name string) (Househol
 }
 
 const getHouseholdUsers = `-- name: GetHouseholdUsers :many
-SELECT u.id, u.discord_id, u.name, u.created_at, u.updated_at, u.telegram_id, u.phone_number, u.whatsapp_id FROM users u
+SELECT u.id, u.name, u.created_at, u.updated_at FROM users u
 JOIN household_user hu on hu.user_id = u.id
 WHERE hu.household_id = $1
 `
@@ -879,13 +762,9 @@ func (q *Queries) GetHouseholdUsers(ctx context.Context, householdID int64) ([]U
 		var i User
 		if err := rows.Scan(
 			&i.ID,
-			&i.DiscordID,
 			&i.Name,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.TelegramID,
-			&i.PhoneNumber,
-			&i.WhatsappID,
 		); err != nil {
 			return nil, err
 		}
@@ -1382,167 +1261,54 @@ func (q *Queries) GetUserBudgetByPeriod(ctx context.Context, arg GetUserBudgetBy
 	return i, err
 }
 
-const getUserByDiscordAndHouseholdId = `-- name: GetUserByDiscordAndHouseholdId :one
-SELECT u.id, u.discord_id, u.name, u.created_at, u.updated_at, u.telegram_id, u.phone_number, u.whatsapp_id FROM users u
-JOIN household_user hu on hu.user_id = u.id
-WHERE discord_id = $1 and hu.household_id = $2
-`
-
-type GetUserByDiscordAndHouseholdIdParams struct {
-	DiscordID   *string `json:"discordId"`
-	HouseholdID int64   `json:"householdId"`
-}
-
-func (q *Queries) GetUserByDiscordAndHouseholdId(ctx context.Context, arg GetUserByDiscordAndHouseholdIdParams) (User, error) {
-	row := q.db.QueryRow(ctx, getUserByDiscordAndHouseholdId, arg.DiscordID, arg.HouseholdID)
-	var i User
-	err := row.Scan(
-		&i.ID,
-		&i.DiscordID,
-		&i.Name,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.TelegramID,
-		&i.PhoneNumber,
-		&i.WhatsappID,
-	)
-	return i, err
-}
-
-const getUserByDiscordId = `-- name: GetUserByDiscordId :one
-SELECT id, discord_id, name, created_at, updated_at, telegram_id, phone_number, whatsapp_id FROM users WHERE discord_id = $1
-`
-
-func (q *Queries) GetUserByDiscordId(ctx context.Context, discordID *string) (User, error) {
-	row := q.db.QueryRow(ctx, getUserByDiscordId, discordID)
-	var i User
-	err := row.Scan(
-		&i.ID,
-		&i.DiscordID,
-		&i.Name,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.TelegramID,
-		&i.PhoneNumber,
-		&i.WhatsappID,
-	)
-	return i, err
-}
-
 const getUserById = `-- name: GetUserById :one
-SELECT id, discord_id, name, created_at, updated_at, telegram_id, phone_number, whatsapp_id FROM users WHERE id = $1
+
+SELECT id, name, created_at, updated_at FROM users WHERE id = $1
 `
 
+// ******************* users *******************
+// READS
 func (q *Queries) GetUserById(ctx context.Context, id int64) (User, error) {
 	row := q.db.QueryRow(ctx, getUserById, id)
 	var i User
 	err := row.Scan(
 		&i.ID,
-		&i.DiscordID,
 		&i.Name,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.TelegramID,
-		&i.PhoneNumber,
-		&i.WhatsappID,
 	)
 	return i, err
 }
 
-const getUserByPhoneNumber = `-- name: GetUserByPhoneNumber :one
-SELECT id, discord_id, name, created_at, updated_at, telegram_id, phone_number, whatsapp_id FROM users WHERE phone_number = $1
+const getUsersByName = `-- name: GetUsersByName :many
+SELECT id, name, created_at, updated_at FROM users
+WHERE lower(name) = lower($1)
+ORDER BY id ASC
 `
 
-func (q *Queries) GetUserByPhoneNumber(ctx context.Context, phoneNumber *string) (User, error) {
-	row := q.db.QueryRow(ctx, getUserByPhoneNumber, phoneNumber)
-	var i User
-	err := row.Scan(
-		&i.ID,
-		&i.DiscordID,
-		&i.Name,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.TelegramID,
-		&i.PhoneNumber,
-		&i.WhatsappID,
-	)
-	return i, err
-}
-
-const getUserByTelegramId = `-- name: GetUserByTelegramId :one
-SELECT id, discord_id, name, created_at, updated_at, telegram_id, phone_number, whatsapp_id FROM users WHERE telegram_id = $1
-`
-
-func (q *Queries) GetUserByTelegramId(ctx context.Context, telegramID *string) (User, error) {
-	row := q.db.QueryRow(ctx, getUserByTelegramId, telegramID)
-	var i User
-	err := row.Scan(
-		&i.ID,
-		&i.DiscordID,
-		&i.Name,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.TelegramID,
-		&i.PhoneNumber,
-		&i.WhatsappID,
-	)
-	return i, err
-}
-
-const getUserByWhatsappId = `-- name: GetUserByWhatsappId :one
-SELECT id, discord_id, name, created_at, updated_at, telegram_id, phone_number, whatsapp_id FROM users WHERE whatsapp_id = $1
-`
-
-func (q *Queries) GetUserByWhatsappId(ctx context.Context, whatsappID *string) (User, error) {
-	row := q.db.QueryRow(ctx, getUserByWhatsappId, whatsappID)
-	var i User
-	err := row.Scan(
-		&i.ID,
-		&i.DiscordID,
-		&i.Name,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.TelegramID,
-		&i.PhoneNumber,
-		&i.WhatsappID,
-	)
-	return i, err
-}
-
-const getUserDetailsByDiscordId = `-- name: GetUserDetailsByDiscordId :one
-
-SELECT users.id, users.discord_id, users.name, users.created_at, users.updated_at, users.telegram_id, users.phone_number, users.whatsapp_id, household.id, household.name, household.guild_id, household.created_at, household.updated_at FROM users
-JOIN household_user on users.id = household_user.user_id
-JOIN household on household_user.household_id = household.id
-WHERE users.discord_id = $1
-`
-
-type GetUserDetailsByDiscordIdRow struct {
-	User      User      `json:"user"`
-	Household Household `json:"household"`
-}
-
-// ******************* users *******************
-// READS
-func (q *Queries) GetUserDetailsByDiscordId(ctx context.Context, discordID *string) (GetUserDetailsByDiscordIdRow, error) {
-	row := q.db.QueryRow(ctx, getUserDetailsByDiscordId, discordID)
-	var i GetUserDetailsByDiscordIdRow
-	err := row.Scan(
-		&i.User.ID,
-		&i.User.DiscordID,
-		&i.User.Name,
-		&i.User.CreatedAt,
-		&i.User.UpdatedAt,
-		&i.User.TelegramID,
-		&i.User.PhoneNumber,
-		&i.User.WhatsappID,
-		&i.Household.ID,
-		&i.Household.Name,
-		&i.Household.GuildID,
-		&i.Household.CreatedAt,
-		&i.Household.UpdatedAt,
-	)
-	return i, err
+func (q *Queries) GetUsersByName(ctx context.Context, lower string) ([]User, error) {
+	rows, err := q.db.Query(ctx, getUsersByName, lower)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []User
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const insertAccountReading = `-- name: InsertAccountReading :execrows
@@ -2539,7 +2305,7 @@ func (q *Queries) ListDetailedBudgetTransactions(ctx context.Context, arg ListDe
 }
 
 const listHouseholds = `-- name: ListHouseholds :many
-SELECT id, name, guild_id, created_at, updated_at FROM household
+SELECT id, name, created_at, updated_at FROM household
 ORDER BY name ASC, id ASC
 `
 
@@ -2555,7 +2321,6 @@ func (q *Queries) ListHouseholds(ctx context.Context) ([]Household, error) {
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
-			&i.GuildID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -2593,61 +2358,6 @@ func (q *Queries) ListIncomeSources(ctx context.Context, userID int64) ([]Income
 			&i.EndsOn,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLlmMessagesBySessionId = `-- name: ListLlmMessagesBySessionId :many
-SELECT
-    m.id, m.session_id, m.parent_id, m.role, m.contents, m.user_id, m.created_at, m.updated_at, u.id, u.discord_id, u.name, u.created_at, u.updated_at, u.telegram_id, u.phone_number, u.whatsapp_id
-FROM
-    llm_message m
-JOIN
-    users u on u.id = m.user_id
-WHERE
-    m.session_id = $1
-ORDER BY
-    m.created_at ASC
-`
-
-type ListLlmMessagesBySessionIdRow struct {
-	LlmMessage LlmMessage `json:"llmMessage"`
-	User       User       `json:"user"`
-}
-
-func (q *Queries) ListLlmMessagesBySessionId(ctx context.Context, sessionID int64) ([]ListLlmMessagesBySessionIdRow, error) {
-	rows, err := q.db.Query(ctx, listLlmMessagesBySessionId, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListLlmMessagesBySessionIdRow
-	for rows.Next() {
-		var i ListLlmMessagesBySessionIdRow
-		if err := rows.Scan(
-			&i.LlmMessage.ID,
-			&i.LlmMessage.SessionID,
-			&i.LlmMessage.ParentID,
-			&i.LlmMessage.Role,
-			&i.LlmMessage.Contents,
-			&i.LlmMessage.UserID,
-			&i.LlmMessage.CreatedAt,
-			&i.LlmMessage.UpdatedAt,
-			&i.User.ID,
-			&i.User.DiscordID,
-			&i.User.Name,
-			&i.User.CreatedAt,
-			&i.User.UpdatedAt,
-			&i.User.TelegramID,
-			&i.User.PhoneNumber,
-			&i.User.WhatsappID,
 		); err != nil {
 			return nil, err
 		}
@@ -3427,7 +3137,7 @@ func (q *Queries) ListUserPaycheques(ctx context.Context, userID int64) ([]Paych
 }
 
 const listUsers = `-- name: ListUsers :many
-SELECT id, discord_id, name, created_at, updated_at, telegram_id, phone_number, whatsapp_id FROM users
+SELECT id, name, created_at, updated_at FROM users
 ORDER BY name ASC, id ASC
 `
 
@@ -3442,13 +3152,9 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 		var i User
 		if err := rows.Scan(
 			&i.ID,
-			&i.DiscordID,
 			&i.Name,
 			&i.CreatedAt,
 			&i.UpdatedAt,
-			&i.TelegramID,
-			&i.PhoneNumber,
-			&i.WhatsappID,
 		); err != nil {
 			return nil, err
 		}
@@ -4091,20 +3797,6 @@ func (q *Queries) UpdateIncomeSource(ctx context.Context, arg UpdateIncomeSource
 	return result.RowsAffected(), nil
 }
 
-const updateMessageContents = `-- name: UpdateMessageContents :exec
-UPDATE llm_message SET contents = $2 WHERE id = $1
-`
-
-type UpdateMessageContentsParams struct {
-	ID       int64  `json:"id"`
-	Contents []byte `json:"contents"`
-}
-
-func (q *Queries) UpdateMessageContents(ctx context.Context, arg UpdateMessageContentsParams) error {
-	_, err := q.db.Exec(ctx, updateMessageContents, arg.ID, arg.Contents)
-	return err
-}
-
 const updatePlannedCost = `-- name: UpdatePlannedCost :execrows
 UPDATE planned_cost
 SET name = $1::VARCHAR, statement_pattern = $2::VARCHAR, kind = $3::VARCHAR,
@@ -4283,69 +3975,29 @@ func (q *Queries) UpdateTransactionById(ctx context.Context, arg UpdateTransacti
 const updateUser = `-- name: UpdateUser :one
 UPDATE users
 SET
-    discord_id = CASE
-        WHEN $1::bool THEN $2::VARCHAR
-        ELSE discord_id
-    END,
-    telegram_id = CASE
-        WHEN $3::bool THEN $4::VARCHAR
-        ELSE telegram_id
-    END,
-    phone_number = CASE
-        WHEN $5::bool THEN $6::VARCHAR
-        ELSE phone_number
-    END,
-    whatsapp_id = CASE
-        WHEN $7::bool THEN $8::VARCHAR
-        ELSE whatsapp_id
-    END,
     name = CASE
-        WHEN $9::bool THEN $10::VARCHAR
+        WHEN $1::bool THEN $2::VARCHAR
         ELSE name
     END,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = $11::BIGINT
-RETURNING id, discord_id, name, created_at, updated_at, telegram_id, phone_number, whatsapp_id
+WHERE id = $3::BIGINT
+RETURNING id, name, created_at, updated_at
 `
 
 type UpdateUserParams struct {
-	SetDiscordID   bool    `json:"setDiscordId"`
-	DiscordID      *string `json:"discordId"`
-	SetTelegramID  bool    `json:"setTelegramId"`
-	TelegramID     *string `json:"telegramId"`
-	SetPhoneNumber bool    `json:"setPhoneNumber"`
-	PhoneNumber    *string `json:"phoneNumber"`
-	SetWhatsappID  bool    `json:"setWhatsappId"`
-	WhatsappID     *string `json:"whatsappId"`
-	SetName        bool    `json:"setName"`
-	Name           string  `json:"name"`
-	ID             int64   `json:"id"`
+	SetName bool   `json:"setName"`
+	Name    string `json:"name"`
+	ID      int64  `json:"id"`
 }
 
 func (q *Queries) UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error) {
-	row := q.db.QueryRow(ctx, updateUser,
-		arg.SetDiscordID,
-		arg.DiscordID,
-		arg.SetTelegramID,
-		arg.TelegramID,
-		arg.SetPhoneNumber,
-		arg.PhoneNumber,
-		arg.SetWhatsappID,
-		arg.WhatsappID,
-		arg.SetName,
-		arg.Name,
-		arg.ID,
-	)
+	row := q.db.QueryRow(ctx, updateUser, arg.SetName, arg.Name, arg.ID)
 	var i User
 	err := row.Scan(
 		&i.ID,
-		&i.DiscordID,
 		&i.Name,
 		&i.CreatedAt,
 		&i.UpdatedAt,
-		&i.TelegramID,
-		&i.PhoneNumber,
-		&i.WhatsappID,
 	)
 	return i, err
 }

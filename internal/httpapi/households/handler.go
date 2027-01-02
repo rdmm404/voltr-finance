@@ -55,16 +55,24 @@ func (h *Handler) get(w http.ResponseWriter, request *http.Request) {
 	httpapi.WriteJSON(w, http.StatusOK, household(item))
 }
 func (h *Handler) resolve(w http.ResponseWriter, request *http.Request) {
-	query := resolveQuery(request)
-	item, err := h.service.Resolve(request.Context(), apphouseholds.Selector{Name: query.Name, GuildID: query.GuildID})
+	query, err := resolveQuery(request)
+	if err != nil {
+		httpapi.WriteValidationError(w, err.Error())
+		return
+	}
+	item, err := h.service.Resolve(request.Context(), apphouseholds.Selector{ID: query.ID, Name: query.Name})
 	if err != nil {
 		h.support.Fail(w, request, err)
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, household(item))
 }
-func resolveQuery(request *http.Request) api.ResolveHouseholdQuery {
-	return api.ResolveHouseholdQuery{Name: httpapi.QueryString(request, "name"), GuildID: httpapi.QueryString(request, "guildId")}
+func resolveQuery(request *http.Request) (api.ResolveHouseholdQuery, error) {
+	id, err := httpapi.QueryInt64(request, "id")
+	if err != nil {
+		return api.ResolveHouseholdQuery{}, err
+	}
+	return api.ResolveHouseholdQuery{ID: id, Name: httpapi.QueryString(request, "name")}, nil
 }
 
 func (h *Handler) listUsers(w http.ResponseWriter, request *http.Request) {
@@ -85,8 +93,8 @@ func (h *Handler) listUsers(w http.ResponseWriter, request *http.Request) {
 	httpapi.WriteJSON(w, http.StatusOK, response)
 }
 func household(item apphouseholds.Household) api.Household {
-	return api.Household{ID: item.ID, Name: item.Name, GuildID: item.GuildID, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
+	return api.Household{ID: item.ID, Name: item.Name, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
 }
 func user(item apphouseholds.User) api.User {
-	return api.User{ID: item.ID, Name: item.Name, DiscordID: item.DiscordID, TelegramID: item.TelegramID, PhoneNumber: item.PhoneNumber, WhatsAppID: item.WhatsAppID, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
+	return api.User{ID: item.ID, Name: item.Name, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
 }

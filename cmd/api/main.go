@@ -136,8 +136,8 @@ type identityResolver struct{ users *appusers.Service }
 
 func (r identityResolver) ResolveUserID(ctx context.Context, selector apptransactions.IdentitySelector) (int64, error) {
 	user, err := r.users.Resolve(ctx, appusers.Selector{
-		UserID: selector.UserID, DiscordID: selector.DiscordID, TelegramID: selector.TelegramID,
-		PhoneNumber: selector.PhoneNumber, WhatsAppID: selector.WhatsAppID,
+		UserID: selector.UserID,
+		Name:   selector.Name,
 	})
 	return user.ID, err
 }

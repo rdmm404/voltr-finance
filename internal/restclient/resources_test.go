@@ -11,7 +11,8 @@ import (
 )
 
 func TestUserHouseholdAndCategoryMethods(t *testing.T) {
-	name, guild := "Home", "guild-1"
+	name := "Home"
+	id := int64(3)
 	tests := []struct {
 		name, method, path, response string
 		call                         func(*Client) error
@@ -32,8 +33,8 @@ func TestUserHouseholdAndCategoryMethods(t *testing.T) {
 		}},
 		{"list households", http.MethodGet, "/v1/households", `[]`, func(c *Client) error { _, err := c.ListHouseholds(context.Background()); return err }},
 		{"get household", http.MethodGet, "/v1/households/3", `{}`, func(c *Client) error { _, err := c.GetHousehold(context.Background(), 3); return err }},
-		{"resolve household", http.MethodGet, "/v1/households/resolve?guildId=guild-1&name=Home", `{}`, func(c *Client) error {
-			_, err := c.ResolveHousehold(context.Background(), api.ResolveHouseholdQuery{Name: &name, GuildID: &guild})
+		{"resolve household", http.MethodGet, "/v1/households/resolve?id=3&name=Home", `{}`, func(c *Client) error {
+			_, err := c.ResolveHousehold(context.Background(), api.ResolveHouseholdQuery{ID: &id, Name: &name})
 			return err
 		}},
 		{"household users", http.MethodGet, "/v1/households/3/users", `[]`, func(c *Client) error { _, err := c.ListHouseholdUsers(context.Background(), 3); return err }},

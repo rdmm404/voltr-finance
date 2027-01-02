@@ -41,9 +41,11 @@ func TestEveryCommandUsesOneAuthenticatedFeatureRequest(t *testing.T) {
 		{"user create", http.MethodPost, "/v1/users", []string{"users", "create", "--name=Alice"}, "", `{}`, 200},
 		{"user update", http.MethodPatch, "/v1/users/1", []string{"users", "update", "--id=1", "--name=Bob"}, "", `{}`, 200},
 		{"user get", http.MethodGet, "/v1/users/1", []string{"users", "get", "--id=1"}, "", `{}`, 200},
-		{"user resolve", http.MethodPost, "/v1/users/resolve", []string{"users", "resolve", "--author-id=1"}, "", `{}`, 200},
+		{"user resolve by id", http.MethodPost, "/v1/users/resolve", []string{"users", "resolve", "--user-id=1"}, "", `{}`, 200},
+		{"user resolve by name", http.MethodPost, "/v1/users/resolve", []string{"users", "resolve", "--name=Alice"}, "", `{}`, 200},
 		{"user list", http.MethodGet, "/v1/users", []string{"users", "list"}, "", `[]`, 200},
-		{"household get", http.MethodGet, "/v1/households/1", []string{"households", "get", "--id=1"}, "", `{}`, 200},
+		{"household get by id", http.MethodGet, "/v1/households/1", []string{"households", "get", "--id=1"}, "", `{}`, 200},
+		{"household get by name", http.MethodGet, "/v1/households/resolve", []string{"households", "get", "--name=Home"}, "", `{}`, 200},
 		{"household list", http.MethodGet, "/v1/households", []string{"households", "list"}, "", `[]`, 200},
 		{"household users", http.MethodGet, "/v1/households/1/users", []string{"households", "users", "--household-id=1"}, "", `[]`, 200},
 		{"category create", http.MethodPost, "/v1/categories", []string{"categories", "create", "Food"}, "", `{}`, 200},
@@ -150,5 +152,134 @@ func TestBudgetMonthFlags(t *testing.T) {
 		if code := Run(context.Background(), args, strings.NewReader(""), &stdout, &stderr, client); code != 0 || !strings.Contains(body, want) || !strings.Contains(stdout.String(), "2027-01") {
 			t.Errorf("%v: code %d, sent %s, %s%s", args, code, body, stdout.String(), stderr.String())
 		}
+	}
+}
+
+func TestUserIDDefaultsAcrossTransactionsAndBudgets(t *testing.T) {
+	type captured struct {
+		method, uri, body string
+	}
+	run := func(t *testing.T, envUser string, defaults Defaults, response string, args ...string) (int, []captured, string) {
+		t.Helper()
+		t.Setenv("VOLTR_USER_ID", envUser)
+		var calls []captured
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			raw, _ := io.ReadAll(request.Body)
+			calls = append(calls, captured{method: request.Method, uri: request.URL.RequestURI(), body: string(raw)})
+			_, _ = w.Write([]byte(response))
+		}))
+		defer server.Close()
+		client, err := restclient.New(restclient.Config{BaseURL: server.URL, APIKey: "key"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), args, strings.NewReader(""), &stdout, &stderr, client, defaults)
+		return code, calls, stderr.String()
+	}
+
+	// transactions create: explicit flag > VOLTR_USER_ID > defaults.userId
+	for _, test := range []struct {
+		name     string
+		envUser  string
+		defaults Defaults
+		args     []string
+		want     string
+	}{
+		{"config default", "", Defaults{UserID: 4}, []string{"transactions", "create", "--amount=10", "--transaction-date=2026-07-01T00:00:00Z"}, `"author":{"userId":4}`},
+		{"env overrides config", "5", Defaults{UserID: 4}, []string{"transactions", "create", "--amount=10", "--transaction-date=2026-07-01T00:00:00Z"}, `"author":{"userId":5}`},
+		{"flag overrides env", "5", Defaults{UserID: 4}, []string{"transactions", "create", "--amount=10", "--transaction-date=2026-07-01T00:00:00Z", "--author-id=6"}, `"author":{"userId":6}`},
+	} {
+		t.Run("create/"+test.name, func(t *testing.T) {
+			code, calls, stderr := run(t, test.envUser, test.defaults, `{}`, test.args...)
+			if code != 0 || len(calls) != 1 || !strings.Contains(calls[0].body, test.want) {
+				t.Fatalf("code=%d calls=%+v stderr=%s want body containing %s", code, calls, stderr, test.want)
+			}
+		})
+	}
+
+	// transactions delete: explicit flag > VOLTR_USER_ID > defaults.userId
+	for _, test := range []struct {
+		name     string
+		envUser  string
+		defaults Defaults
+		args     []string
+		want     string
+	}{
+		{"config default", "", Defaults{UserID: 4}, []string{"transactions", "delete", "--ids=1"}, `"deletedByUserId":4`},
+		{"env overrides config", "5", Defaults{UserID: 4}, []string{"transactions", "delete", "--ids=1"}, `"deletedByUserId":5`},
+		{"flag overrides env", "5", Defaults{UserID: 4}, []string{"transactions", "delete", "--ids=1", "--deleted-by-user-id=6"}, `"deletedByUserId":6`},
+	} {
+		t.Run("delete/"+test.name, func(t *testing.T) {
+			code, calls, stderr := run(t, test.envUser, test.defaults, `{"succeeded":[],"failed":[]}`, test.args...)
+			if code != 0 || len(calls) != 1 || !strings.Contains(calls[0].body, test.want) {
+				t.Fatalf("code=%d calls=%+v stderr=%s want body containing %s", code, calls, stderr, test.want)
+			}
+		})
+	}
+
+	// transactions restore: explicit flag > VOLTR_USER_ID > defaults.userId
+	for _, test := range []struct {
+		name     string
+		envUser  string
+		defaults Defaults
+		args     []string
+		want     string
+	}{
+		{"config default", "", Defaults{UserID: 4}, []string{"transactions", "restore", "--ids=1"}, `"restoredByUserId":4`},
+		{"env overrides config", "5", Defaults{UserID: 4}, []string{"transactions", "restore", "--ids=1"}, `"restoredByUserId":5`},
+		{"flag overrides env", "5", Defaults{UserID: 4}, []string{"transactions", "restore", "--ids=1", "--restored-by-user-id=6"}, `"restoredByUserId":6`},
+	} {
+		t.Run("restore/"+test.name, func(t *testing.T) {
+			code, calls, stderr := run(t, test.envUser, test.defaults, `{"succeeded":[],"failed":[]}`, test.args...)
+			if code != 0 || len(calls) != 1 || !strings.Contains(calls[0].body, test.want) {
+				t.Fatalf("code=%d calls=%+v stderr=%s want body containing %s", code, calls, stderr, test.want)
+			}
+		})
+	}
+
+	// budgets get: falls back to VOLTR_USER_ID / defaults.userId only when neither owner flag is passed
+	t.Run("budgets get defaults", func(t *testing.T) {
+		code, calls, stderr := run(t, "", Defaults{UserID: 4}, `{"lines":[]}`, "budgets", "get", "--month=2026-07")
+		if code != 0 || len(calls) != 1 || calls[0].uri != "/v1/budgets/monthly?month=7&userId=4&year=2026" {
+			t.Fatalf("config default: code=%d calls=%+v stderr=%s", code, calls, stderr)
+		}
+		code, calls, stderr = run(t, "5", Defaults{UserID: 4}, `{"lines":[]}`, "budgets", "get", "--month=2026-07", "--create")
+		if code != 0 || len(calls) != 1 || calls[0].method != http.MethodPost || !strings.Contains(calls[0].body, `"userId":5`) || strings.Contains(calls[0].body, `"householdId"`) {
+			t.Fatalf("env create default: code=%d calls=%+v stderr=%s", code, calls, stderr)
+		}
+		// Explicit --household-id must NOT inherit userId from env or config.
+		code, calls, stderr = run(t, "5", Defaults{UserID: 4}, `{"lines":[]}`, "budgets", "get", "--household-id=2", "--month=2026-07")
+		if code != 0 || len(calls) != 1 || calls[0].uri != "/v1/budgets/monthly?householdId=2&month=7&year=2026" {
+			t.Fatalf("explicit household: code=%d calls=%+v stderr=%s", code, calls, stderr)
+		}
+	})
+
+	// transactions list: omitting --author-id stays unfiltered even when VOLTR_USER_ID and defaults.userId are set.
+	t.Run("list does not filter by default user", func(t *testing.T) {
+		code, calls, stderr := run(t, "5", Defaults{UserID: 4}, `[]`, "transactions", "list")
+		if code != 0 || len(calls) != 1 || strings.Contains(calls[0].uri, "authorId") {
+			t.Fatalf("code=%d calls=%+v stderr=%s", code, calls, stderr)
+		}
+	})
+
+	// Missing user everywhere fails locally with exit code 2 and no HTTP call.
+	for _, test := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"create", []string{"transactions", "create", "--amount=10", "--transaction-date=2026-07-01T00:00:00Z"}, "--author-id"},
+		{"delete", []string{"transactions", "delete", "--ids=1"}, "--deleted-by-user-id"},
+		{"restore", []string{"transactions", "restore", "--ids=1"}, "--restored-by-user-id"},
+		{"budgets get", []string{"budgets", "get", "--month=2026-07"}, "--user-id"},
+		{"households get both", []string{"households", "get", "--id=1", "--name=Home"}, "exactly one household selector"},
+	} {
+		t.Run("missing/"+test.name, func(t *testing.T) {
+			code, calls, stderr := run(t, "", Defaults{}, `{}`, test.args...)
+			if code != 2 || len(calls) != 0 || !strings.Contains(stderr, test.want) {
+				t.Fatalf("code=%d calls=%+v stderr=%q want %q", code, calls, stderr, test.want)
+			}
+		})
 	}
 }

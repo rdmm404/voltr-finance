@@ -33,7 +33,7 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 		}
 	}
 	var userID int64
-	ok(pool.QueryRow(ctx, `INSERT INTO users(discord_id,name) VALUES('concurrent-marks','Demo') RETURNING id`).Scan(&userID))
+	ok(pool.QueryRow(ctx, `INSERT INTO users(name) VALUES('Demo') RETURNING id`).Scan(&userID))
 	defer func() {
 		for _, sql := range []string{
 			`DELETE FROM planned_cost_payment WHERE planned_cost_id IN (SELECT id FROM planned_cost WHERE user_id=$1)`,

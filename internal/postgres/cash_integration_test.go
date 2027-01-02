@@ -84,7 +84,7 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	userID := insert(`INSERT INTO users(name) VALUES($1) RETURNING id`, "Cash "+suffix)
 	stranger := insert(`INSERT INTO users(name) VALUES($1) RETURNING id`, "Stranger "+suffix)
-	householdID := insert(`INSERT INTO household(name,guild_id) VALUES($1,$2) RETURNING id`, "Cash "+suffix, "cash-"+suffix)
+	householdID := insert(`INSERT INTO household(name) VALUES($1) RETURNING id`, "Cash "+suffix)
 	exec(`INSERT INTO household_user(household_id,user_id) VALUES($1,$2)`, householdID, userID)
 	code := "cash-rent-" + suffix
 	category := insert(`INSERT INTO category(code,name) VALUES($1,$1) RETURNING id`, code)

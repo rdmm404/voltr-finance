@@ -51,14 +51,14 @@ func TestMissingUserMapsToNotFound(t *testing.T) {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
 }
-func TestUpdateRejectsContradictoryNullableFields(t *testing.T) {
+func TestUpdateRejectsUnknownFields(t *testing.T) {
 	router := httpapi.NewRouter()
 	New(userServiceStub{}).Register(router)
 	for _, body := range []string{
-		`{"discordId":"set","clearDiscordId":true}`,
-		`{"telegramId":"set","clearTelegramId":true}`,
-		`{"phoneNumber":"set","clearPhoneNumber":true}`,
-		`{"whatsappId":"set","clearWhatsappId":true}`,
+		`{"discordId":"legacy"}`,
+		`{"telegramId":"legacy"}`,
+		`{"phoneNumber":"legacy"}`,
+		`{"whatsappId":"legacy"}`,
 	} {
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodPatch, "/v1/users/1", strings.NewReader(body)))
@@ -79,6 +79,7 @@ func TestUserMutationAndResolutionRoutes(t *testing.T) {
 		{http.MethodGet, "/v1/users/1", "", http.StatusOK},
 		{http.MethodPatch, "/v1/users/1", `{"name":"Ada"}`, http.StatusOK},
 		{http.MethodPost, "/v1/users/resolve", `{"userId":1}`, http.StatusOK},
+		{http.MethodPost, "/v1/users/resolve", `{"name":"Ada"}`, http.StatusOK},
 	}
 	for _, test := range tests {
 		request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))

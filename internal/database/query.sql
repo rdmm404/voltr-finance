@@ -517,55 +517,26 @@ RETURNING *;
 -- ******************* users *******************
 -- READS
 
--- name: GetUserDetailsByDiscordId :one
-SELECT sqlc.embed(users), sqlc.embed(household) FROM users
-JOIN household_user on users.id = household_user.user_id
-JOIN household on household_user.household_id = household.id
-WHERE users.discord_id = $1;
-
--- name: GetUserByDiscordId :one
-SELECT * FROM users WHERE discord_id = $1;
-
 -- name: GetUserById :one
 SELECT * FROM users WHERE id = $1;
 
--- name: GetUserByTelegramId :one
-SELECT * FROM users WHERE telegram_id = $1;
-
--- name: GetUserByPhoneNumber :one
-SELECT * FROM users WHERE phone_number = $1;
-
--- name: GetUserByWhatsappId :one
-SELECT * FROM users WHERE whatsapp_id = $1;
+-- name: GetUsersByName :many
+SELECT * FROM users
+WHERE lower(name) = lower($1)
+ORDER BY id ASC;
 
 -- name: ListUsers :many
 SELECT * FROM users
 ORDER BY name ASC, id ASC;
 
 -- name: CreateUser :one
-INSERT INTO users (discord_id, telegram_id, phone_number, whatsapp_id, name)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO users (name)
+VALUES ($1)
 RETURNING *;
 
 -- name: UpdateUser :one
 UPDATE users
 SET
-    discord_id = CASE
-        WHEN sqlc.arg(set_discord_id)::bool THEN sqlc.narg(discord_id)::VARCHAR
-        ELSE discord_id
-    END,
-    telegram_id = CASE
-        WHEN sqlc.arg(set_telegram_id)::bool THEN sqlc.narg(telegram_id)::VARCHAR
-        ELSE telegram_id
-    END,
-    phone_number = CASE
-        WHEN sqlc.arg(set_phone_number)::bool THEN sqlc.narg(phone_number)::VARCHAR
-        ELSE phone_number
-    END,
-    whatsapp_id = CASE
-        WHEN sqlc.arg(set_whatsapp_id)::bool THEN sqlc.narg(whatsapp_id)::VARCHAR
-        ELSE whatsapp_id
-    END,
     name = CASE
         WHEN sqlc.arg(set_name)::bool THEN sqlc.arg(name)::VARCHAR
         ELSE name
@@ -574,16 +545,8 @@ SET
 WHERE id = sqlc.arg(id)::BIGINT
 RETURNING *;
 
--- name: GetUserByDiscordAndHouseholdId :one
-SELECT u.* FROM users u
-JOIN household_user hu on hu.user_id = u.id
-WHERE discord_id = $1 and hu.household_id = $2;
-
 -- name: GetHouseholdById :one
 SELECT * FROM household WHERE id = $1;
-
--- name: GetHouseholdByGuildId :one
-SELECT * from household where guild_id = $1;
 
 -- name: GetHouseholdByName :one
 SELECT * FROM household WHERE name = $1;
@@ -596,48 +559,6 @@ ORDER BY name ASC, id ASC;
 SELECT u.* FROM users u
 JOIN household_user hu on hu.user_id = u.id
 WHERE hu.household_id = $1;
-
--- ******************* LLM *******************
--- Session
--- name: CreateLlmSession :one
-INSERT INTO
-    llm_session (user_id, source_id)
-VALUES
-    ($1, $2) RETURNING *;
-
--- name: GetActiveSessionBySourceId :one
-SELECT
-    *
-FROM
-    llm_session
-WHERE
-    source_id = $1
-ORDER BY created_at DESC;
-
--- Messages
--- name: CreateLlmMessage :one
-INSERT INTO
-    llm_message (session_id, user_id, role, contents, parent_id)
-VALUES
-    ($1, $2, $3, $4, $5)
-RETURNING id;
-
--- name: UpdateMessageContents :exec
-UPDATE llm_message SET contents = $2 WHERE id = $1;
-
-
--- name: ListLlmMessagesBySessionId :many
-SELECT
-    sqlc.embed(m), sqlc.embed(u)
-FROM
-    llm_message m
-JOIN
-    users u on u.id = m.user_id
-WHERE
-    m.session_id = $1
-ORDER BY
-    m.created_at ASC;
-
 
 -- ******************* sql metadata *******************
 

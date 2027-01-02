@@ -5,19 +5,19 @@ import (
 	"testing"
 )
 
-type fakeRepository struct{ name, guild string }
+type fakeRepository struct {
+	id   int64
+	name string
+}
 
 func (*fakeRepository) List(context.Context) ([]Household, error) { return nil, nil }
-func (*fakeRepository) GetByID(_ context.Context, id int64) (Household, error) {
+func (f *fakeRepository) GetByID(_ context.Context, id int64) (Household, error) {
+	f.id = id
 	return Household{ID: id}, nil
 }
 func (f *fakeRepository) GetByName(_ context.Context, value string) (Household, error) {
 	f.name = value
-	return Household{ID: 1}, nil
-}
-func (f *fakeRepository) GetByGuildID(_ context.Context, value string) (Household, error) {
-	f.guild = value
-	return Household{ID: 2}, nil
+	return Household{ID: 1, Name: value}, nil
 }
 func (*fakeRepository) ListUsers(context.Context, int64) ([]User, error) { return nil, nil }
 
@@ -29,11 +29,17 @@ func TestServiceSupportsLookupResolutionAndUsers(t *testing.T) {
 	}
 	name := " Home "
 	if _, err := service.Resolve(context.Background(), Selector{Name: &name}); err != nil || repo.name != "Home" {
-		t.Fatalf("Resolve error=%v name=%q", err, repo.name)
+		t.Fatalf("Resolve by name error=%v name=%q", err, repo.name)
 	}
-	guild := "guild"
-	if _, err := service.Resolve(context.Background(), Selector{Name: &name, GuildID: &guild}); err == nil {
+	id := int64(9)
+	if _, err := service.Resolve(context.Background(), Selector{ID: &id}); err != nil || repo.id != 9 {
+		t.Fatalf("Resolve by id error=%v id=%d", err, repo.id)
+	}
+	if _, err := service.Resolve(context.Background(), Selector{ID: &id, Name: &name}); err == nil {
 		t.Fatal("Resolve accepted two selectors")
+	}
+	if _, err := service.Resolve(context.Background(), Selector{}); err == nil {
+		t.Fatal("Resolve accepted empty selector")
 	}
 	items, err := service.List(context.Background())
 	if err != nil || items == nil {

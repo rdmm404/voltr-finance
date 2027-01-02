@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"rdmm404/voltr-finance/internal/api"
@@ -47,11 +48,11 @@ func (c *Client) GetHousehold(ctx context.Context, id int64) (api.Household, err
 }
 func (c *Client) ResolveHousehold(ctx context.Context, selector api.ResolveHouseholdQuery) (api.Household, error) {
 	query := url.Values{}
+	if selector.ID != nil {
+		query.Set("id", strconv.FormatInt(*selector.ID, 10))
+	}
 	if selector.Name != nil {
 		query.Set("name", *selector.Name)
-	}
-	if selector.GuildID != nil {
-		query.Set("guildId", *selector.GuildID)
 	}
 	var response api.Household
 	err := c.do(ctx, http.MethodGet, api.HouseholdResolvePath, query, nil, &response)

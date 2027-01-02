@@ -116,14 +116,12 @@ type Category struct {
 	UpdatedAt   pgtype.Timestamptz `json:"updatedAt"`
 }
 
-// Groups users together into a shared financial unit, linked to a Discord server.
+// Groups users together into a shared financial unit.
 type Household struct {
 	// Internal unique identifier for the household.
 	ID int64 `json:"id"`
 	// A unique human-readable name for the household group.
 	Name string `json:"name"`
-	// The Discord Guild (server) ID associated with this household.
-	GuildID string `json:"guildId"`
 	// Timestamp when the household was established.
 	CreatedAt pgtype.Timestamptz `json:"createdAt"`
 	// Timestamp of the last update to household metadata.
@@ -151,25 +149,6 @@ type IncomeSource struct {
 	SecondDay *int16             `json:"secondDay"`
 	FixedNet  pgtype.Numeric     `json:"fixedNet"`
 	EndsOn    pgtype.Date        `json:"endsOn"`
-	CreatedAt pgtype.Timestamptz `json:"createdAt"`
-	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
-}
-
-type LlmMessage struct {
-	ID        int64              `json:"id"`
-	SessionID int64              `json:"sessionId"`
-	ParentID  *int64             `json:"parentId"`
-	Role      string             `json:"role"`
-	Contents  []byte             `json:"contents"`
-	UserID    int64              `json:"userId"`
-	CreatedAt pgtype.Timestamptz `json:"createdAt"`
-	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
-}
-
-type LlmSession struct {
-	ID        int64              `json:"id"`
-	UserID    int64              `json:"userId"`
-	SourceID  string             `json:"sourceId"`
 	CreatedAt pgtype.Timestamptz `json:"createdAt"`
 	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
 }
@@ -314,19 +293,14 @@ type TransactionCheckpoint struct {
 	CreatedAt       pgtype.Timestamptz `json:"createdAt"`
 }
 
-// Stores identity information for individuals linked to Discord accounts.
+// Stores identity information for individuals.
 type User struct {
 	// Internal unique identifier for the user.
 	ID int64 `json:"id"`
-	// The unique ID provided by the Discord API.
-	DiscordID *string `json:"discordId"`
-	// The display name or username of the Discord user.
+	// The display name of the user.
 	Name string `json:"name"`
 	// Timestamp when the user record was first created.
 	CreatedAt pgtype.Timestamptz `json:"createdAt"`
 	// Timestamp of the most recent modification to the user record.
-	UpdatedAt   pgtype.Timestamptz `json:"updatedAt"`
-	TelegramID  *string            `json:"telegramId"`
-	PhoneNumber *string            `json:"phoneNumber"`
-	WhatsappID  *string            `json:"whatsappId"`
+	UpdatedAt pgtype.Timestamptz `json:"updatedAt"`
 }

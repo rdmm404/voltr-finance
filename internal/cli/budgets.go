@@ -16,7 +16,7 @@ type BudgetsCmd struct {
 
 type BudgetGetCmd struct {
 	HouseholdID *int64 `placeholder:"INT-64" help:"Household budget owner."`
-	UserID      *int64 `placeholder:"INT-64" help:"Personal budget owner."`
+	UserID      *int64 `placeholder:"INT-64" help:"Personal budget owner. Default when --household-id is omitted: VOLTR_USER_ID, else defaults.userId in the config file."`
 	Month       string `required:"" help:"Budget month in YYYY-MM format."`
 	Create      bool   `help:"Create the monthly budget if missing."`
 }
@@ -26,12 +26,20 @@ func (c *BudgetGetCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
+	userID := c.UserID
+	if c.HouseholdID == nil && userID == nil {
+		resolved, err := ctx.resolveUserID(nil, "--user-id")
+		if err != nil {
+			return err
+		}
+		userID = &resolved
+	}
 	var budget api.Budget
 	if c.Create {
-		request := api.EnsureMonthlyBudgetRequest{HouseholdID: c.HouseholdID, UserID: c.UserID, Year: year, Month: month}
+		request := api.EnsureMonthlyBudgetRequest{HouseholdID: c.HouseholdID, UserID: userID, Year: year, Month: month}
 		budget, err = ctx.budgets.EnsureMonthlyBudget(ctx.Context, request)
 	} else {
-		query := api.MonthlyBudgetQuery{HouseholdID: c.HouseholdID, UserID: c.UserID, Year: year, Month: month}
+		query := api.MonthlyBudgetQuery{HouseholdID: c.HouseholdID, UserID: userID, Year: year, Month: month}
 		budget, err = ctx.budgets.GetMonthlyBudget(ctx.Context, query)
 	}
 	if err != nil {

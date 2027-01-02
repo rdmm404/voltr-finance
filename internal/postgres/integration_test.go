@@ -66,21 +66,30 @@ func TestPostgresAdaptersEndToEnd(t *testing.T) {
 
 	userRepo := postgresusers.NewRepository(queries)
 	userService := appusers.NewService(userRepo)
-	user, err := userService.Create(ctx, appusers.CreateInput{Name: "Adapter User " + suffix, TelegramID: stringPointer("tg-" + suffix)})
+	user, err := userService.Create(ctx, appusers.CreateInput{Name: "Adapter User " + suffix})
 	if err != nil {
 		t.Fatalf("create user: %v", err)
 	}
 	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, user.ID) })
-	resolved, err := userService.Resolve(ctx, appusers.Selector{TelegramID: stringPointer("tg-" + suffix + "|display")})
+	resolved, err := userService.Resolve(ctx, appusers.Selector{Name: stringPointer("adapter user " + suffix)})
 	if err != nil || resolved.ID != user.ID {
-		t.Fatalf("resolve user=%+v error=%v", resolved, err)
+		t.Fatalf("resolve user by name=%+v error=%v", resolved, err)
 	}
-	if _, err := userService.Create(ctx, appusers.CreateInput{Name: "Duplicate", TelegramID: stringPointer("tg-" + suffix)}); !apperrors.IsKind(err, apperrors.KindConflict) {
-		t.Fatalf("duplicate user error=%v", err)
+	resolvedByID, err := userService.Resolve(ctx, appusers.Selector{UserID: &user.ID})
+	if err != nil || resolvedByID.ID != user.ID {
+		t.Fatalf("resolve user by id=%+v error=%v", resolvedByID, err)
+	}
+	duplicateUser, err := userService.Create(ctx, appusers.CreateInput{Name: "Adapter User " + suffix})
+	if err != nil {
+		t.Fatalf("create duplicate-name user: %v", err)
+	}
+	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM users WHERE id=$1`, duplicateUser.ID) })
+	if _, err := userService.Resolve(ctx, appusers.Selector{Name: stringPointer("Adapter User " + suffix)}); !apperrors.IsKind(err, apperrors.KindConflict) {
+		t.Fatalf("ambiguous user name error=%v", err)
 	}
 
 	var householdID int64
-	err = pool.QueryRow(ctx, `INSERT INTO household(name,guild_id) VALUES($1,$2) RETURNING id`, "Adapter Household "+suffix, "guild-"+suffix).Scan(&householdID)
+	err = pool.QueryRow(ctx, `INSERT INTO household(name) VALUES($1) RETURNING id`, "Adapter Household "+suffix).Scan(&householdID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +102,7 @@ func TestPostgresAdaptersEndToEnd(t *testing.T) {
 	}
 	householdRepo := postgreshouseholds.NewRepository(queries)
 	household, err := householdRepo.GetByID(ctx, householdID)
-	if err != nil || household.GuildID != "guild-"+suffix {
+	if err != nil || household.Name != "Adapter Household "+suffix {
 		t.Fatalf("household=%+v error=%v", household, err)
 	}
 	members, err := householdRepo.ListUsers(ctx, householdID)

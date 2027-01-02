@@ -37,7 +37,7 @@ func (h *Handler) create(w http.ResponseWriter, request *http.Request) {
 	if !h.support.Decode(w, request, &body) {
 		return
 	}
-	item, err := h.service.Create(request.Context(), appusers.CreateInput{Name: body.Name, DiscordID: body.DiscordID, TelegramID: body.TelegramID, PhoneNumber: body.PhoneNumber, WhatsAppID: body.WhatsAppID})
+	item, err := h.service.Create(request.Context(), appusers.CreateInput{Name: body.Name})
 	if err != nil {
 		h.support.Fail(w, request, err)
 		return
@@ -91,41 +91,17 @@ func (h *Handler) update(w http.ResponseWriter, request *http.Request) {
 	if !h.support.Decode(w, request, &body) {
 		return
 	}
-	input, err := updateInput(id, body)
-	if err != nil {
-		httpapi.WriteValidationError(w, err.Error())
-		return
-	}
-	item, err := h.service.Update(request.Context(), input)
+	item, err := h.service.Update(request.Context(), appusers.UpdateInput{ID: id, Name: body.Name})
 	if err != nil {
 		h.support.Fail(w, request, err)
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, user(item))
 }
-func updateInput(id int64, body api.UpdateUserRequest) (appusers.UpdateInput, error) {
-	discordID, err := httpapi.NullablePatch(body.DiscordID, body.ClearDiscordID, "discordId")
-	if err != nil {
-		return appusers.UpdateInput{}, err
-	}
-	telegramID, err := httpapi.NullablePatch(body.TelegramID, body.ClearTelegramID, "telegramId")
-	if err != nil {
-		return appusers.UpdateInput{}, err
-	}
-	phoneNumber, err := httpapi.NullablePatch(body.PhoneNumber, body.ClearPhoneNumber, "phoneNumber")
-	if err != nil {
-		return appusers.UpdateInput{}, err
-	}
-	whatsAppID, err := httpapi.NullablePatch(body.WhatsAppID, body.ClearWhatsAppID, "whatsappId")
-	if err != nil {
-		return appusers.UpdateInput{}, err
-	}
-	return appusers.UpdateInput{ID: id, Name: body.Name, DiscordID: discordID, TelegramID: telegramID, PhoneNumber: phoneNumber, WhatsAppID: whatsAppID}, nil
-}
 
 func selector(value api.IdentitySelector) appusers.Selector {
-	return appusers.Selector{UserID: value.UserID, DiscordID: value.DiscordID, TelegramID: value.TelegramID, PhoneNumber: value.PhoneNumber, WhatsAppID: value.WhatsAppID}
+	return appusers.Selector{UserID: value.UserID, Name: value.Name}
 }
 func user(item appusers.User) api.User {
-	return api.User{ID: item.ID, Name: item.Name, DiscordID: item.DiscordID, TelegramID: item.TelegramID, PhoneNumber: item.PhoneNumber, WhatsAppID: item.WhatsAppID, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
+	return api.User{ID: item.ID, Name: item.Name, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
 }

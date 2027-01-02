@@ -3,35 +3,18 @@ package api
 import "time"
 
 type User struct {
-	ID          int64      `json:"id"`
-	Name        string     `json:"name"`
-	DiscordID   *string    `json:"discordId,omitempty"`
-	TelegramID  *string    `json:"telegramId,omitempty"`
-	PhoneNumber *string    `json:"phoneNumber,omitempty"`
-	WhatsAppID  *string    `json:"whatsappId,omitempty"`
-	CreatedAt   *time.Time `json:"createdAt,omitempty"`
-	UpdatedAt   *time.Time `json:"updatedAt,omitempty"`
+	ID        int64      `json:"id"`
+	Name      string     `json:"name"`
+	CreatedAt *time.Time `json:"createdAt,omitempty"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 }
 
 type CreateUserRequest struct {
-	Name        string  `json:"name"`
-	DiscordID   *string `json:"discordId,omitempty"`
-	TelegramID  *string `json:"telegramId,omitempty"`
-	PhoneNumber *string `json:"phoneNumber,omitempty"`
-	WhatsAppID  *string `json:"whatsappId,omitempty"`
+	Name string `json:"name"`
 }
 
 type UpdateUserRequest struct {
-	Name        *string `json:"name,omitempty"`
-	DiscordID   *string `json:"discordId,omitempty"`
-	TelegramID  *string `json:"telegramId,omitempty"`
-	PhoneNumber *string `json:"phoneNumber,omitempty"`
-	WhatsAppID  *string `json:"whatsappId,omitempty"`
-
-	ClearDiscordID   bool `json:"clearDiscordId,omitempty"`
-	ClearTelegramID  bool `json:"clearTelegramId,omitempty"`
-	ClearPhoneNumber bool `json:"clearPhoneNumber,omitempty"`
-	ClearWhatsAppID  bool `json:"clearWhatsappId,omitempty"`
+	Name *string `json:"name,omitempty"`
 }
 
 type ResolveUserRequest struct {

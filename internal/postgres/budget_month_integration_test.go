@@ -54,7 +54,7 @@ func TestReportsCountTheBudgetMonth(t *testing.T) {
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	user := create("users", `INSERT INTO users(name) VALUES($1) RETURNING id`, "Months "+suffix)
 	partner := create("users", `INSERT INTO users(name) VALUES($1) RETURNING id`, "Partner "+suffix)
-	household := create("household", `INSERT INTO household(name,guild_id) VALUES($1,$1) RETURNING id`, "months-"+suffix)
+	household := create("household", `INSERT INTO household(name) VALUES($1) RETURNING id`, "months-"+suffix)
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM household_user WHERE household_id=$1`, household)
 	})

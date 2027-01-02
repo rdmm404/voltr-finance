@@ -359,7 +359,6 @@ ALTER TABLE transactions.category ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTI
 CREATE TABLE transactions.household (
     id bigint NOT NULL,
     name character varying NOT NULL,
-    guild_id character varying NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
 );
@@ -369,7 +368,7 @@ CREATE TABLE transactions.household (
 -- Name: TABLE household; Type: COMMENT; Schema: transactions; Owner: -
 --
 
-COMMENT ON TABLE transactions.household IS 'Groups users together into a shared financial unit, linked to a Discord server.';
+COMMENT ON TABLE transactions.household IS 'Groups users together into a shared financial unit.';
 
 
 --
@@ -384,13 +383,6 @@ COMMENT ON COLUMN transactions.household.id IS 'Internal unique identifier for t
 --
 
 COMMENT ON COLUMN transactions.household.name IS 'A unique human-readable name for the household group.';
-
-
---
--- Name: COLUMN household.guild_id; Type: COMMENT; Schema: transactions; Owner: -
---
-
-COMMENT ON COLUMN transactions.household.guild_id IS 'The Discord Guild (server) ID associated with this household.';
 
 
 --
@@ -497,63 +489,6 @@ CREATE TABLE transactions.income_source (
 
 ALTER TABLE transactions.income_source ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME transactions.income_source_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
--- Name: llm_message; Type: TABLE; Schema: transactions; Owner: -
---
-
-CREATE TABLE transactions.llm_message (
-    id bigint NOT NULL,
-    session_id bigint NOT NULL,
-    parent_id bigint,
-    role character varying NOT NULL,
-    contents jsonb NOT NULL,
-    user_id bigint NOT NULL,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
-);
-
-
---
--- Name: llm_message_id_seq; Type: SEQUENCE; Schema: transactions; Owner: -
---
-
-ALTER TABLE transactions.llm_message ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME transactions.llm_message_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
--- Name: llm_session; Type: TABLE; Schema: transactions; Owner: -
---
-
-CREATE TABLE transactions.llm_session (
-    id bigint NOT NULL,
-    user_id bigint NOT NULL,
-    source_id character varying NOT NULL,
-    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
-);
-
-
---
--- Name: llm_session_id_seq; Type: SEQUENCE; Schema: transactions; Owner: -
---
-
-ALTER TABLE transactions.llm_session ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME transactions.llm_session_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -917,13 +852,9 @@ ALTER TABLE transactions.transaction ALTER COLUMN id ADD GENERATED ALWAYS AS IDE
 
 CREATE TABLE transactions.users (
     id bigint NOT NULL,
-    discord_id character varying,
     name character varying NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
-    telegram_id character varying,
-    phone_number character varying,
-    whatsapp_id character varying
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP
 );
 
 
@@ -931,7 +862,7 @@ CREATE TABLE transactions.users (
 -- Name: TABLE users; Type: COMMENT; Schema: transactions; Owner: -
 --
 
-COMMENT ON TABLE transactions.users IS 'Stores identity information for individuals linked to Discord accounts.';
+COMMENT ON TABLE transactions.users IS 'Stores identity information for individuals.';
 
 
 --
@@ -942,17 +873,10 @@ COMMENT ON COLUMN transactions.users.id IS 'Internal unique identifier for the u
 
 
 --
--- Name: COLUMN users.discord_id; Type: COMMENT; Schema: transactions; Owner: -
---
-
-COMMENT ON COLUMN transactions.users.discord_id IS 'The unique ID provided by the Discord API.';
-
-
---
 -- Name: COLUMN users.name; Type: COMMENT; Schema: transactions; Owner: -
 --
 
-COMMENT ON COLUMN transactions.users.name IS 'The display name or username of the Discord user.';
+COMMENT ON COLUMN transactions.users.name IS 'The display name of the user.';
 
 
 --
@@ -1104,14 +1028,6 @@ ALTER TABLE ONLY transactions.category
 
 
 --
--- Name: household household_guild_id_key; Type: CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.household
-    ADD CONSTRAINT household_guild_id_key UNIQUE (guild_id);
-
-
---
 -- Name: household household_name_key; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1141,22 +1057,6 @@ ALTER TABLE ONLY transactions.household_user
 
 ALTER TABLE ONLY transactions.income_source
     ADD CONSTRAINT income_source_pkey PRIMARY KEY (id);
-
-
---
--- Name: llm_message llm_message_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.llm_message
-    ADD CONSTRAINT llm_message_pkey PRIMARY KEY (id);
-
-
---
--- Name: llm_session llm_session_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.llm_session
-    ADD CONSTRAINT llm_session_pkey PRIMARY KEY (id);
 
 
 --
@@ -1280,14 +1180,6 @@ ALTER TABLE ONLY transactions.transaction
 
 
 --
--- Name: users users_discord_id_key; Type: CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.users
-    ADD CONSTRAINT users_discord_id_key UNIQUE (discord_id);
-
-
---
 -- Name: users users_pkey; Type: CONSTRAINT; Schema: transactions; Owner: -
 --
 
@@ -1401,13 +1293,6 @@ CREATE INDEX idx_category_is_active ON transactions.category USING btree (is_act
 
 
 --
--- Name: idx_household_guild_id; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE INDEX idx_household_guild_id ON transactions.household USING btree (guild_id);
-
-
---
 -- Name: idx_household_user_household_id; Type: INDEX; Schema: transactions; Owner: -
 --
 
@@ -1426,34 +1311,6 @@ CREATE INDEX idx_household_user_user_id ON transactions.household_user USING btr
 --
 
 CREATE UNIQUE INDEX idx_income_source_open_name ON transactions.income_source USING btree (user_id, lower((name)::text)) WHERE (ends_on IS NULL);
-
-
---
--- Name: idx_llm_message_created_at; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE INDEX idx_llm_message_created_at ON transactions.llm_message USING btree (created_at);
-
-
---
--- Name: idx_llm_message_session_id; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE INDEX idx_llm_message_session_id ON transactions.llm_message USING btree (session_id);
-
-
---
--- Name: idx_llm_session_source_id; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE INDEX idx_llm_session_source_id ON transactions.llm_session USING btree (source_id);
-
-
---
--- Name: idx_llm_session_user_id; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE INDEX idx_llm_session_user_id ON transactions.llm_session USING btree (user_id);
 
 
 --
@@ -1510,41 +1367,6 @@ CREATE INDEX idx_transaction_deleted_at ON transactions.transaction USING btree 
 --
 
 CREATE INDEX idx_transaction_household_id ON transactions.transaction USING btree (household_id);
-
-
---
--- Name: idx_users_discord_id; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE INDEX idx_users_discord_id ON transactions.users USING btree (discord_id);
-
-
---
--- Name: idx_users_discord_id_unique_not_null; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE UNIQUE INDEX idx_users_discord_id_unique_not_null ON transactions.users USING btree (discord_id) WHERE (discord_id IS NOT NULL);
-
-
---
--- Name: idx_users_phone_number_unique_not_null; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE UNIQUE INDEX idx_users_phone_number_unique_not_null ON transactions.users USING btree (phone_number) WHERE (phone_number IS NOT NULL);
-
-
---
--- Name: idx_users_telegram_id_unique_not_null; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE UNIQUE INDEX idx_users_telegram_id_unique_not_null ON transactions.users USING btree (telegram_id) WHERE (telegram_id IS NOT NULL);
-
-
---
--- Name: idx_users_whatsapp_id_unique_not_null; Type: INDEX; Schema: transactions; Owner: -
---
-
-CREATE UNIQUE INDEX idx_users_whatsapp_id_unique_not_null ON transactions.users USING btree (whatsapp_id) WHERE (whatsapp_id IS NOT NULL);
 
 
 --
@@ -1725,38 +1547,6 @@ ALTER TABLE ONLY transactions.household_user
 
 ALTER TABLE ONLY transactions.income_source
     ADD CONSTRAINT income_source_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
-
-
---
--- Name: llm_message llm_message_parent_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.llm_message
-    ADD CONSTRAINT llm_message_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES transactions.llm_message(id);
-
-
---
--- Name: llm_message llm_message_session_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.llm_message
-    ADD CONSTRAINT llm_message_session_id_fkey FOREIGN KEY (session_id) REFERENCES transactions.llm_session(id);
-
-
---
--- Name: llm_message llm_message_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.llm_message
-    ADD CONSTRAINT llm_message_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
-
-
---
--- Name: llm_session llm_session_user_id_fkey; Type: FK CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.llm_session
-    ADD CONSTRAINT llm_session_user_id_fkey FOREIGN KEY (user_id) REFERENCES transactions.users(id);
 
 
 --
@@ -1954,4 +1744,5 @@ INSERT INTO transactions.schema_migrations (version) VALUES
     ('20260510000000'),
     ('20261224010000'),
     ('20261224020000'),
-    ('20270102000000');
+    ('20270102000000'),
+    ('20270103000000');

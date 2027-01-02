@@ -219,7 +219,7 @@ func updateInput(id int64, body api.UpdateTransactionRequest) (apptransactions.U
 	return input, nil
 }
 func identity(value api.IdentitySelector) apptransactions.IdentitySelector {
-	return apptransactions.IdentitySelector{UserID: value.UserID, DiscordID: value.DiscordID, TelegramID: value.TelegramID, PhoneNumber: value.PhoneNumber, WhatsAppID: value.WhatsAppID}
+	return apptransactions.IdentitySelector{UserID: value.UserID, Name: value.Name}
 }
 
 func transaction(item apptransactions.Transaction) api.Transaction {

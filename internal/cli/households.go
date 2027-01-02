@@ -9,18 +9,20 @@ type HouseholdsCmd struct {
 }
 
 type HouseholdGetCmd struct {
-	ID      *int64  `placeholder:"INT-64" help:"Internal household ID. Exactly one household selector is required."`
-	GuildID *string `help:"Discord guild/server ID. Exactly one household selector is required."`
-	Name    *string `help:"Household name. Exactly one household selector is required."`
+	ID   *int64  `placeholder:"INT-64" help:"Internal household ID. Exactly one household selector is required."`
+	Name *string `help:"Household name. Exactly one household selector is required."`
 }
 
 func (c *HouseholdGetCmd) Run(ctx *runContext) error {
+	if c.ID != nil && c.Name != nil {
+		return NewCLIError("exactly one household selector is required")
+	}
 	var household api.Household
 	var err error
 	if c.ID != nil {
 		household, err = ctx.households.GetHousehold(ctx.Context, *c.ID)
 	} else {
-		household, err = ctx.households.ResolveHousehold(ctx.Context, api.ResolveHouseholdQuery{Name: c.Name, GuildID: c.GuildID})
+		household, err = ctx.households.ResolveHousehold(ctx.Context, api.ResolveHouseholdQuery{Name: c.Name})
 	}
 	if err != nil {
 		return err

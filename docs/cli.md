@@ -33,8 +33,12 @@ The CLI reads a strict JSON config. Config-path precedence is:
 }
 ```
 
-`defaults` is optional. It is used by the cash commands (`cash`, `accounts`,
-`transfers`, `pay`, `recurring` and `costs`).
+`defaults` is optional. `defaults.userId` (overridden by `VOLTR_USER_ID` or an
+explicit flag) is used by `transactions create`, `transactions delete`,
+`transactions restore`, `budgets get` (when neither `--household-id` nor
+`--user-id` is given), and the cash commands (`cash`, `accounts`, `transfers`,
+`pay`, `recurring` and `costs`). `defaults.householdIds` is used by the cash
+commands.
 
 Non-empty `VOLTR_API_URL` and `VOLTR_API_KEY` values override the corresponding file settings. Production API clients should migrate from the previous API hostname to `https://finance-api.homelab.voltr.org`; the human dashboard hostname is not an API endpoint. Use HTTPS outside trusted local development; bearer credentials are sent on every finance request. Help commands do not require configuration.
 
@@ -54,7 +58,10 @@ Bulk commands always print the complete `succeeded` and `failed` arrays before r
 
 ## Transactions
 
-Transaction author selectors are `--author-id`, `--author-discord-id`, `--author-telegram-id`, `--author-phone-number`, and `--author-whatsapp-id`. Creates require exactly one author selector. Updates require exactly one only when changing the author.
+`transactions create` accepts `--author-id` (optional; defaults to `VOLTR_USER_ID`,
+else `defaults.userId` in the config file). `transactions update` accepts
+`--author-id` only when changing the author. `transactions list --author-id` is
+optional and omits filtering by author when not provided.
 
 Create a transaction:
 
@@ -65,7 +72,7 @@ $VOLTR transactions create \
   --description "Groceries" \
   --notes "Costco" \
   --category groceries \
-  --author-telegram-id "123456789" \
+  --author-id 1 \
   --household-id 1
 ```
 
@@ -91,7 +98,7 @@ $VOLTR transactions create \
   --amount 18.00 \
   --transaction-date 2026-05-05T14:30:00-04:00 \
   --description "Personal purchase" \
-  --author-telegram-id "123456789"
+  --author-id 1
 ```
 
 Negative amounts represent credits and can use either `--amount -12.34` or
@@ -103,7 +110,7 @@ Create transactions in bulk from a file, or omit `--input` to read from stdin:
 $VOLTR transactions create-bulk --input /tmp/transactions-create.json
 ```
 
-Expected JSON shape:
+Expected JSON shape (`author` accepts `userId` or `name`):
 
 ```json
 {
@@ -115,7 +122,7 @@ Expected JSON shape:
       "notes": "Costco",
       "categoryCode": "groceries",
       "householdId": 1,
-      "author": { "telegramId": "123456789" }
+      "author": { "userId": 1 }
     }
   ]
 }
@@ -205,7 +212,7 @@ Expected JSON shape:
 }
 ```
 
-Soft-delete transactions:
+Soft-delete transactions (`--deleted-by-user-id` defaults to `VOLTR_USER_ID`, else `defaults.userId`):
 
 ```bash
 $VOLTR transactions delete \
@@ -214,7 +221,7 @@ $VOLTR transactions delete \
   --deleted-by-user-id 1
 ```
 
-Restore soft-deleted transactions:
+Restore soft-deleted transactions (`--restored-by-user-id` defaults to `VOLTR_USER_ID`, else `defaults.userId`):
 
 ```bash
 $VOLTR transactions restore \
@@ -227,31 +234,13 @@ $VOLTR transactions restore \
 Create a user:
 
 ```bash
-$VOLTR users create \
-  --name "Rafael" \
-  --telegram-id "123456789"
+$VOLTR users create --name "Alex"
 ```
-
-Supported external identity flags are `--discord-id`, `--telegram-id`, `--phone-number`, and `--whatsapp-id`.
 
 Update a user:
 
 ```bash
-$VOLTR users update \
-  --id 4 \
-  --name "Rafael M" \
-  --discord-id "987654321"
-```
-
-Clear external identities:
-
-```bash
-$VOLTR users update \
-  --id 4 \
-  --clear-discord-id \
-  --clear-telegram-id \
-  --clear-phone-number \
-  --clear-whatsapp-id
+$VOLTR users update --id 4 --name "Alex M"
 ```
 
 Get or list users:
@@ -261,23 +250,20 @@ $VOLTR users get --id 4
 $VOLTR users list
 ```
 
-Resolve a user by exactly one identity selector:
+Resolve a user by internal ID or display name:
 
 ```bash
-$VOLTR users resolve --telegram-id "123456789"
-$VOLTR users resolve --author-id 4
+$VOLTR users resolve --user-id 4
+$VOLTR users resolve --name "Alex"
 ```
-
-Other supported resolve selectors are `--discord-id`, `--phone-number`, and `--whatsapp-id`.
 
 ## Households
 
-Look up a household by exactly one selector:
+Look up a household by ID or name:
 
 ```bash
 $VOLTR households get --name "Home"
 $VOLTR households get --id 1
-$VOLTR households get --guild-id "1234567890"
 ```
 
 List households and household users:
@@ -341,7 +327,7 @@ $VOLTR budgets get \
   --create
 ```
 
-Get or create a personal monthly budget:
+Get or create a personal monthly budget (`--user-id` defaults to `VOLTR_USER_ID`, else `defaults.userId`, when neither `--household-id` nor `--user-id` is passed):
 
 ```bash
 $VOLTR budgets get \
@@ -769,49 +755,3 @@ still holds back (`held`).
 A bill that savings pays (`--from-account` or a pocket in savings) is paid from
 savings rather than chequing, so it is not counted in `plannedCosts`; if savings
 is short of what it owes soon, chequing holds only the shortfall.
-
-## Nanobot Mapping
-
-Map Nanobot sender metadata to exactly one CLI identity flag.
-
-Discord:
-
-```bash
-$VOLTR transactions create \
-  --amount 12.99 \
-  --transaction-date 2026-05-05T14:30:00-04:00 \
-  --description "Discord purchase" \
-  --author-discord-id "$sender_id" \
-  --household-id 1
-```
-
-Telegram:
-
-```bash
-$VOLTR users resolve \
-  --telegram-id "${metadata_user_id:-$sender_id}"
-```
-
-When Nanobot falls back to sender IDs like `123456789|rafael`, the application normalizes Telegram identity matching to the stable numeric ID.
-
-WhatsApp phone number:
-
-```bash
-$VOLTR transactions create \
-  --amount 18.00 \
-  --transaction-date 2026-05-05T14:30:00-04:00 \
-  --description "WhatsApp phone sender" \
-  --author-phone-number "$sender_id" \
-  --household-id 1
-```
-
-WhatsApp LID/JID:
-
-```bash
-$VOLTR transactions create \
-  --amount 18.00 \
-  --transaction-date 2026-05-05T14:30:00-04:00 \
-  --description "WhatsApp JID sender" \
-  --author-whatsapp-id "$sender_id" \
-  --household-id 1
-```

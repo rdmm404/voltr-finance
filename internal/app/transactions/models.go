@@ -40,11 +40,8 @@ type Transaction struct {
 }
 
 type IdentitySelector struct {
-	UserID      *int64
-	DiscordID   *string
-	TelegramID  *string
-	PhoneNumber *string
-	WhatsAppID  *string
+	UserID *int64
+	Name   *string
 }
 
 type CreateInput struct {

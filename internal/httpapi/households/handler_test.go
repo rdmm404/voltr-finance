@@ -13,7 +13,14 @@ import (
 type householdServiceStub struct{}
 
 func (householdServiceStub) Resolve(_ context.Context, selector apphouseholds.Selector) (apphouseholds.Household, error) {
-	return apphouseholds.Household{ID: 3, Name: *selector.Name}, nil
+	item := apphouseholds.Household{ID: 3}
+	if selector.ID != nil {
+		item.ID = *selector.ID
+	}
+	if selector.Name != nil {
+		item.Name = *selector.Name
+	}
+	return item, nil
 }
 func (householdServiceStub) List(context.Context) ([]apphouseholds.Household, error) {
 	return []apphouseholds.Household{}, nil
@@ -27,16 +34,23 @@ func (householdServiceStub) ListUsers(context.Context, int64) ([]apphouseholds.U
 func TestResolveRoute(t *testing.T) {
 	router := httpapi.NewRouter()
 	New(householdServiceStub{}).Register(router)
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/households/resolve?name=Home", nil))
-	if response.Code != http.StatusOK {
-		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	for _, path := range []string{"/v1/households/resolve?name=Home", "/v1/households/resolve?id=3"} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", path, response.Code, response.Body.String())
+		}
+	}
+	invalid := httptest.NewRecorder()
+	router.ServeHTTP(invalid, httptest.NewRequest(http.MethodGet, "/v1/households/resolve?id=abc", nil))
+	if invalid.Code != http.StatusBadRequest {
+		t.Fatalf("invalid id = %d %s", invalid.Code, invalid.Body.String())
 	}
 }
 func TestResolveQueryModel(t *testing.T) {
-	query := resolveQuery(httptest.NewRequest(http.MethodGet, "/v1/households/resolve?name=Home&guildId=guild", nil))
-	if query.Name == nil || *query.Name != "Home" || query.GuildID == nil || *query.GuildID != "guild" {
-		t.Fatalf("query = %#v", query)
+	query, err := resolveQuery(httptest.NewRequest(http.MethodGet, "/v1/households/resolve?id=3&name=Home", nil))
+	if err != nil || query.ID == nil || *query.ID != 3 || query.Name == nil || *query.Name != "Home" {
+		t.Fatalf("query = %#v err = %v", query, err)
 	}
 }
 

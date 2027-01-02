@@ -34,12 +34,8 @@ type BulkResult struct {
 	Failed    []BulkFailed    `json:"failed"`
 }
 
-// IdentitySelector selects exactly one supported external or internal user
-// identity.
+// IdentitySelector selects a user by internal ID or display name.
 type IdentitySelector struct {
-	UserID      *int64  `json:"userId,omitempty"`
-	DiscordID   *string `json:"discordId,omitempty"`
-	TelegramID  *string `json:"telegramId,omitempty"`
-	PhoneNumber *string `json:"phoneNumber,omitempty"`
-	WhatsAppID  *string `json:"whatsappId,omitempty"`
+	UserID *int64  `json:"userId,omitempty"`
+	Name   *string `json:"name,omitempty"`
 }
