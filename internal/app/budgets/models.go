@@ -193,7 +193,6 @@ type ReportLine struct {
 	Line
 	ActualAmount    string
 	RemainingAmount string
-	Bills           []ReportBill
 }
 
 type ReportTotals struct {
@@ -221,7 +220,6 @@ type DetailedReport struct {
 type DetailedReportLine struct {
 	ReportLine
 	Transactions []DetailedTransaction
-	Bills        []DetailedReportBill
 }
 
 type EnsureResult struct {

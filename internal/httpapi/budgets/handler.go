@@ -241,14 +241,10 @@ func report(item appbudgets.Report) api.BudgetReport {
 	}
 	for _, value := range item.Lines {
 		mapped := line(value.Line)
-		bills := make([]api.BudgetReportBill, 0, len(value.Bills))
-		for _, bill := range value.Bills {
-			bills = append(bills, reportBill(bill))
-		}
 		result.Lines = append(result.Lines, api.BudgetReportLine{
 			ID: mapped.ID, BudgetID: mapped.BudgetID, Name: mapped.Name, AllocationAmount: mapped.AllocationAmount,
 			ActualAmount: value.ActualAmount, RemainingAmount: value.RemainingAmount,
-			SortOrder: mapped.SortOrder, Categories: mapped.Categories, Bills: bills,
+			SortOrder: mapped.SortOrder, Categories: mapped.Categories,
 		})
 	}
 	for _, group := range item.BillCategories {

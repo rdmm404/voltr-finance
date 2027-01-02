@@ -106,3 +106,9 @@ func stateLabel(state SemanticState) string {
 }
 func selected(value, selected int64) bool { return value == selected }
 func join(parts ...string) string         { return strings.Join(parts, " ") }
+func currentPage(active bool) string {
+	if active {
+		return "page"
+	}
+	return ""
+}

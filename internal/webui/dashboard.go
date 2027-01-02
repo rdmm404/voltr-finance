@@ -53,17 +53,28 @@ type Services struct {
 	Cash       CashReader // optional
 }
 
+type Tab string
+
+const (
+	TabBudgets Tab = "budgets"
+	TabCash    Tab = "cash"
+)
+
 type RequestState struct {
 	Month       time.Time
 	UserID      int64
 	HouseholdID int64
+	Tab         Tab
 }
 
 func ParseRequestState(values url.Values, config Config, now time.Time) (RequestState, bool, error) {
-	state := RequestState{UserID: config.DefaultUserID, HouseholdID: config.DefaultHouseholdID}
+	state := RequestState{UserID: config.DefaultUserID, HouseholdID: config.DefaultHouseholdID, Tab: TabBudgets}
 	month := values.Get("month")
 	if month == "" {
 		state.Month = time.Date(now.In(time.Local).Year(), now.In(time.Local).Month(), 1, 0, 0, 0, 0, time.Local)
+		if raw := values.Get("tab"); raw == string(TabCash) {
+			state.Tab = TabCash
+		}
 		return state, true, nil
 	}
 	if len(month) != 7 {
@@ -86,6 +97,19 @@ func ParseRequestState(values url.Values, config Config, now time.Time) (Request
 			*target = value
 		}
 	}
+	if raw, exists := values["tab"]; exists {
+		if len(raw) != 1 {
+			return RequestState{}, false, fmt.Errorf("tab must be budgets or cash")
+		}
+		switch raw[0] {
+		case "", string(TabBudgets):
+			state.Tab = TabBudgets
+		case string(TabCash):
+			state.Tab = TabCash
+		default:
+			return RequestState{}, false, fmt.Errorf("tab must be budgets or cash")
+		}
+	}
 	return state, false, nil
 }
 
@@ -94,6 +118,9 @@ func StateURL(state RequestState) string {
 	values.Set("month", state.Month.Format("2006-01"))
 	values.Set("userId", strconv.FormatInt(state.UserID, 10))
 	values.Set("householdId", strconv.FormatInt(state.HouseholdID, 10))
+	if state.Tab == TabCash {
+		values.Set("tab", string(TabCash))
+	}
 	return "/?" + values.Encode()
 }
 
@@ -133,12 +160,18 @@ func (d *Dashboard) Assemble(ctx context.Context, state RequestState) (PageView,
 		return PageView{}, err
 	}
 	previous, next := state, state
-	previous.Month = state.Month.AddDate(0, -1, 0)
-	next.Month = state.Month.AddDate(0, 1, 0)
+	previous.Month, previous.Tab = state.Month.AddDate(0, -1, 0), TabBudgets
+	next.Month, next.Tab = state.Month.AddDate(0, 1, 0), TabBudgets
+	budgetsState, cashState := state, state
+	budgetsState.Tab, cashState.Tab = TabBudgets, TabCash
 	view := PageView{
-		Month: state.Month.Format("January 2006"), MonthValue: state.Month.Format("2006-01"),
+		Month: state.Month.Format("January 2006"), MonthName: state.Month.Format("January"),
+		MonthShort: state.Month.Format("Jan 2006"), MonthValue: state.Month.Format("2006-01"),
 		PreviousURL: StateURL(previous), NextURL: StateURL(next),
-		UserID: state.UserID, HouseholdID: state.HouseholdID,
+		BudgetsURL: StateURL(budgetsState), CashURL: StateURL(cashState),
+		ActiveTab: TabBudgets,
+		UserID:    state.UserID, HouseholdID: state.HouseholdID,
+		PersonalName: user.Name, HouseholdName: household.Name,
 		Users: users, Households: households, Personal: personal, Household: householdReport,
 		AllEmpty: personalMissing && householdMissing,
 	}
@@ -146,6 +179,9 @@ func (d *Dashboard) Assemble(ctx context.Context, state RequestState) (PageView,
 	// A cash position is about now, so other months have none.
 	if d.services.Cash != nil && view.MonthValue == string(appcash.DateOf(d.now()))[:7] {
 		view.Cash = d.cash(ctx, state.UserID, user.Name, households)
+		if view.Cash != nil && view.Cash.Status == CashOK && state.Tab == TabCash {
+			view.ActiveTab = TabCash
+		}
 	}
 	return view, nil
 }

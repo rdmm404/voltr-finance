@@ -2,7 +2,7 @@ package webui
 
 import "fmt"
 
-templ Shell(title string) {
+templ Shell(title string, month *MonthNav) {
 	<!doctype html>
 	<html lang="en-CA">
 		<head>
@@ -23,7 +23,15 @@ templ Shell(title string) {
 						</span>
 						<span>Voltr Finance</span>
 					</a>
-					<span class="private-label">Private dashboard</span>
+					if month != nil {
+						<div class="month-nav" aria-label="Month">
+							<a href={ templ.SafeURL(month.PreviousURL) } aria-label="Previous month">&lt;</a>
+							<span>{ month.Label }</span>
+							<a href={ templ.SafeURL(month.NextURL) } aria-label="Next month">&gt;</a>
+						</div>
+					} else {
+						<span class="private-label">Private dashboard</span>
+					}
 				</nav>
 			</header>
 			<main class="shell page">
@@ -34,9 +42,9 @@ templ Shell(title string) {
 }
 
 templ Card(title string) {
-	<section class="panel p-2">
+	<section class="panel card-empty">
 		if title != "" {
-			<h2 class="mb-1.5">{ title }</h2>
+			<h2 class="card-empty-title">{ title }</h2>
 		}
 		{ children... }
 	</section>
@@ -48,90 +56,136 @@ templ StateText(state SemanticState) {
 	}
 }
 
-templ SummaryProgress(summary SummaryView) {
-	<div class="summary-progress">
-		<div class="summary-progress-label">
-			<span>Budget used</span>
-			<span>
-				@StateText(summary.State)
-				<strong>{ summary.Progress }%</strong>
-			</span>
-		</div>
+templ SummaryProgress(summary SummaryView, heading string) {
+	<div class="progress-wrap">
+		if heading != "" {
+			<div class="progress-top">
+				<span>{ heading }</span>
+				<span>
+					@StateText(summary.State)
+					<strong>{ summary.Progress }%</strong>
+				</span>
+			</div>
+		}
 		<progress value={ summary.Progress } max="100" data-state={ string(summary.State) }>{ summary.Progress }%</progress>
 		if summary.HasBills {
-			<div class="summary-split">
-				<span>Budgets: <strong>{ summary.ManualSpent }</strong> of { summary.ManualAllocation }</span>
-				<span>Recurring bills: <strong>{ summary.BillsActual }</strong> of { summary.BillsExpected }</span>
+			<div class="progress-split">
+				<span>Budgets: <strong>{ summary.ManualSpent }</strong> / { summary.ManualAllocation }</span>
+				if heading != "" {
+					<span>Recurring bills: <strong>{ summary.BillsActual }</strong> / { summary.BillsExpected }</span>
+				} else {
+					<span>Bills: <strong>{ summary.BillsActual }</strong> / { summary.BillsExpected }</span>
+				}
 			</div>
 		}
 	</div>
 }
 
-templ Metric(label, value string, emphasis bool) {
-	<div class={ "metric", templ.KV("metric-emphasis", emphasis) }>
-		<div class="metric-label">{ label }</div>
-		<div class="metric-value">{ value }</div>
-	</div>
-}
-
 templ SummaryMetrics(summary SummaryView) {
-	<div class="metrics-grid" data-state={ string(summary.State) }>
-		@Metric("Total budget", summary.Allocation, false)
-		@Metric("Spent", summary.Spent, false)
-		@Metric("Available", summary.Remaining, true)
+	<div class="metrics-strip" data-state={ string(summary.State) }>
+		<div class="metric-cell">
+			<div class="metric-label">Planned</div>
+			<div class="metric-value">{ summary.Allocation }</div>
+		</div>
+		<div class="metric-cell">
+			<div class="metric-label">Spent</div>
+			<div class="metric-value">{ summary.Spent }</div>
+		</div>
+		<div class="metric-cell metric-avail">
+			<div class="metric-label">Available</div>
+			<div class="metric-value">{ summary.Remaining }</div>
+		</div>
 	</div>
 }
 
 templ TransactionList(items []TransactionView) {
 	if len(items) == 0 {
-		<p class="empty-copy px-0">No transactions mapped here.</p>
+		<p class="label">No transactions logged yet.</p>
 	} else {
-		<ul class="transaction-list">
+		<ul class="tx-list">
 			for _, item := range items {
-				<li>
-					<div class="transaction-main">
-						<p class="transaction-description">{ item.Description }</p>
-						<p class="transaction-meta">{ item.Date } · { item.Category } · { item.AuthorName }</p>
+				<li class="tx-item">
+					<div class="tx-main">
+						<div class="tx-desc">{ item.Description }</div>
+						<div class="tx-meta">{ item.Date } · { item.Category } · { item.AuthorName }</div>
 						if item.Notes != "" {
-							<p class="transaction-notes">{ item.Notes }</p>
+							<div class="tx-note">{ item.Notes }</div>
 						}
 					</div>
-					<div class="transaction-amount">{ item.Amount }</div>
+					<div class="tx-amt">{ item.Amount }</div>
 				</li>
 			}
 		</ul>
 	}
 }
 
-templ BillRow(bill BillView) {
-	<details class="bill-row" data-state={ string(bill.State) }>
+templ BudgetLine(line LineView) {
+	<details class="budget-row" data-state={ string(line.State) }>
 		<summary>
-			<div class="bill-heading">
-				<span class="bill-name">{ bill.Name }</span>
-				<span class="bill-meta">
-					{ bill.Kind } ·
-					<span class={ "bill-status", templ.KV("bill-status-paid", bill.Status == "paid"), templ.KV("bill-status-partly", bill.Status == "partly_paid") }>{ bill.StatusLabel }</span>
-				</span>
+			<div class="row-title">
+				<h3>{ line.Name }</h3>
+				@StateText(line.State)
 			</div>
-			<span class="bill-amount">
-				<strong>{ bill.Actual }</strong>
-				<span class="sub">
-					of
-					if bill.Rough {
-						~
-					}
-					{ bill.Expected }
-				</span>
-			</span>
+			<div class="row-right"><strong>{ line.Actual }</strong> <span class="of">/ { line.Allocation }</span></div>
 			<span class="marker" aria-hidden="true"></span>
+			if line.Categories != "" {
+				<div class="row-sub"><span>{ line.Categories }</span></div>
+			}
+			<div class="row-progress">
+				<progress value={ line.Progress } max="100" data-state={ string(line.State) }>{ line.Progress }%</progress>
+				<span class="row-pct">{ line.Progress }%</span>
+			</div>
 		</summary>
-		<div class="line-detail">
-			<div class="remaining-note">
-				<span>Due { bill.DueLabel } · { bill.Category }</span>
-				<strong>{ bill.Remaining } left</strong>
+		<div class="drawer">
+			<div class="drawer-top">
+				<span>Remaining in { line.Name }</span>
+				<strong>{ line.Remaining }</strong>
+			</div>
+			@TransactionList(line.Transactions)
+		</div>
+	</details>
+}
+
+templ BillGroupRow(group BillGroupView) {
+	if len(group.Bills) == 1 {
+		@singleBillRow(group, group.Bills[0])
+	} else {
+		@multiBillRow(group)
+	}
+}
+
+templ singleBillRow(group BillGroupView, bill BillView) {
+	<details class="budget-row" data-state={ string(bill.State) }>
+		<summary>
+			<div class="row-title"><h3>{ group.Category }</h3></div>
+			<div class="row-right">
+				<strong>{ bill.Actual }</strong>
+				<span class="of">/ { expectedText(bill.Expected, bill.Rough) }</span>
+			</div>
+			<span class="marker" aria-hidden="true"></span>
+			<div class="row-sub">
+				if !bill.HideName {
+					<span>{ bill.Name }</span>
+					<span>·</span>
+				}
+				<span class={ templ.KV("status-paid", bill.Status == "paid"), templ.KV("text-warning", bill.Status == "partly_paid") }>{ bill.StatusLabel }</span>
+			</div>
+			<div class="row-progress">
+				<progress value={ group.Progress } max="100" data-state={ string(group.State) }>{ group.Progress }%</progress>
+				<span class="row-pct">{ group.Progress }%</span>
+			</div>
+		</summary>
+		<div class="drawer">
+			<div class="drawer-top">
+				if bill.Status == "paid" {
+					<span>{ bill.Name } · { bill.StatusLabel }</span>
+				} else {
+					<span>{ bill.Name } · Due { bill.DueLabel }</span>
+				}
+				<strong>{ expectedText(bill.Remaining, bill.Rough) } left</strong>
 			</div>
 			if len(bill.Transactions) == 0 {
-				<p class="empty-copy px-0">No payment logged yet.</p>
+				<p class="label">No payment logged yet.</p>
 			} else {
 				@TransactionList(bill.Transactions)
 			}
@@ -139,155 +193,205 @@ templ BillRow(bill BillView) {
 	</details>
 }
 
-templ BudgetLine(line LineView) {
-	<div class="budget-line-group">
-		<details class="budget-line" data-state={ string(line.State) }>
-			<summary>
-				<div class="line-heading">
-					<h3>{ line.Name }</h3>
-					@StateText(line.State)
-				</div>
-				<span class="line-amount"><strong>{ line.Actual }</strong> <span class="sub">of { line.Allocation }</span></span>
-				<span class="line-pct">{ line.Progress }%</span>
-				<span class="marker" aria-hidden="true"></span>
-				if line.Categories != "" {
-					<p class="line-categories">{ line.Categories }</p>
+templ multiBillRow(group BillGroupView) {
+	<details class="budget-row" data-state={ string(group.State) }>
+		<summary>
+			<div class="row-title"><h3>{ group.Category }</h3></div>
+			<div class="row-right"><strong>{ group.Actual }</strong> <span class="of">/ { group.Expected }</span></div>
+			<span class="marker" aria-hidden="true"></span>
+			<div class="row-sub">
+				<span>{ countLabel(len(group.Bills), "bill", "bills") }</span>
+				if group.PaidCount > 0 {
+					<span>·</span>
+					<span class="status-paid">{ fmt.Sprintf("%d paid", group.PaidCount) }</span>
 				}
-				<progress value={ line.Progress } max="100" data-state={ string(line.State) }>{ line.Progress }%</progress>
-			</summary>
-			<div class="line-detail">
-				<div class="remaining-note"><span>Remaining in this line</span><strong>{ line.Remaining }</strong></div>
-				@TransactionList(line.Transactions)
-			</div>
-		</details>
-		if len(line.Bills) > 0 {
-			<div class="attached-bills" aria-label={ "Recurring bills under " + line.Name }>
-				for _, bill := range line.Bills {
-					@BillRow(bill)
+				if group.PartlyCount > 0 {
+					<span>·</span>
+					<span class="text-warning">{ fmt.Sprintf("%d partly paid", group.PartlyCount) }</span>
+				}
+				if group.NextDueLabel != "" {
+					<span>·</span>
+					<span>next { group.NextDueLabel }</span>
 				}
 			</div>
-		}
-	</div>
-}
-
-templ BillCategoryGroup(group BillGroupView) {
-	<div class="bill-category-group" data-state={ string(group.State) }>
-		<div class="bill-category-head">
-			<div class="line-heading">
-				<h3>{ group.Category }</h3>
-				<span class="bill-tag">Recurring</span>
+			<div class="row-progress">
+				<progress value={ group.Progress } max="100" data-state={ string(group.State) }>{ group.Progress }%</progress>
+				<span class="row-pct">{ group.Progress }%</span>
 			</div>
-			<span class="line-amount"><strong>{ group.Actual }</strong> <span class="sub">of { group.Expected }</span></span>
-			<span class="line-pct">{ group.Progress }%</span>
-			<progress value={ group.Progress } max="100" data-state={ string(group.State) }>{ group.Progress }%</progress>
+		</summary>
+		<div class="drawer">
+			<div class="inner-bills">
+				for _, bill := range group.Bills {
+					<div class="inner-bill">
+						<div class="inner-bill-main">
+							<div class="inner-bill-name">{ bill.Name }</div>
+							<div class="inner-bill-meta">
+								<span class={ templ.KV("status-paid", bill.Status == "paid"), templ.KV("text-warning", bill.Status == "partly_paid") }>{ bill.StatusLabel }</span>
+								if bill.Status != "paid" && bill.Kind != "" {
+									<span> · { bill.Kind }</span>
+								}
+							</div>
+							if len(bill.Transactions) > 0 {
+								<ul class="inner-bill-txs">
+									for _, tx := range bill.Transactions {
+										<li>
+											<span>{ tx.Description } <span class="subtle">· { tx.Date }</span></span>
+											<span class="tx-amt">{ tx.Amount }</span>
+										</li>
+									}
+								</ul>
+							}
+						</div>
+						<div class={ "inner-bill-amt", templ.KV("text-problem", bill.State == StateDanger) }>
+							<strong>{ bill.Actual }</strong>
+							<span class="muted">/ { expectedText(bill.Expected, bill.Rough) }</span>
+						</div>
+					</div>
+				}
+			</div>
 		</div>
-		<div class="attached-bills" aria-label={ "Recurring bills in " + group.Category }>
-			for _, bill := range group.Bills {
-				@BillRow(bill)
-			}
-		</div>
-	</div>
+	</details>
 }
 
 templ ScopeReport(scope ScopeView) {
 	if scope.Empty {
 		<section class="panel scope-panel">
-			<header class="scope-head"><h2>{ scope.OwnerName }</h2><span class="label">{ scope.Label } budget</span></header>
+			<header class="scope-head">
+				<h2>{ scope.OwnerName }</h2>
+				<span class="label">{ scope.Label }</span>
+			</header>
 			<p class="empty-copy">No budget exists for this scope and month.</p>
 		</section>
 	} else {
 		<section class="panel scope-panel">
-			<header class="scope-head"><h2>{ scope.OwnerName }</h2><span class="label">{ scope.Label } budget</span></header>
+			<header class="scope-head">
+				<h2>{ scope.OwnerName }</h2>
+				<span class="label">{ scope.Label }</span>
+			</header>
 			@SummaryMetrics(scope.Summary)
-			@SummaryProgress(scope.Summary)
-			<div class="line-list">
-				for _, line := range scope.Lines {
-					@BudgetLine(line)
-				}
-				for _, group := range scope.BillGroups {
-					@BillCategoryGroup(group)
-				}
-				if len(scope.Unmapped) > 0 {
-					<details class="unmapped-line">
+			@SummaryProgress(scope.Summary, "")
+			if len(scope.Lines) > 0 {
+				<div class="subhead">
+					<span>Budgets</span>
+					<strong>{ scope.LinesSpent } / { scope.LinesAllocation }</strong>
+				</div>
+				<div class="row-list">
+					for _, line := range scope.Lines {
+						@BudgetLine(line)
+					}
+				</div>
+			}
+			if len(scope.BillGroups) > 0 {
+				<div class="subhead">
+					<span>Recurring bills</span>
+					<strong>{ scope.BillsSpent } / { scope.BillsExpected }</strong>
+				</div>
+				<div class="row-list">
+					for _, group := range scope.BillGroups {
+						@BillGroupRow(group)
+					}
+				</div>
+			}
+			if len(scope.Unmapped) > 0 {
+				<div class="row-list unmapped-wrap">
+					<details class="budget-row">
 						<summary>
-							<strong class="unmapped-heading">Unmapped spending</strong>
-							<span class="unmapped-amount">{ scope.Summary.Unmapped }</span>
+							<div class="row-title"><h3>Unmapped spending</h3></div>
+							<div class="row-right"><strong>{ scope.Summary.Unmapped }</strong></div>
 							<span class="marker" aria-hidden="true"></span>
 						</summary>
-						<div class="line-detail">
+						<div class="drawer">
 							@TransactionList(scope.Unmapped)
 						</div>
 					</details>
-				}
-				if len(scope.Lines) == 0 && len(scope.BillGroups) == 0 && len(scope.Unmapped) == 0 {
-					<p class="empty-copy">No budget lines or transactions yet.</p>
-				}
-			</div>
+				</div>
+			}
+			if len(scope.Lines) == 0 && len(scope.BillGroups) == 0 && len(scope.Unmapped) == 0 {
+				<p class="empty-copy">No budget lines or transactions yet.</p>
+			}
 		</section>
 	}
 }
 
 templ DashboardPage(view PageView) {
-	@Shell("Monthly dashboard") {
-		<section class="page-heading">
-			<div>
-				<h1>{ view.Month }</h1>
-				<p>See where your money went and what is still available.</p>
-			</div>
-			<nav aria-label="Month" class="month-nav">
-				<a href={ templ.SafeURL(view.PreviousURL) } aria-label="Previous month">&lt;</a>
-				<span>{ view.MonthValue }</span>
-				<a href={ templ.SafeURL(view.NextURL) } aria-label="Next month">&gt;</a>
-			</nav>
-		</section>
+	@Shell(view.Month, &MonthNav{Label: view.MonthShort, PreviousURL: view.PreviousURL, NextURL: view.NextURL}) {
 		if view.Cash != nil {
-			@CashPanel(view.Cash)
+			@CashHero(view.Cash)
 		}
-		<details class="panel filter-panel">
-			<summary><span><strong>Report owners</strong><small>Personal and household views</small></span><span class="marker" aria-hidden="true"></span></summary>
-			<form method="get" action="/" class="owner-form">
-				<input type="hidden" name="month" value={ view.MonthValue }/>
-				<label>
-					Personal owner
-					<select name="userId">
-						for _, user := range view.Users {
-							<option value={ fmt.Sprint(user.ID) } selected?={ selected(user.ID, view.UserID) }>{ user.Name }</option>
+		if view.Cash != nil && view.Cash.Status == CashOK {
+			<nav class="tabs-bar" aria-label="Dashboard sections">
+				<div class="tabs">
+					<a class={ "tab-link", templ.KV("active", view.ActiveTab == TabBudgets) } href={ templ.SafeURL(view.BudgetsURL) } aria-current={ currentPage(view.ActiveTab == TabBudgets) }>
+						Budgets
+						if !view.AllEmpty {
+							<span class="tab-pill">{ view.Combined.Progress }%</span>
 						}
-					</select>
-				</label>
-				<label>
-					Household owner
-					<select name="householdId">
-						for _, household := range view.Households {
-							<option value={ fmt.Sprint(household.ID) } selected?={ selected(household.ID, view.HouseholdID) }>{ household.Name }</option>
-						}
-					</select>
-				</label>
-				<button class="btn" type="submit">Update dashboard</button>
-			</form>
-		</details>
-		if view.AllEmpty {
-			@Card("No budgets this month") {
-				<p class="sub">Neither selected scope has a budget. Navigate to another month or choose different owners.</p>
-			}
+					</a>
+					<a class={ "tab-link", templ.KV("active", view.ActiveTab == TabCash) } href={ templ.SafeURL(view.CashURL) } aria-current={ currentPage(view.ActiveTab == TabCash) }>
+						Cash &amp; Forecast
+						<span class="tab-pill">{ fmt.Sprintf("%d upcoming", len(view.Cash.Upcoming)) }</span>
+					</a>
+				</div>
+			</nav>
+		}
+		if view.ActiveTab == TabCash && view.Cash != nil && view.Cash.Status == CashOK {
+			@CashForecastTab(view.Cash)
 		} else {
-			<section class="panel" aria-label="Combined monthly summary">
-				@SummaryMetrics(view.Combined)
-				@SummaryProgress(view.Combined)
-			</section>
+			@BudgetsTab(view)
 		}
-		<div class="scope-grid">
-			@ScopeReport(view.Personal)
-			@ScopeReport(view.Household)
-		</div>
-		<footer class="dashboard-footer"><span>All values in Canadian dollars</span><span>Voltr Finance · { view.MonthValue }</span></footer>
+		<footer class="footer">
+			<span>CAD · Voltr Finance · { view.MonthValue }</span>
+			<details class="footer-owners-details">
+				<summary>{ fmt.Sprintf("Owners: %s + %s", view.PersonalName, view.HouseholdName) }</summary>
+				<form method="get" action="/" class="footer-owners">
+					<input type="hidden" name="month" value={ view.MonthValue }/>
+					if view.ActiveTab == TabCash {
+						<input type="hidden" name="tab" value="cash"/>
+					}
+					<label>
+						Personal
+						<select name="userId">
+							for _, user := range view.Users {
+								<option value={ fmt.Sprint(user.ID) } selected?={ selected(user.ID, view.UserID) }>{ user.Name }</option>
+							}
+						</select>
+					</label>
+					<label>
+						Household
+						<select name="householdId">
+							for _, household := range view.Households {
+								<option value={ fmt.Sprint(household.ID) } selected?={ selected(household.ID, view.HouseholdID) }>{ household.Name }</option>
+							}
+						</select>
+					</label>
+					<button class="btn" type="submit">Update</button>
+				</form>
+			</details>
+		</footer>
 	}
 }
 
+templ BudgetsTab(view PageView) {
+	if view.AllEmpty {
+		@Card("No budgets this month") {
+			<p class="muted">Neither selected scope has a budget. Navigate to another month or choose different owners.</p>
+		}
+	} else {
+		<section class="panel" aria-label="Combined monthly summary">
+			@SummaryMetrics(view.Combined)
+			@SummaryProgress(view.Combined, fmt.Sprintf("Combined %s progress", view.MonthName))
+		</section>
+	}
+	<div class="scope-grid">
+		@ScopeReport(view.Personal)
+		@ScopeReport(view.Household)
+	</div>
+}
+
 templ StatusPage(status int, title, message string) {
-	@Shell(title) {
+	@Shell(title, nil) {
 		@Card(fmt.Sprintf("%d · %s", status, title)) {
-			<p class="sub">{ message }</p>
+			<p class="muted">{ message }</p>
 			<a class="link mt-1.5 inline-block" href="/">Return to dashboard</a>
 		}
 	}

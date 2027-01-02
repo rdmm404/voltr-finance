@@ -20,14 +20,22 @@ const (
 )
 
 type PageView struct {
-	Month, MonthValue, PreviousURL, NextURL string
-	UserID, HouseholdID                     int64
-	Users                                   []appusers.User
-	Households                              []apphouseholds.Household
-	Combined                                SummaryView
-	Personal, Household                     ScopeView
-	AllEmpty                                bool
-	Cash                                    *CashView // nil leaves the panel out
+	Month, MonthName, MonthShort, MonthValue string
+	PreviousURL, NextURL                     string
+	BudgetsURL, CashURL                      string
+	ActiveTab                                Tab
+	UserID, HouseholdID                      int64
+	PersonalName, HouseholdName              string
+	Users                                    []appusers.User
+	Households                               []apphouseholds.Household
+	Combined                                 SummaryView
+	Personal, Household                      ScopeView
+	AllEmpty                                 bool
+	Cash                                     *CashView // nil leaves the panel out
+}
+
+type MonthNav struct {
+	Label, PreviousURL, NextURL string
 }
 
 type SummaryView struct {
@@ -40,12 +48,14 @@ type SummaryView struct {
 }
 
 type ScopeView struct {
-	Label, OwnerName string
-	Empty            bool
-	Summary          SummaryView
-	Lines            []LineView
-	BillGroups       []BillGroupView
-	Unmapped         []TransactionView
+	Label, OwnerName             string
+	Empty                        bool
+	Summary                      SummaryView
+	LinesSpent, LinesAllocation  string
+	BillsSpent, BillsExpected    string
+	Lines                        []LineView
+	BillGroups                   []BillGroupView
+	Unmapped                     []TransactionView
 }
 
 type LineView struct {
@@ -53,12 +63,14 @@ type LineView struct {
 	State                                         SemanticState
 	Categories                                    string
 	Transactions                                  []TransactionView
-	Bills                                         []BillView
 }
 
 type BillGroupView struct {
 	Category, Expected, Actual, Remaining, Progress string
 	State                                           SemanticState
+	Summary                                         string // multi-bill summary parts or empty for single-bill
+	PaidCount, PartlyCount                          int
+	NextDueLabel                                    string
 	Bills                                           []BillView
 }
 
@@ -67,6 +79,7 @@ type BillView struct {
 	Status, StatusLabel                                         string
 	State                                                       SemanticState
 	Rough                                                       bool
+	HideName                                                    bool // true when bill name matches category name
 	Transactions                                                []TransactionView
 }
 
@@ -98,11 +111,15 @@ func mapScope(report appbudgets.DetailedReport, label, ownerName string) (ScopeV
 	}
 
 	view := ScopeView{
-		Label:      label,
-		OwnerName:  ownerName,
-		Lines:      make([]LineView, 0, len(report.Lines)),
-		BillGroups: make([]BillGroupView, 0, len(report.BillCategories)),
-		Unmapped:   mapTransactions(report.UnmappedTransactions),
+		Label:           label,
+		OwnerName:       ownerName,
+		LinesSpent:      formatCAD(mapped),
+		LinesAllocation: formatCAD(allocation),
+		BillsSpent:      formatCAD(billsActual),
+		BillsExpected:   formatCAD(billsExpected),
+		Lines:           make([]LineView, 0, len(report.Lines)),
+		BillGroups:      make([]BillGroupView, 0, len(report.BillCategories)),
+		Unmapped:        mapTransactions(report.UnmappedTransactions),
 	}
 
 	hasBills := len(report.BillCategories) > 0 || billsExpected != 0 || billsActual != 0
@@ -121,18 +138,14 @@ func mapScope(report appbudgets.DetailedReport, label, ownerName string) (ScopeV
 		for _, category := range line.Categories {
 			categories = append(categories, category.Name)
 		}
-		bills, err := mapBills(line.Bills)
-		if err != nil {
-			return ScopeView{}, err
-		}
-		if len(bills) > 0 {
-			hasBills = true
+		catText := strings.Join(categories, ", ")
+		if strings.EqualFold(strings.TrimSpace(catText), strings.TrimSpace(line.Name)) {
+			catText = ""
 		}
 		view.Lines = append(view.Lines, LineView{
 			Name: line.Name, Allocation: formatCAD(lineAllocation), Actual: formatCAD(actual), Remaining: formatCAD(remaining),
 			Progress: strconv.FormatInt(percentage, 10), State: varianceState(remaining, actual, lineAllocation),
-			Categories: strings.Join(categories, ", "), Transactions: mapTransactions(line.Transactions),
-			Bills: bills,
+			Categories: catText, Transactions: mapTransactions(line.Transactions),
 		})
 	}
 
@@ -145,23 +158,30 @@ func mapScope(report appbudgets.DetailedReport, label, ownerName string) (ScopeV
 		if err != nil {
 			return ScopeView{}, err
 		}
-		bills, err := mapBills(group.Bills)
-		if err != nil {
-			return ScopeView{}, err
-		}
 		name := "Uncategorized"
 		if group.Category != nil && strings.TrimSpace(group.Category.Name) != "" {
 			name = group.Category.Name
 		}
+		bills, paidCount, partlyCount, nextDueLabel, err := mapBills(group.Bills, name)
+		if err != nil {
+			return ScopeView{}, err
+		}
 		remaining := expected - actual
+		groupState := billState(remaining, "")
+		if groupState == StateNormal && partlyCount > 0 {
+			groupState = StateWarning
+		}
 		view.BillGroups = append(view.BillGroups, BillGroupView{
-			Category:  name,
-			Expected:  formatCAD(expected),
-			Actual:    formatCAD(actual),
-			Remaining: formatCAD(remaining),
-			Progress:  strconv.FormatInt(progressPercent(actual, expected), 10),
-			State:     billState(remaining, ""),
-			Bills:     bills,
+			Category:     name,
+			Expected:     formatCAD(expected),
+			Actual:       formatCAD(actual),
+			Remaining:    formatCAD(remaining),
+			Progress:     strconv.FormatInt(progressPercent(actual, expected), 10),
+			State:        groupState,
+			PaidCount:    paidCount,
+			PartlyCount:  partlyCount,
+			NextDueLabel: nextDueLabel,
+			Bills:        bills,
 		})
 	}
 
@@ -173,16 +193,19 @@ func mapScope(report appbudgets.DetailedReport, label, ownerName string) (ScopeV
 	return view, nil
 }
 
-func mapBills(items []appbudgets.DetailedReportBill) ([]BillView, error) {
+func mapBills(items []appbudgets.DetailedReportBill, groupCategory string) ([]BillView, int, int, string, error) {
 	result := make([]BillView, 0, len(items))
+	var paidCount, partlyCount int
+	var nextDue time.Time
+	hasNextDue := false
 	for _, item := range items {
 		expected, err := moneyCents(item.ExpectedAmount)
 		if err != nil {
-			return nil, err
+			return nil, 0, 0, "", err
 		}
 		actual, err := moneyCents(item.ActualAmount)
 		if err != nil {
-			return nil, err
+			return nil, 0, 0, "", err
 		}
 		remaining := expected - actual
 		category := "Uncategorized"
@@ -193,13 +216,20 @@ func mapBills(items []appbudgets.DetailedReportBill) ([]BillView, error) {
 		statusLabel := "Due " + dueLabel
 		switch item.Status {
 		case "paid":
+			paidCount++
 			if item.PaidOn != nil {
 				statusLabel = "Paid " + item.PaidOn.Format("Jan 2")
 			} else {
 				statusLabel = "Paid"
 			}
 		case "partly_paid":
+			partlyCount++
 			statusLabel = "Partly paid"
+		default:
+			if !hasNextDue || item.Date.Before(nextDue) {
+				nextDue = item.Date
+				hasNextDue = true
+			}
 		}
 		result = append(result, BillView{
 			Name:         item.Name,
@@ -213,10 +243,15 @@ func mapBills(items []appbudgets.DetailedReportBill) ([]BillView, error) {
 			StatusLabel:  statusLabel,
 			State:        billState(remaining, item.Status),
 			Rough:        item.Rough,
+			HideName:     strings.EqualFold(strings.TrimSpace(item.Name), strings.TrimSpace(groupCategory)),
 			Transactions: mapTransactions(item.Transactions),
 		})
 	}
-	return result, nil
+	nextDueLabel := ""
+	if hasNextDue {
+		nextDueLabel = nextDue.Format("Jan 2")
+	}
+	return result, paidCount, partlyCount, nextDueLabel, nil
 }
 
 func billState(remaining int64, status string) SemanticState {
@@ -367,6 +402,13 @@ func formatCAD(cents int64) string {
 		whole = whole[:i] + "," + whole[i:]
 	}
 	return fmt.Sprintf("%s$%s.%02d", sign, whole, cents%100)
+}
+
+func expectedText(amount string, rough bool) string {
+	if rough {
+		return "~" + amount
+	}
+	return amount
 }
 
 var _ = time.Local

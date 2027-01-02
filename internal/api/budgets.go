@@ -93,8 +93,8 @@ type BudgetReportBill struct {
 	TransactionIDs  []int64      `json:"transactionIds,omitempty"`
 }
 
-// BudgetReportBillCategory groups recurring bills whose category is not mapped
-// to any manual budget line. Category is null for uncategorized bills.
+// BudgetReportBillCategory groups all recurring bills budgeted in this month
+// by category. Category is null for uncategorized bills.
 type BudgetReportBillCategory struct {
 	Category        *CategoryRef       `json:"category,omitempty"`
 	ExpectedAmount  string             `json:"expectedAmount"`
@@ -104,15 +104,14 @@ type BudgetReportBillCategory struct {
 }
 
 type BudgetReportLine struct {
-	ID               int64              `json:"id"`
-	BudgetID         int64              `json:"budgetId"`
-	Name             string             `json:"name"`
-	AllocationAmount string             `json:"allocationAmount"`
-	ActualAmount     string             `json:"actualAmount"`
-	RemainingAmount  string             `json:"remainingAmount"`
-	SortOrder        int32              `json:"sortOrder"`
-	Categories       []CategoryRef      `json:"categories"`
-	Bills            []BudgetReportBill `json:"bills"`
+	ID               int64         `json:"id"`
+	BudgetID         int64         `json:"budgetId"`
+	Name             string        `json:"name"`
+	AllocationAmount string        `json:"allocationAmount"`
+	ActualAmount     string        `json:"actualAmount"`
+	RemainingAmount  string        `json:"remainingAmount"`
+	SortOrder        int32         `json:"sortOrder"`
+	Categories       []CategoryRef `json:"categories"`
 }
 
 type BudgetUnmappedTransaction struct {

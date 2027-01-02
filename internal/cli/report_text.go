@@ -37,9 +37,6 @@ func RenderBudgetReport(w io.Writer, report api.BudgetReport) error {
 		out.WriteString("\nBudget lines:\n")
 		for _, line := range report.Lines {
 			fmt.Fprintf(&out, "- %s: %s of %s (%s left)\n", line.Name, line.ActualAmount, line.AllocationAmount, line.RemainingAmount)
-			for _, bill := range line.Bills {
-				writeReportBill(&out, bill)
-			}
 		}
 	}
 

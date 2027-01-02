@@ -120,7 +120,6 @@ func (s *Service) Report(ctx context.Context, budgetID int64) (Report, error) {
 	}
 
 	lines := make([]ReportLine, 0, len(snapshot.Lines))
-	lineByCategory := make(map[int64]int)
 	totalAllocation, totalActual := int64(0), int64(0)
 	for _, row := range snapshot.Lines {
 		allocation, err := cents(row.AllocationAmount)
@@ -134,15 +133,10 @@ func (s *Service) Report(ctx context.Context, budgetID int64) (Report, error) {
 		totalAllocation += allocation
 		totalActual += actual
 		row.Line.Categories = nonNilCategories(row.Line.Categories)
-		idx := len(lines)
-		for _, category := range row.Line.Categories {
-			lineByCategory[category.ID] = idx
-		}
 		lines = append(lines, ReportLine{
 			Line:            row.Line,
 			ActualAmount:    formatCents(actual),
 			RemainingAmount: formatCents(allocation - actual),
-			Bills:           []ReportBill{},
 		})
 	}
 
@@ -161,12 +155,6 @@ func (s *Service) Report(ctx context.Context, budgetID int64) (Report, error) {
 		}
 		billsExpected += expected
 		billsActual += actual
-		if bill.Category != nil {
-			if lineIdx, ok := lineByCategory[bill.Category.ID]; ok {
-				lines[lineIdx].Bills = append(lines[lineIdx].Bills, bill)
-				continue
-			}
-		}
 		key := int64(0)
 		if bill.Category != nil {
 			key = bill.Category.ID
@@ -229,7 +217,6 @@ func (s *Service) DetailedMonthlyReport(ctx context.Context, input MonthlyInput)
 	}
 
 	lines := make([]DetailedReportLine, 0, len(snapshot.Lines))
-	lineByCategory := make(map[int64]int)
 	totalAllocation, totalActual := int64(0), int64(0)
 	for _, row := range snapshot.Lines {
 		allocation, err := cents(row.AllocationAmount)
@@ -247,14 +234,9 @@ func (s *Service) DetailedMonthlyReport(ctx context.Context, input MonthlyInput)
 		totalAllocation += allocation
 		totalActual += actual
 		row.Line.Categories = nonNilCategories(row.Line.Categories)
-		idx := len(lines)
-		for _, category := range row.Line.Categories {
-			lineByCategory[category.ID] = idx
-		}
 		lines = append(lines, DetailedReportLine{
-			ReportLine:   ReportLine{Line: row.Line, ActualAmount: formatCents(actual), RemainingAmount: formatCents(allocation - actual), Bills: []ReportBill{}},
+			ReportLine:   ReportLine{Line: row.Line, ActualAmount: formatCents(actual), RemainingAmount: formatCents(allocation - actual)},
 			Transactions: transactions,
-			Bills:        []DetailedReportBill{},
 		})
 	}
 
@@ -278,13 +260,6 @@ func (s *Service) DetailedMonthlyReport(ctx context.Context, input MonthlyInput)
 		detailedBill := DetailedReportBill{ReportBill: bill, Transactions: transactions}
 		billsExpected += expected
 		billsActual += actual
-		if bill.Category != nil {
-			if lineIdx, ok := lineByCategory[bill.Category.ID]; ok {
-				lines[lineIdx].ReportLine.Bills = append(lines[lineIdx].ReportLine.Bills, bill)
-				lines[lineIdx].Bills = append(lines[lineIdx].Bills, detailedBill)
-				continue
-			}
-		}
 		key := int64(0)
 		if bill.Category != nil {
 			key = bill.Category.ID
