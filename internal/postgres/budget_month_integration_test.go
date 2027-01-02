@@ -83,8 +83,8 @@ func TestReportsCountTheBudgetMonth(t *testing.T) {
 	spend := func(amount float64, on string, household *int64, category int64, description string) int64 {
 		at, err := time.Parse(time.RFC3339, on+"T18:00:00Z")
 		ok(err)
-		return create("transaction", `INSERT INTO transaction(amount,author_id,household_id,category_id,transaction_date,description,transaction_id)
-			VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, amount, partner, household, category, at, description, description+on+suffix)
+		return create("transaction", `INSERT INTO transaction(amount,author_id,household_id,category_id,transaction_date,description)
+			VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, amount, partner, household, category, at, description)
 	}
 	setMonth := func(id int64, value patch.Field[string]) apptransactions.Transaction {
 		t.Helper()

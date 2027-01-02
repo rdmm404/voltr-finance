@@ -164,8 +164,8 @@ func TestAPocketClosesWhenItsCostIsDone(t *testing.T) {
 	states, err := b.Accounts(b.ctx, b.user)
 	b.ok(err)
 	chequing := states[slices.IndexFunc(states, func(a appcash.AccountState) bool { return a.Kind == appcash.Chequing })].ID
-	payment := b.insert(`INSERT INTO transaction(amount,author_id,account_id,transaction_date,created_at,transaction_id) VALUES(350,$1,$2,$3,$3,$4) RETURNING id`,
-		b.user, chequing, b.now, fmt.Sprintf("bike-%d", time.Now().UnixNano()))
+	payment := b.insert(`INSERT INTO transaction(amount,author_id,account_id,transaction_date,created_at) VALUES(350,$1,$2,$3,$3) RETURNING id`,
+		b.user, chequing, b.now)
 	b.ok(b.LinkTransactions(b.ctx, b.user, appcash.Ref{Name: "bike"}, "2027-03-20", appcash.Link{TransactionIDs: []int64{payment}}))
 	b.holds("Chequing 2650", "Chequing/Bike 50", "HISA 1000") // 50 more is to come
 	b.ok(b.LinkTransactions(b.ctx, b.user, appcash.Ref{Name: "bike"}, "2027-03-20", appcash.Link{Close: true}))
@@ -187,8 +187,8 @@ func TestASavingsPocketStaysOpenWhileItOwesChequing(t *testing.T) {
 	b.ok(err)
 	chequing := states[slices.IndexFunc(states, func(a appcash.AccountState) bool { return a.Kind == appcash.Chequing })].ID
 	b.now = time.Date(2027, 1, 5, 17, 0, 0, 0, time.UTC)
-	payment := b.insert(`INSERT INTO transaction(amount,author_id,account_id,transaction_date,created_at,transaction_id) VALUES(400,$1,$2,$3,$3,$4) RETURNING id`,
-		b.user, chequing, b.now, fmt.Sprintf("owes-%d", time.Now().UnixNano()))
+	payment := b.insert(`INSERT INTO transaction(amount,author_id,account_id,transaction_date,created_at) VALUES(400,$1,$2,$3,$3) RETURNING id`,
+		b.user, chequing, b.now)
 	b.ok(b.LinkTransactions(b.ctx, b.user, appcash.Ref{Name: "bike"}, "2027-03-20", appcash.Link{TransactionIDs: []int64{payment}}))
 	b.holds("Chequing 600", "HISA 1000", "HISA/Bike 300")
 
@@ -220,8 +220,8 @@ func TestASavingsPocketClosesWhenNothingCameBackForMonths(t *testing.T) {
 	states, err := b.Accounts(b.ctx, b.user)
 	b.ok(err)
 	chequing := states[slices.IndexFunc(states, func(a appcash.AccountState) bool { return a.Kind == appcash.Chequing })].ID
-	payment := b.insert(`INSERT INTO transaction(amount,author_id,account_id,transaction_date,created_at,transaction_id) VALUES(400,$1,$2,$3,$3,$4) RETURNING id`,
-		b.user, chequing, b.now, fmt.Sprintf("left-%d", time.Now().UnixNano()))
+	payment := b.insert(`INSERT INTO transaction(amount,author_id,account_id,transaction_date,created_at) VALUES(400,$1,$2,$3,$3) RETURNING id`,
+		b.user, chequing, b.now)
 	b.ok(b.LinkTransactions(b.ctx, b.user, appcash.Ref{Name: "bike"}, "2027-03-20", appcash.Link{TransactionIDs: []int64{payment}}))
 	b.paid("2027-02-05")
 	b.holds("Chequing 1600", "HISA 1000", "HISA/Bike 300")

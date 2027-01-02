@@ -49,6 +49,18 @@ func Noon(d Date) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 12, 0, 0, 0, toronto)
 }
 
+// StartOfDay is 00:00:00 on d in Toronto.
+func StartOfDay(d Date) time.Time {
+	t := d.Time()
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, toronto)
+}
+
+// EndOfDay is the last microsecond of d in Toronto (23:59:59.999999, matching
+// PostgreSQL timestamptz precision).
+func EndOfDay(d Date) time.Time {
+	return StartOfDay(d.AddDays(1)).Add(-time.Microsecond)
+}
+
 // dayOnly reports an instant that says which day and no more: noon, as this code
 // stores a day, or midnight, as transactions are often logged, both Toronto.
 func dayOnly(t time.Time) bool {

@@ -24,7 +24,7 @@ func RenderTransactionCompact(w io.Writer, tx api.Transaction) error {
 		return err
 	}
 	lines := []struct{ label, value string }{
-		{"Amount", fmt.Sprintf("%.2f", tx.Amount)},
+		{"Amount", tx.Amount},
 		{"Date", tx.TransactionDate.Format("2006-01-02 15:04")},
 		{"Author", tx.AuthorName},
 		{"Household", stringValue(tx.HouseholdName)},
@@ -69,7 +69,7 @@ func RenderTransactionsCSV(w io.Writer, txs []api.Transaction) error {
 	for _, tx := range txs {
 		if err := writer.Write([]string{
 			strconv.FormatInt(tx.ID, 10),
-			fmt.Sprintf("%.2f", tx.Amount),
+			tx.Amount,
 			formatTime(&tx.TransactionDate),
 			strconv.FormatInt(tx.AuthorID, 10),
 			tx.AuthorName,

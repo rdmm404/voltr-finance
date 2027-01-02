@@ -5,9 +5,7 @@ go 1.25.0
 require (
 	github.com/a-h/templ v0.3.977
 	github.com/alecthomas/kong v1.15.0
-	github.com/cespare/xxhash v1.1.0
 	github.com/jackc/pgx/v5 v5.9.0
-	github.com/jxskiss/base62 v1.1.0
 )
 
 require (

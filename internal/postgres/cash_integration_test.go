@@ -98,8 +98,8 @@ func TestCashAdapterEndToEnd(t *testing.T) {
 	december := budgetFor("2026-12-01", "2026-12-31")
 
 	spend := func(amount float64, when string) int64 {
-		return insert(`INSERT INTO transaction(amount,author_id,household_id,category_id,transaction_date,created_at,transaction_id)
-			VALUES($1,$2,$3,$4,$5,$5,$6) RETURNING id`, amount, userID, householdID, category, at(when), "cash-"+suffix+when)
+		return insert(`INSERT INTO transaction(amount,author_id,household_id,category_id,transaction_date,created_at)
+			VALUES($1,$2,$3,$4,$5,$5) RETURNING id`, amount, userID, householdID, category, at(when))
 	}
 	onAccount := func(id, account int64) int64 {
 		exec(`UPDATE transaction SET account_id=$2 WHERE id=$1`, id, account)

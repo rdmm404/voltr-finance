@@ -334,10 +334,14 @@ func mapDetailedReportBills(ctx context.Context, q *sqlc.Queries, items []cash.M
 			return nil, mapBudgetError(err)
 		}
 		for _, row := range rows {
+			amount, err := numericString(row.Transaction.Amount)
+			if err != nil {
+				return nil, apperrors.Internal(err)
+			}
 			tx := appbudgets.DetailedTransaction{
 				ID:              row.Transaction.ID,
 				TransactionDate: row.Transaction.TransactionDate.Time,
-				Amount:          formatCents(postgres.RoundCents(row.Transaction.Amount)),
+				Amount:          amount,
 				Description:     row.Transaction.Description,
 				Notes:           row.Transaction.Notes,
 				Author:          appbudgets.Author{ID: row.AuthorID, Name: row.AuthorName},

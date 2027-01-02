@@ -63,10 +63,10 @@ func TestConcurrentCashMarksAreBothKept(t *testing.T) {
 	cost, err := service.AddPlannedCost(ctx, userID, appcash.PlannedCostInput{Name: "Cost", AmountCents: 5_000, FirstDueOn: today.AddDays(-20), Every: &monthly})
 	ok(err)
 	var payments []int64
-	for i := range 3 {
+	for range 3 {
 		var id int64
-		ok(pool.QueryRow(ctx, `INSERT INTO transaction(amount,author_id,transaction_date,transaction_id) VALUES(20,$1,$2,$3) RETURNING id`,
-			userID, appcash.Noon(today.AddDays(-20)), fmt.Sprintf("concurrent-%d-%d", userID, i)).Scan(&id))
+		ok(pool.QueryRow(ctx, `INSERT INTO transaction(amount,author_id,transaction_date) VALUES(20,$1,$2) RETURNING id`,
+			userID, appcash.Noon(today.AddDays(-20))).Scan(&id))
 		payments = append(payments, id)
 	}
 	both := func(a, b func() error) {

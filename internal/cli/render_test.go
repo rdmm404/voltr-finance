@@ -16,7 +16,7 @@ func TestRenderSingleTransactionCompact(t *testing.T) {
 	householdID := int64(1)
 	tx := api.Transaction{
 		ID:              101,
-		Amount:          42.5,
+		Amount:          "42.50",
 		TransactionDate: time.Date(2026, 5, 5, 14, 30, 0, 0, time.UTC),
 		AuthorName:      "Rafael",
 		HouseholdID:     &householdID,
@@ -50,7 +50,7 @@ func TestRenderSingleTransactionCompact(t *testing.T) {
 func TestRenderTransactionsCSVUsesStableColumns(t *testing.T) {
 	tx := api.Transaction{
 		ID:              101,
-		Amount:          42.5,
+		Amount:          "42.50",
 		TransactionDate: time.Date(2026, 5, 5, 14, 30, 0, 0, time.UTC),
 		AuthorID:        7,
 		AuthorName:      "Rafael",
@@ -70,6 +70,9 @@ func TestRenderTransactionsCSVUsesStableColumns(t *testing.T) {
 	wantHeader := "id,amount,transaction_date,author_id,author_name,household_id,household_name,category_code,category_name,description,notes,created_at,deleted_at,account,budget_month"
 	if lines[0] != wantHeader {
 		t.Fatalf("header = %q, want %q", lines[0], wantHeader)
+	}
+	if !strings.HasPrefix(lines[1], "101,42.50,") {
+		t.Fatalf("row = %q, want exact decimal 42.50", lines[1])
 	}
 }
 

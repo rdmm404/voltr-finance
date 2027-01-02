@@ -3,15 +3,44 @@ package transactions
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
-
-	"github.com/cespare/xxhash"
-	"github.com/jxskiss/base62"
 
 	appcash "rdmm404/voltr-finance/internal/app/cash"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
 	"rdmm404/voltr-finance/internal/app/patch"
 )
+
+// Ten whole digits and two decimals is what NUMERIC(12,2) holds.
+var moneyPattern = regexp.MustCompile(`^-?[0-9]{1,10}(\.[0-9]{1,2})?$`)
+
+func ParseCents(value string) (int64, error) {
+	if value == "" {
+		return 0, apperrors.Validation("amount is required")
+	}
+	if !moneyPattern.MatchString(value) {
+		return 0, apperrors.Validation(fmt.Sprintf("amount must be a number like 12.34, without $ or commas; got %q", value))
+	}
+	whole, fraction, _ := strings.Cut(value, ".")
+	cents, err := strconv.ParseInt(whole+(fraction+"00")[:2], 10, 64)
+	if err != nil {
+		return 0, apperrors.Internal(err)
+	}
+	if cents == 0 {
+		return 0, apperrors.Validation("amount must not be zero")
+	}
+	return cents, nil
+}
+
+func FormatCents(cents int64) string {
+	sign := ""
+	if cents < 0 {
+		sign, cents = "-", -cents
+	}
+	return fmt.Sprintf("%s%d.%02d", sign, cents/100, cents%100)
+}
 
 type Service struct {
 	repo       Repository
@@ -127,11 +156,13 @@ func (s *Service) RestoreBatch(ctx context.Context, ids []int64, restoredByUserI
 }
 
 func (s *Service) prepareCreate(ctx context.Context, input CreateInput) (NewTransaction, error) {
-	if input.Amount == 0 {
-		return NewTransaction{}, apperrors.Validation("amount is required")
+	cents, err := ParseCents(input.Amount)
+	if err != nil {
+		return NewTransaction{}, err
 	}
-	if input.TransactionDate.IsZero() {
-		return NewTransaction{}, apperrors.Validation("transaction date is required")
+	at, err := resolveCreateDate(input.On, input.At)
+	if err != nil {
+		return NewTransaction{}, err
 	}
 	authorID, err := s.identities.ResolveUserID(ctx, input.Author)
 	if err != nil {
@@ -141,11 +172,6 @@ func (s *Service) prepareCreate(ctx context.Context, input CreateInput) (NewTran
 	if err != nil {
 		return NewTransaction{}, apperrors.Normalize(err)
 	}
-	hash, err := Hash(input.Description, input.TransactionDate, authorID, input.HouseholdID, categoryID, input.Amount)
-	if err != nil {
-		return NewTransaction{}, err
-	}
-	at := storedDate(input.TransactionDate)
 	var month appcash.Date
 	if input.BudgetMonth != nil {
 		if month, err = budgetMonth(*input.BudgetMonth); err != nil {
@@ -166,21 +192,21 @@ func (s *Service) prepareCreate(ctx context.Context, input CreateInput) (NewTran
 	if err := s.accounts.CheckTransaction(ctx, authorID, accountID, at, nil); err != nil {
 		return NewTransaction{}, apperrors.Normalize(err)
 	}
-	return NewTransaction{Hash: hash, Amount: input.Amount, TransactionDate: at, BudgetMonth: month, Description: input.Description, Notes: input.Notes, CategoryID: categoryID, HouseholdID: input.HouseholdID, AccountID: accountID, AuthorID: authorID}, nil
+	return NewTransaction{AmountCents: cents, TransactionDate: at, BudgetMonth: month, Description: input.Description, Notes: input.Notes, CategoryID: categoryID, HouseholdID: input.HouseholdID, AccountID: accountID, AuthorID: authorID}, nil
 }
 
 func (s *Service) prepareUpdate(ctx context.Context, input UpdateInput) (Mutation, error) {
-	date := input.TransactionDate
-	if date != nil {
-		stored := storedDate(*date)
-		date = &stored
+	date, err := resolveUpdateDate(input.On, input.At)
+	if err != nil {
+		return Mutation{}, err
 	}
-	mutation := Mutation{Amount: input.Amount, TransactionDate: date, Description: input.Description, Notes: input.Notes, HouseholdID: input.HouseholdID}
-	if input.Amount != nil && *input.Amount == 0 {
-		return Mutation{}, apperrors.Validation("amount is required")
-	}
-	if input.TransactionDate != nil && input.TransactionDate.IsZero() {
-		return Mutation{}, apperrors.Validation("transaction date is required")
+	mutation := Mutation{TransactionDate: date, Description: input.Description, Notes: input.Notes, HouseholdID: input.HouseholdID}
+	if input.Amount != nil {
+		cents, err := ParseCents(*input.Amount)
+		if err != nil {
+			return Mutation{}, err
+		}
+		mutation.AmountCents = &cents
 	}
 	if input.BudgetMonth.Present() {
 		mutation.BudgetMonth = patch.Clear[appcash.Date]()
@@ -250,6 +276,48 @@ func (s *Service) checkMerged(ctx context.Context, input UpdateInput, mutation *
 	return apperrors.Normalize(s.accounts.CheckTransaction(ctx, authorID, merged.AccountID, merged.TransactionDate, existing.AccountID))
 }
 
+func resolveCreateDate(on string, at *time.Time) (time.Time, error) {
+	if on != "" && at != nil {
+		return time.Time{}, apperrors.Validation("give on (YYYY-MM-DD) or at (RFC3339), not both")
+	}
+	if on == "" && at == nil {
+		return time.Time{}, apperrors.Validation("either on (YYYY-MM-DD) or at (RFC3339) is required")
+	}
+	if on != "" {
+		day := appcash.Date(on)
+		if !day.Valid() {
+			return time.Time{}, apperrors.Validation(fmt.Sprintf("on must be a date like 2027-01-31; got %q", on))
+		}
+		return appcash.Noon(day), nil
+	}
+	if at.IsZero() {
+		return time.Time{}, apperrors.Validation("at must be a valid RFC3339 timestamp")
+	}
+	return *at, nil
+}
+
+func resolveUpdateDate(on *string, at *time.Time) (*time.Time, error) {
+	if on != nil && at != nil {
+		return nil, apperrors.Validation("give on (YYYY-MM-DD) or at (RFC3339), not both")
+	}
+	if on != nil {
+		day := appcash.Date(*on)
+		if !day.Valid() {
+			return nil, apperrors.Validation(fmt.Sprintf("on must be a date like 2027-01-31; got %q", *on))
+		}
+		noon := appcash.Noon(day)
+		return &noon, nil
+	}
+	if at != nil {
+		if at.IsZero() {
+			return nil, apperrors.Validation("at must be a valid RFC3339 timestamp")
+		}
+		value := *at
+		return &value, nil
+	}
+	return nil, nil
+}
+
 func budgetMonth(value string) (appcash.Date, error) {
 	month, ok := appcash.ParseMonth(value)
 	if !ok {
@@ -266,39 +334,6 @@ func checkBudgetMonth(month appcash.Date, at time.Time) error {
 		return apperrors.Validation(fmt.Sprintf("budget month %s is more than a year from the transaction date %s", month[:7], appcash.DateOf(at)))
 	}
 	return nil
-}
-
-// storedDate moves a date without a time, sent as midnight UTC, to noon Toronto:
-// read as an instant it would be the evening before. The duplicate hash is made
-// from the date as sent, so it matches rows stored before this rule.
-func storedDate(sent time.Time) time.Time {
-	_, offset := sent.Zone()
-	hour, minute, second := sent.Clock()
-	if offset != 0 || hour != 0 || minute != 0 || second != 0 || sent.Nanosecond() != 0 {
-		return sent
-	}
-	return appcash.Noon(appcash.Date(sent.Format(time.DateOnly)))
-}
-
-func Hash(description *string, transactionDate time.Time, authorID int64, householdID, categoryID *int64, amount float32) (string, error) {
-	if authorID == 0 && (householdID == nil || *householdID == 0) {
-		return "", apperrors.Validation("either author id or household id must be set")
-	}
-	descriptionValue := ""
-	if description != nil {
-		descriptionValue = *description
-	}
-	householdValue := int64(0)
-	if householdID != nil {
-		householdValue = *householdID
-	}
-	h := xxhash.New()
-	if categoryID == nil {
-		fmt.Fprintf(h, "%s|%d|%d|%d|%.2f", descriptionValue, transactionDate.Unix(), authorID, householdValue, amount)
-	} else {
-		fmt.Fprintf(h, "%s|%d|%d|%d|%d|%.2f", descriptionValue, transactionDate.Unix(), authorID, householdValue, *categoryID, amount)
-	}
-	return base62.EncodeToString(h.Sum(nil)), nil
 }
 
 func runBulk[T any](inputs []T, known func(T) *int64, action func(T) (int64, error)) BulkResult {

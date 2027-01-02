@@ -20,11 +20,11 @@ func TestBudgetMonthIsAMonthNearTheDate(t *testing.T) {
 		}
 	}
 	for value, mentions := range map[string]string{"january": "a month like", "2027-13": "a month like", "2027-01-15": "a month like", "": "a month like", "2072-01": "more than a year"} {
-		_, err := service.Create(ctx, CreateInput{Amount: 3, TransactionDate: boxingDay, BudgetMonth: &value})
+		_, err := service.Create(ctx, CreateInput{Amount: "3.00", At: &boxingDay, BudgetMonth: &value})
 		refused(err, mentions)
 	}
 	january := "2027-01"
-	created, err := service.Create(ctx, CreateInput{Amount: 3, TransactionDate: boxingDay, BudgetMonth: &january})
+	created, err := service.Create(ctx, CreateInput{Amount: "3.00", At: &boxingDay, BudgetMonth: &january})
 	if err != nil || created.BudgetMonth != "2027-01-01" || !created.TransactionDate.Equal(boxingDay) {
 		t.Fatalf("created=%+v error=%v", created, err)
 	}
@@ -34,7 +34,7 @@ func TestBudgetMonthIsAMonthNearTheDate(t *testing.T) {
 		return service.Update(ctx, input)
 	}
 	earlier := boxingDay.AddDate(-2, 0, 0)
-	_, err = update(UpdateInput{TransactionDate: &earlier})
+	_, err = update(UpdateInput{At: &earlier})
 	refused(err, "more than a year")
 	_, err = update(UpdateInput{BudgetMonth: patch.Set("2029-01")})
 	refused(err, "more than a year")
@@ -44,7 +44,7 @@ func TestBudgetMonthIsAMonthNearTheDate(t *testing.T) {
 	if item, err := update(UpdateInput{BudgetMonth: patch.Set("2027-02")}); err != nil || item.BudgetMonth != "2027-02-01" {
 		t.Fatalf("another month: %+v, %v", item, err)
 	}
-	if item, err := update(UpdateInput{BudgetMonth: patch.Clear[string](), TransactionDate: &earlier}); err != nil || item.BudgetMonth != "" {
+	if item, err := update(UpdateInput{BudgetMonth: patch.Clear[string](), At: &earlier}); err != nil || item.BudgetMonth != "" {
 		t.Fatalf("cleared: %+v, %v", item, err)
 	}
 }

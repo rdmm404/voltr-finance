@@ -724,11 +724,10 @@ CREATE TABLE transactions.schema_migrations (
 
 CREATE TABLE transactions.transaction (
     id bigint NOT NULL,
-    amount real NOT NULL,
+    amount numeric(12,2) NOT NULL,
     author_id bigint NOT NULL,
     description character varying,
     transaction_date timestamp with time zone NOT NULL,
-    transaction_id character varying NOT NULL,
     household_id bigint,
     notes text,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
@@ -783,13 +782,6 @@ COMMENT ON COLUMN transactions.transaction.description IS 'A short summary of th
 --
 
 COMMENT ON COLUMN transactions.transaction.transaction_date IS 'The actual date and time the financial event occurred.';
-
-
---
--- Name: COLUMN transaction.transaction_id; Type: COMMENT; Schema: transactions; Owner: -
---
-
-COMMENT ON COLUMN transactions.transaction.transaction_id IS 'A unique hash or external identifier to prevent duplicate entries.';
 
 
 --
@@ -1169,14 +1161,6 @@ ALTER TABLE ONLY transactions.transaction_checkpoint
 
 ALTER TABLE ONLY transactions.transaction
     ADD CONSTRAINT transaction_pkey PRIMARY KEY (id);
-
-
---
--- Name: transaction transaction_transaction_id_key; Type: CONSTRAINT; Schema: transactions; Owner: -
---
-
-ALTER TABLE ONLY transactions.transaction
-    ADD CONSTRAINT transaction_transaction_id_key UNIQUE (transaction_id);
 
 
 --
@@ -1745,4 +1729,5 @@ INSERT INTO transactions.schema_migrations (version) VALUES
     ('20261224010000'),
     ('20261224020000'),
     ('20270102000000'),
-    ('20270103000000');
+    ('20270103000000'),
+    ('20270104000000');

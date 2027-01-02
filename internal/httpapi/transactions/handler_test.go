@@ -6,8 +6,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"rdmm404/voltr-finance/internal/api"
+	appcash "rdmm404/voltr-finance/internal/app/cash"
 	apptransactions "rdmm404/voltr-finance/internal/app/transactions"
 	"rdmm404/voltr-finance/internal/httpapi"
 )
@@ -17,6 +19,7 @@ type transactionServiceStub struct {
 	get     func(context.Context, int64, bool) (apptransactions.Transaction, error)
 	list    func(context.Context, apptransactions.ListFilter) ([]apptransactions.Transaction, error)
 	getMany func(context.Context, []int64, bool) ([]apptransactions.Transaction, error)
+	update  func(context.Context, apptransactions.UpdateInput) (apptransactions.Transaction, error)
 }
 
 func (s transactionServiceStub) Create(ctx context.Context, input apptransactions.CreateInput) (apptransactions.Transaction, error) {
@@ -40,7 +43,10 @@ func (s transactionServiceStub) GetMany(ctx context.Context, ids []int64, includ
 	}
 	return []apptransactions.Transaction{}, nil
 }
-func (transactionServiceStub) Update(_ context.Context, input apptransactions.UpdateInput) (apptransactions.Transaction, error) {
+func (s transactionServiceStub) Update(ctx context.Context, input apptransactions.UpdateInput) (apptransactions.Transaction, error) {
+	if s.update != nil {
+		return s.update(ctx, input)
+	}
 	return apptransactions.Transaction{ID: input.ID}, nil
 }
 func (transactionServiceStub) CreateBatch(context.Context, []apptransactions.CreateInput) apptransactions.BulkResult {
@@ -55,20 +61,39 @@ func (transactionServiceStub) DeleteBatch(context.Context, []int64, int64, *stri
 func (transactionServiceStub) RestoreBatch(context.Context, []int64, int64) apptransactions.BulkResult {
 	return apptransactions.BulkResult{Succeeded: []apptransactions.Succeeded{{Index: 0, ID: 1}}}
 }
+
 func TestCreateRoute(t *testing.T) {
 	stub := transactionServiceStub{create: func(_ context.Context, input apptransactions.CreateInput) (apptransactions.Transaction, error) {
-		if input.Amount != 12.34 || input.Author.UserID == nil || *input.Author.UserID != 7 {
+		if input.Amount != "19.99" || input.On != "2026-07-13" || input.At != nil || input.Author.UserID == nil || *input.Author.UserID != 7 {
 			t.Fatalf("unexpected input: %#v", input)
 		}
-		return apptransactions.Transaction{ID: 9, Amount: input.Amount, AuthorID: 7}, nil
+		return apptransactions.Transaction{ID: 9, AmountCents: 1999, TransactionDate: appcash.Noon("2026-07-13"), AuthorID: 7}, nil
 	}}
 	router := httpapi.NewRouter()
 	New(stub).Register(router)
-	request := httptest.NewRequest(http.MethodPost, "/v1/transactions", strings.NewReader(`{"amount":12.34,"transactionDate":"2026-07-13T00:00:00Z","author":{"userId":7}}`))
+	request := httptest.NewRequest(http.MethodPost, "/v1/transactions", strings.NewReader(`{"amount":"19.99","on":"2026-07-13","author":{"userId":7}}`))
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
-	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"id":9`) {
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"id":9`) || !strings.Contains(response.Body.String(), `"amount":"19.99"`) {
+		t.Fatalf("response = %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestCreateRouteNegativeRefundAndAt(t *testing.T) {
+	stub := transactionServiceStub{create: func(_ context.Context, input apptransactions.CreateInput) (apptransactions.Transaction, error) {
+		if input.Amount != "-9.77" || input.On != "" || input.At == nil || input.At.Format(time.RFC3339) != "2026-07-13T14:30:00-04:00" {
+			t.Fatalf("unexpected input: %#v", input)
+		}
+		return apptransactions.Transaction{ID: 10, AmountCents: -977, TransactionDate: *input.At, AuthorID: 7}, nil
+	}}
+	router := httpapi.NewRouter()
+	New(stub).Register(router)
+	request := httptest.NewRequest(http.MethodPost, "/v1/transactions", strings.NewReader(`{"amount":"-9.77","at":"2026-07-13T14:30:00-04:00","author":{"userId":7}}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"amount":"-9.77"`) {
 		t.Fatalf("response = %d %s", response.Code, response.Body.String())
 	}
 }
@@ -146,14 +171,118 @@ func TestQueryModelsMapToTransactionInputs(t *testing.T) {
 	}
 }
 
-func TestUpdateRejectsContradictoryNullableFields(t *testing.T) {
+func TestListDateQueryAcceptsDateOnlyAndRFC3339(t *testing.T) {
+	var got apptransactions.ListFilter
+	stub := transactionServiceStub{
+		list: func(_ context.Context, filter apptransactions.ListFilter) ([]apptransactions.Transaction, error) {
+			got = filter
+			return []apptransactions.Transaction{}, nil
+		},
+	}
+	router := httpapi.NewRouter()
+	New(stub).Register(router)
+
+	// Date-only bounds expand to Toronto start/end of day.
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/v1/transactions?fromDate=2027-01-01&toDate=2027-01-31", nil))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("date-only GET = %d %s", resp.Code, resp.Body.String())
+	}
+	if got.FromDate == nil || !got.FromDate.Equal(appcash.StartOfDay("2027-01-01")) {
+		t.Fatalf("fromDate = %v, want %v", got.FromDate, appcash.StartOfDay("2027-01-01"))
+	}
+	if got.ToDate == nil || !got.ToDate.Equal(appcash.EndOfDay("2027-01-31")) {
+		t.Fatalf("toDate = %v, want %v", got.ToDate, appcash.EndOfDay("2027-01-31"))
+	}
+	// Jan 31 late evening must be <= toDate, Feb 1 midnight must be > toDate.
+	jan31Late, _ := time.Parse(time.RFC3339, "2027-01-31T23:59:59-05:00")
+	feb1Start, _ := time.Parse(time.RFC3339, "2027-02-01T00:00:00-05:00")
+	if jan31Late.After(*got.ToDate) || !feb1Start.After(*got.ToDate) {
+		t.Fatalf("toDate boundary wrong: toDate=%s", got.ToDate.Format(time.RFC3339Nano))
+	}
+
+	// RFC3339 bounds are preserved verbatim.
+	resp = httptest.NewRecorder()
+	router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/v1/transactions?fromDate=2027-01-01T10:00:00Z&toDate=2027-01-31T15:30:00Z", nil))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("RFC3339 GET = %d %s", resp.Code, resp.Body.String())
+	}
+	if got.FromDate.Format(time.RFC3339) != "2027-01-01T10:00:00Z" || got.ToDate.Format(time.RFC3339) != "2027-01-31T15:30:00Z" {
+		t.Fatalf("RFC3339 bounds = %v .. %v", got.FromDate, got.ToDate)
+	}
+
+	// Invalid date fails with 400.
+	resp = httptest.NewRecorder()
+	router.ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "/v1/transactions?fromDate=not-a-date", nil))
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("invalid fromDate = %d %s", resp.Code, resp.Body.String())
+	}
+}
+
+func TestUpdateExplicitJSONNullClearsAndOmittedLeavesUnchanged(t *testing.T) {
+	var captured apptransactions.UpdateInput
+	stub := transactionServiceStub{
+		update: func(_ context.Context, input apptransactions.UpdateInput) (apptransactions.Transaction, error) {
+			captured = input
+			return apptransactions.Transaction{ID: input.ID, AmountCents: 1000}, nil
+		},
+	}
+	router := httpapi.NewRouter()
+	New(stub).Register(router)
+
+	body := `{"description":null,"notes":"kept","categoryCode":null,"householdId":null,"account":null,"budgetMonth":null}`
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, httptest.NewRequest(http.MethodPatch, "/v1/transactions/1", strings.NewReader(body)))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("PATCH = %d %s", resp.Code, resp.Body.String())
+	}
+	if !captured.Description.Present() || captured.Description.Value() != nil {
+		t.Errorf("description = %+v, want clear", captured.Description)
+	}
+	if !captured.Notes.Present() || captured.Notes.Value() == nil || *captured.Notes.Value() != "kept" {
+		t.Errorf("notes = %+v, want set 'kept'", captured.Notes)
+	}
+	if !captured.Category.Present() || captured.Category.Value() != nil {
+		t.Errorf("category = %+v, want clear", captured.Category)
+	}
+	if !captured.HouseholdID.Present() || captured.HouseholdID.Value() != nil {
+		t.Errorf("householdId = %+v, want clear", captured.HouseholdID)
+	}
+	if !captured.Account.Present() || captured.Account.Value() != nil {
+		t.Errorf("account = %+v, want clear", captured.Account)
+	}
+	if !captured.BudgetMonth.Present() || captured.BudgetMonth.Value() != nil {
+		t.Errorf("budgetMonth = %+v, want clear", captured.BudgetMonth)
+	}
+
+	// Omitted fields stay untouched.
+	resp = httptest.NewRecorder()
+	router.ServeHTTP(resp, httptest.NewRequest(http.MethodPatch, "/v1/transactions/1", strings.NewReader(`{"notes":null}`)))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("PATCH notes null = %d %s", resp.Code, resp.Body.String())
+	}
+	if !captured.Notes.Present() || captured.Notes.Value() != nil {
+		t.Errorf("notes = %+v, want clear", captured.Notes)
+	}
+	if captured.Description.Present() || captured.Category.Present() || captured.HouseholdID.Present() || captured.Account.Present() || captured.BudgetMonth.Present() {
+		t.Errorf("omitted fields should not be present: %+v", captured)
+	}
+}
+
+func TestUpdateRejectsContradictoryAndLegacyClearFields(t *testing.T) {
 	router := httpapi.NewRouter()
 	New(transactionServiceStub{}).Register(router)
 	for _, body := range []string{
-		`{"description":"set","clearDescription":true}`,
-		`{"notes":"set","clearNotes":true}`,
-		`{"categoryId":1,"clearCategoryId":true}`,
-		`{"householdId":1,"clearHouseholdId":true}`,
+		`{"clearDescription":true}`,
+		`{"clearNotes":true}`,
+		`{"clearCategoryId":true}`,
+		`{"clearHouseholdId":true}`,
+		`{"clearAccount":true}`,
+		`{"clearBudgetMonth":true}`,
+		`{"categoryId":1,"categoryCode":null}`,
+		`{"categoryId":null,"categoryCode":"groceries"}`,
+		`{"accountId":1,"account":null}`,
+		`{"accountId":null,"account":"visa"}`,
 	} {
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodPatch, "/v1/transactions/1", strings.NewReader(body)))
@@ -179,20 +308,16 @@ func TestBudgetMonthTravelsAsAMonth(t *testing.T) {
 		if input.BudgetMonth == nil || *input.BudgetMonth != "2027-01" {
 			t.Fatalf("input=%+v", input)
 		}
-		return apptransactions.Transaction{ID: 1, BudgetMonth: "2027-01-01"}, nil
+		return apptransactions.Transaction{ID: 1, AmountCents: 300, BudgetMonth: "2027-01-01"}, nil
 	}}
 	router := httpapi.NewRouter()
 	New(stub).Register(router)
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/transactions", strings.NewReader(`{"amount":3,"transactionDate":"2026-12-26T18:00:00Z","budgetMonth":"2027-01","author":{"userId":7}}`)))
+	router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/transactions", strings.NewReader(`{"amount":"3.00","at":"2026-12-26T18:00:00Z","budgetMonth":"2027-01","author":{"userId":7}}`)))
 	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"budgetMonth":"2027-01"`) {
 		t.Fatalf("%d %s", response.Code, response.Body)
 	}
-	month := "2027-01"
-	if _, err := updateInput(1, api.UpdateTransactionRequest{BudgetMonth: &month, ClearBudgetMonth: true}); err == nil {
-		t.Fatal("a month was set and cleared at once")
-	}
-	if input, err := updateInput(1, api.UpdateTransactionRequest{ClearBudgetMonth: true}); err != nil || !input.BudgetMonth.Present() || input.BudgetMonth.Value() != nil {
+	if input, err := updateInput(1, api.UpdateTransactionRequest{BudgetMonth: api.Null[string]()}); err != nil || !input.BudgetMonth.Present() || input.BudgetMonth.Value() != nil {
 		t.Fatalf("%+v %v", input, err)
 	}
 }

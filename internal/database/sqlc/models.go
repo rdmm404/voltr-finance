@@ -263,15 +263,13 @@ type Transaction struct {
 	// Internal unique identifier for the transaction.
 	ID int64 `json:"id"`
 	// The numerical value of the transaction. If positive, it indicates an expense; if negative, income.
-	Amount float32 `json:"amount"`
+	Amount pgtype.Numeric `json:"amount"`
 	// The user who created or is responsible for the transaction.
 	AuthorID int64 `json:"authorId"`
 	// A short summary of the transaction purpose.
 	Description *string `json:"description"`
 	// The actual date and time the financial event occurred.
 	TransactionDate pgtype.Timestamptz `json:"transactionDate"`
-	// A unique hash or external identifier to prevent duplicate entries.
-	TransactionID string `json:"transactionId"`
 	// The household context in which this transaction took place.
 	HouseholdID *int64 `json:"householdId"`
 	// Extended details or commentary regarding the transaction.

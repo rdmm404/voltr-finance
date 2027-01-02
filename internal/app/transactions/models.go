@@ -15,8 +15,7 @@ type CategoryRef struct {
 
 type Transaction struct {
 	ID              int64
-	Hash            string
-	Amount          float32
+	AmountCents     int64
 	TransactionDate time.Time
 	// BudgetMonth is set when it counts in another month's budget than its date
 	// or the bill it paid says.
@@ -39,27 +38,31 @@ type Transaction struct {
 	DeleteReason    *string
 }
 
+func (t Transaction) Amount() string {
+	return FormatCents(t.AmountCents)
+}
+
 type IdentitySelector struct {
 	UserID *int64
 	Name   *string
 }
 
 type CreateInput struct {
-	Amount          float32
-	TransactionDate time.Time
-	BudgetMonth     *string // like 2027-01
-	Description     *string
-	Notes           *string
-	CategoryID      *int64
-	CategoryCode    *string
-	HouseholdID     *int64
-	Account         *AccountSelector
-	Author          IdentitySelector
+	Amount       string
+	On           string
+	At           *time.Time
+	BudgetMonth  *string // like 2027-01
+	Description  *string
+	Notes        *string
+	CategoryID   *int64
+	CategoryCode *string
+	HouseholdID  *int64
+	Account      *AccountSelector
+	Author       IdentitySelector
 }
 
 type NewTransaction struct {
-	Hash            string
-	Amount          float32
+	AmountCents     int64
 	TransactionDate time.Time
 	BudgetMonth     appcash.Date
 	Description     *string
@@ -82,20 +85,21 @@ type CategorySelector struct {
 }
 
 type UpdateInput struct {
-	ID              int64
-	Amount          *float32
-	TransactionDate *time.Time
-	BudgetMonth     patch.Field[string]
-	Description     patch.Field[string]
-	Notes           patch.Field[string]
-	Category        patch.Field[CategorySelector]
-	HouseholdID     patch.Field[int64]
-	Account         patch.Field[AccountSelector]
-	Author          *IdentitySelector
+	ID          int64
+	Amount      *string
+	On          *string
+	At          *time.Time
+	BudgetMonth patch.Field[string]
+	Description patch.Field[string]
+	Notes       patch.Field[string]
+	Category    patch.Field[CategorySelector]
+	HouseholdID patch.Field[int64]
+	Account     patch.Field[AccountSelector]
+	Author      *IdentitySelector
 }
 
 type Mutation struct {
-	Amount          *float32
+	AmountCents     *int64
 	TransactionDate *time.Time
 	BudgetMonth     patch.Field[appcash.Date]
 	Description     patch.Field[string]
@@ -148,12 +152,10 @@ type BulkResult struct {
 	Failed    []Failed
 }
 
-// Apply merges a validated mutation into the row locked by the persistence
-// adapter. Keeping this operation and Hash in the application package ensures
-// the adapter cannot invent domain merge or identity semantics.
+// Apply merges a validated mutation into an existing transaction row.
 func (update Mutation) Apply(item Transaction) Transaction {
-	if update.Amount != nil {
-		item.Amount = *update.Amount
+	if update.AmountCents != nil {
+		item.AmountCents = *update.AmountCents
 	}
 	if update.TransactionDate != nil {
 		item.TransactionDate = *update.TransactionDate

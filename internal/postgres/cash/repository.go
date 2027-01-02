@@ -182,7 +182,11 @@ func (r *Repository) load(ctx context.Context, userID int64, householdIDs []int6
 	}
 	ids := make([]int64, 0, len(rows))
 	for _, row := range rows {
-		snapshot.Transactions = append(snapshot.Transactions, recurring.Transaction(row))
+		item, err := recurring.Transaction(row)
+		if err != nil {
+			return snapshot, mapError(err)
+		}
+		snapshot.Transactions = append(snapshot.Transactions, item)
 		ids = append(ids, row.ID)
 	}
 	snapshot.PaidElsewhere, err = r.queries().ListPaidElsewhere(ctx, sqlc.ListPaidElsewhereParams{Ids: ids, UserID: userID})
@@ -671,7 +675,11 @@ func (r *Repository) ListSpending(ctx context.Context, userID int64, since appca
 	}
 	out := make([]appcash.Transaction, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, recurring.Transaction(row))
+		item, err := recurring.Transaction(row)
+		if err != nil {
+			return nil, mapError(err)
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
@@ -683,7 +691,8 @@ func (r *Repository) FindTransaction(ctx context.Context, userID, id int64) (app
 			NotFoundCode: apperrors.CodeTransactionNotFound, NotFoundMessage: "transaction not found",
 		})
 	}
-	return recurring.Transaction(row), nil
+	item, err := recurring.Transaction(row)
+	return item, mapError(err)
 }
 
 func (r *Repository) ResolveCategory(ctx context.Context, id *int64, code string) (int64, error) {

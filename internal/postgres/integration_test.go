@@ -123,18 +123,16 @@ func TestPostgresAdaptersEndToEnd(t *testing.T) {
 
 	transactionRepo := postgrestransactions.NewRepository(pool)
 	transactionService := apptransactions.NewService(transactionRepo, identityResolver{id: user.ID}, categoryResolver{service: categoryService}, noAccounts{})
-	transaction, err := transactionService.Create(ctx, apptransactions.CreateInput{Amount: 25.50, TransactionDate: time.Now().UTC(), HouseholdID: &householdID, CategoryID: &category.ID})
+	createdAt := time.Now().UTC().Truncate(time.Microsecond)
+	transaction, err := transactionService.Create(ctx, apptransactions.CreateInput{Amount: "25.50", At: &createdAt, HouseholdID: &householdID, CategoryID: &category.ID})
 	if err != nil {
 		t.Fatalf("create transaction: %v", err)
 	}
 	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM "transaction" WHERE id=$1`, transaction.ID) })
-	if transaction.AuthorName == "" || transaction.Category == nil || transaction.Category.ID != category.ID {
+	if transaction.AuthorName == "" || transaction.Category == nil || transaction.Category.ID != category.ID || transaction.AmountCents != 2550 {
 		t.Fatalf("transaction details=%+v", transaction)
 	}
-	if _, err := transactionService.Create(ctx, apptransactions.CreateInput{Amount: 25.50, TransactionDate: transaction.TransactionDate, HouseholdID: &householdID, CategoryID: &category.ID}); !apperrors.IsKind(err, apperrors.KindConflict) {
-		t.Fatalf("duplicate transaction error=%v", err)
-	}
-	updatedAmount, updatedDescription := float32(30.75), "concurrent update"
+	updatedAmount, updatedDescription := "30.75", "concurrent update"
 	updateErrors := make([]error, 2)
 	var updateWait sync.WaitGroup
 	updateWait.Add(2)
@@ -148,12 +146,8 @@ func TestPostgresAdaptersEndToEnd(t *testing.T) {
 	}()
 	updateWait.Wait()
 	finalTransaction, err := transactionService.Get(ctx, transaction.ID, true)
-	if updateErrors[0] != nil || updateErrors[1] != nil || err != nil || finalTransaction.Amount != updatedAmount || finalTransaction.Description == nil || *finalTransaction.Description != updatedDescription {
+	if updateErrors[0] != nil || updateErrors[1] != nil || err != nil || finalTransaction.AmountCents != 3075 || finalTransaction.Description == nil || *finalTransaction.Description != updatedDescription {
 		t.Fatalf("concurrent transaction=%+v updateErrors=%v getError=%v", finalTransaction, updateErrors, err)
-	}
-	wantHash, _ := apptransactions.Hash(finalTransaction.Description, finalTransaction.TransactionDate, finalTransaction.AuthorID, finalTransaction.HouseholdID, finalTransaction.CategoryID, finalTransaction.Amount)
-	if finalTransaction.Hash != wantHash {
-		t.Fatalf("hash=%q want=%q", finalTransaction.Hash, wantHash)
 	}
 	if _, err := transactionService.SoftDelete(ctx, apptransactions.DeleteInput{ID: transaction.ID, DeletedByUserID: user.ID}); err != nil {
 		t.Fatal(err)
@@ -207,21 +201,22 @@ func TestPostgresAdaptersEndToEnd(t *testing.T) {
 	}
 
 	unmappedDescription, unmappedNotes := "Unmapped detail", "shown in dashboard"
+	t1, t2, t3 := now.Add(time.Second), now.Add(2*time.Second), now.Add(3*time.Second)
 	unmappedTransaction, err := transactionService.Create(ctx, apptransactions.CreateInput{
-		Amount: 4.25, TransactionDate: now.Add(time.Second), HouseholdID: &householdID,
+		Amount: "4.25", At: &t1, HouseholdID: &householdID,
 		Description: &unmappedDescription, Notes: &unmappedNotes,
 	})
 	if err != nil {
 		t.Fatalf("create unmapped transaction: %v", err)
 	}
-	deletedTransaction, err := transactionService.Create(ctx, apptransactions.CreateInput{Amount: 8, TransactionDate: now.Add(2 * time.Second), HouseholdID: &householdID})
+	deletedTransaction, err := transactionService.Create(ctx, apptransactions.CreateInput{Amount: "8.00", At: &t2, HouseholdID: &householdID})
 	if err != nil {
 		t.Fatalf("create deleted transaction: %v", err)
 	}
 	if _, err := transactionService.SoftDelete(ctx, apptransactions.DeleteInput{ID: deletedTransaction.ID, DeletedByUserID: user.ID}); err != nil {
 		t.Fatalf("delete detailed-report transaction: %v", err)
 	}
-	outOfScopeTransaction, err := transactionService.Create(ctx, apptransactions.CreateInput{Amount: 9, TransactionDate: now.Add(3 * time.Second)})
+	outOfScopeTransaction, err := transactionService.Create(ctx, apptransactions.CreateInput{Amount: "9.00", At: &t3})
 	if err != nil {
 		t.Fatalf("create out-of-scope transaction: %v", err)
 	}

@@ -135,7 +135,11 @@ func ForBudget(ctx context.Context, q *sqlc.Queries, budgetID int64) (MonthData,
 	}
 	transactions := make([]cash.Transaction, 0, len(paid))
 	for _, row := range paid {
-		transactions = append(transactions, Transaction(row))
+		item, err := Transaction(row)
+		if err != nil {
+			return data, err
+		}
+		transactions = append(transactions, item)
 	}
 	matched := cash.MatchMonth(costs, transactions, month, until, budget.HouseholdID, budget.UserID)
 	data.RecurringIDs = matched.RecurringTransactionIDs
@@ -151,14 +155,17 @@ func ForBudget(ctx context.Context, q *sqlc.Queries, budgetID int64) (MonthData,
 }
 
 // Transaction is a stored transaction as the cash rules see it.
-func Transaction(row sqlc.Transaction) cash.Transaction {
+func Transaction(row sqlc.Transaction) (cash.Transaction, error) {
+	cents, err := postgres.Cents(row.Amount)
+	if err != nil {
+		return cash.Transaction{}, err
+	}
 	t := cash.Transaction{
 		ID: row.ID, AuthorID: row.AuthorID, HouseholdID: row.HouseholdID, CategoryID: row.CategoryID, AccountID: row.AccountID,
-		// The column is a float; round to the cent as the budget report does.
-		AmountCents: postgres.RoundCents(row.Amount), At: row.TransactionDate.Time, BudgetMonth: postgres.Day(row.BudgetMonth), RecordedAt: row.CreatedAt.Time,
+		AmountCents: cents, At: row.TransactionDate.Time, BudgetMonth: postgres.Day(row.BudgetMonth), RecordedAt: row.CreatedAt.Time,
 	}
 	if row.Description != nil {
 		t.Description = *row.Description
 	}
-	return t
+	return t, nil
 }

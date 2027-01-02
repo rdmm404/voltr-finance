@@ -15,7 +15,6 @@ import (
 
 type queries interface {
 	CreateTransaction(context.Context, sqlc.CreateTransactionParams) (sqlc.Transaction, error)
-	GetTransactionByIdForUpdate(context.Context, int64) (sqlc.Transaction, error)
 	GetTransactionsByIdWithDetails(context.Context, sqlc.GetTransactionsByIdWithDetailsParams) ([]sqlc.GetTransactionsByIdWithDetailsRow, error)
 	ListTransactions(context.Context, sqlc.ListTransactionsParams) ([]sqlc.ListTransactionsRow, error)
 	UpdateTransactionById(context.Context, sqlc.UpdateTransactionByIdParams) (sqlc.Transaction, error)
@@ -33,7 +32,17 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 }
 
 func (r *Repository) Create(ctx context.Context, input apptransactions.NewTransaction) (apptransactions.Transaction, error) {
-	row, err := r.queries.CreateTransaction(ctx, sqlc.CreateTransactionParams{Amount: input.Amount, CategoryID: input.CategoryID, Description: input.Description, TransactionDate: timestamptz(input.TransactionDate), TransactionID: input.Hash, AuthorID: input.AuthorID, HouseholdID: input.HouseholdID, Notes: input.Notes, AccountID: input.AccountID, BudgetMonth: postgres.Date(input.BudgetMonth)})
+	row, err := r.queries.CreateTransaction(ctx, sqlc.CreateTransactionParams{
+		Amount:          postgres.Numeric(&input.AmountCents),
+		CategoryID:      input.CategoryID,
+		Description:     input.Description,
+		TransactionDate: timestamptz(input.TransactionDate),
+		AuthorID:        input.AuthorID,
+		HouseholdID:     input.HouseholdID,
+		Notes:           input.Notes,
+		AccountID:       input.AccountID,
+		BudgetMonth:     postgres.Date(input.BudgetMonth),
+	})
 	if err != nil {
 		return apptransactions.Transaction{}, mapError(err)
 	}
@@ -51,7 +60,11 @@ func (r *Repository) List(ctx context.Context, filter apptransactions.ListFilter
 	}
 	items := make([]apptransactions.Transaction, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, mapDetailed(row.Transaction, row.AuthorName, row.HouseholdID, row.HouseholdName, row.CategoryID, row.CategoryCode, row.CategoryName, row.AccountName))
+		item, err := mapDetailed(row.Transaction, row.AuthorName, row.HouseholdID, row.HouseholdName, row.CategoryID, row.CategoryCode, row.CategoryName, row.AccountName)
+		if err != nil {
+			return nil, apperrors.Internal(err)
+		}
+		items = append(items, item)
 	}
 	return items, nil
 }
@@ -64,27 +77,26 @@ func (r *Repository) Update(ctx context.Context, id int64, input apptransactions
 	defer tx.Rollback(ctx)
 	q := sqlc.New(tx)
 
-	row, err := q.GetTransactionByIdForUpdate(ctx, id)
-	if err != nil {
-		return apptransactions.Transaction{}, mapError(err)
-	}
-	existing := mapTransaction(row)
-	merged := input.Apply(existing)
-	hash, err := apptransactions.Hash(merged.Description, merged.TransactionDate, merged.AuthorID, merged.HouseholdID, merged.CategoryID, merged.Amount)
-	if err != nil {
-		return apptransactions.Transaction{}, err
-	}
 	_, err = q.UpdateTransactionById(ctx, sqlc.UpdateTransactionByIdParams{
-		ID: id, TransactionID: hash,
-		SetAmount: input.Amount != nil, Amount: valueOrZero(input.Amount),
-		SetAuthorID: input.AuthorID != nil, AuthorID: valueOrZero(input.AuthorID),
-		SetCategoryID: input.CategoryID.Present(), CategoryID: input.CategoryID.Value(),
-		SetDescription: input.Description.Present(), Description: input.Description.Value(),
-		SetTransactionDate: input.TransactionDate != nil, TransactionDate: optionalTimestamptz(input.TransactionDate),
-		SetNotes: input.Notes.Present(), Notes: input.Notes.Value(),
-		SetHouseholdID: input.HouseholdID.Present(), HouseholdID: input.HouseholdID.Value(),
-		SetAccountID: input.AccountID.Present(), AccountID: input.AccountID.Value(),
-		SetBudgetMonth: input.BudgetMonth.Present(), BudgetMonth: postgres.Date(valueOrZero(input.BudgetMonth.Value())),
+		ID:                 id,
+		SetAmount:          input.AmountCents != nil,
+		Amount:             postgres.Numeric(input.AmountCents),
+		SetAuthorID:        input.AuthorID != nil,
+		AuthorID:           valueOrZero(input.AuthorID),
+		SetCategoryID:      input.CategoryID.Present(),
+		CategoryID:         input.CategoryID.Value(),
+		SetDescription:     input.Description.Present(),
+		Description:        input.Description.Value(),
+		SetTransactionDate: input.TransactionDate != nil,
+		TransactionDate:    optionalTimestamptz(input.TransactionDate),
+		SetNotes:           input.Notes.Present(),
+		Notes:              input.Notes.Value(),
+		SetHouseholdID:     input.HouseholdID.Present(),
+		HouseholdID:        input.HouseholdID.Value(),
+		SetAccountID:       input.AccountID.Present(),
+		AccountID:          input.AccountID.Value(),
+		SetBudgetMonth:     input.BudgetMonth.Present(),
+		BudgetMonth:        postgres.Date(valueOrZero(input.BudgetMonth.Value())),
 	})
 	if err != nil {
 		return apptransactions.Transaction{}, mapError(err)
@@ -134,15 +146,38 @@ func getDetails(ctx context.Context, q queries, id int64, includeDeleted bool) (
 		return apptransactions.Transaction{}, notFound(nil)
 	}
 	row := rows[0]
-	return mapDetailed(row.Transaction, row.AuthorName, row.HouseholdID, row.HouseholdName, row.CategoryID, row.CategoryCode, row.CategoryName, row.AccountName), nil
+	item, err := mapDetailed(row.Transaction, row.AuthorName, row.HouseholdID, row.HouseholdName, row.CategoryID, row.CategoryCode, row.CategoryName, row.AccountName)
+	if err != nil {
+		return apptransactions.Transaction{}, apperrors.Internal(err)
+	}
+	return item, nil
 }
 
-func mapTransaction(row sqlc.Transaction) apptransactions.Transaction {
-	return apptransactions.Transaction{ID: row.ID, Hash: row.TransactionID, Amount: row.Amount, TransactionDate: row.TransactionDate.Time, BudgetMonth: postgres.Day(row.BudgetMonth), AuthorID: row.AuthorID, HouseholdID: row.HouseholdID, CategoryID: row.CategoryID, AccountID: row.AccountID, Description: row.Description, Notes: row.Notes}
-}
-
-func mapDetailed(row sqlc.Transaction, authorName string, householdID *int64, householdName *string, categoryID *int64, categoryCode, categoryName, accountName *string) apptransactions.Transaction {
-	item := apptransactions.Transaction{ID: row.ID, Hash: row.TransactionID, Amount: row.Amount, TransactionDate: row.TransactionDate.Time, BudgetMonth: postgres.Day(row.BudgetMonth), AuthorID: row.AuthorID, AuthorName: authorName, HouseholdID: householdID, HouseholdName: householdName, CategoryID: categoryID, AccountID: row.AccountID, AccountName: accountName, Description: row.Description, Notes: row.Notes, CreatedAt: timestamp(row.CreatedAt), UpdatedAt: timestamp(row.UpdatedAt), DeletedAt: timestamp(row.DeletedAt), DeletedByUserID: row.DeletedByUserID, DeleteReason: row.DeleteReason}
+func mapDetailed(row sqlc.Transaction, authorName string, householdID *int64, householdName *string, categoryID *int64, categoryCode, categoryName, accountName *string) (apptransactions.Transaction, error) {
+	amountCents, err := postgres.Cents(row.Amount)
+	if err != nil {
+		return apptransactions.Transaction{}, err
+	}
+	item := apptransactions.Transaction{
+		ID:              row.ID,
+		AmountCents:     amountCents,
+		TransactionDate: row.TransactionDate.Time,
+		BudgetMonth:     postgres.Day(row.BudgetMonth),
+		AuthorID:        row.AuthorID,
+		AuthorName:      authorName,
+		HouseholdID:     householdID,
+		HouseholdName:   householdName,
+		CategoryID:      categoryID,
+		AccountID:       row.AccountID,
+		AccountName:     accountName,
+		Description:     row.Description,
+		Notes:           row.Notes,
+		CreatedAt:       timestamp(row.CreatedAt),
+		UpdatedAt:       timestamp(row.UpdatedAt),
+		DeletedAt:       timestamp(row.DeletedAt),
+		DeletedByUserID: row.DeletedByUserID,
+		DeleteReason:    row.DeleteReason,
+	}
 	if categoryID != nil {
 		code, name := "", ""
 		if categoryCode != nil {
@@ -153,7 +188,7 @@ func mapDetailed(row sqlc.Transaction, authorName string, householdID *int64, ho
 		}
 		item.Category = &apptransactions.CategoryRef{ID: *categoryID, Code: code, Name: name}
 	}
-	return item
+	return item, nil
 }
 
 func timestamptz(value time.Time) pgtype.Timestamptz {
@@ -183,7 +218,7 @@ func notFound(cause error) error {
 	return apperrors.NotFound(apperrors.CodeTransactionNotFound, "transaction not found", cause)
 }
 func mapError(err error) error {
-	return postgres.MapError(err, postgres.ErrorMapping{NotFoundCode: apperrors.CodeTransactionNotFound, NotFoundMessage: "transaction not found", ConflictCode: apperrors.CodeDuplicateTransaction, ConflictMessage: "duplicate transaction"})
+	return postgres.MapError(err, postgres.ErrorMapping{NotFoundCode: apperrors.CodeTransactionNotFound, NotFoundMessage: "transaction not found"})
 }
 
 var _ apptransactions.Repository = (*Repository)(nil)

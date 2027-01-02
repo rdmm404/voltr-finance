@@ -135,7 +135,7 @@ SELECT
     bl.budget_id,
     bl.name,
     bl.allocation_amount,
-    ROUND(COALESCE(SUM(t.amount), 0)::NUMERIC, 2) AS actual_amount,
+    COALESCE(SUM(t.amount), 0)::NUMERIC(12,2) AS actual_amount,
     bl.sort_order
 FROM budget b
 JOIN budget_line bl ON bl.budget_id = b.id
@@ -163,7 +163,7 @@ GROUP BY bl.id, bl.budget_id, bl.name, bl.allocation_amount, bl.sort_order
 ORDER BY bl.sort_order ASC, bl.id ASC;
 
 -- name: SumUncategorizedBudgetTransactions :one
-SELECT ROUND(COALESCE(SUM(t.amount), 0)::NUMERIC, 2) AS actual_amount
+SELECT COALESCE(SUM(t.amount), 0)::NUMERIC(12,2) AS actual_amount
 FROM budget b
 LEFT JOIN transaction t
     ON t.deleted_at IS NULL
@@ -189,7 +189,7 @@ SELECT
     t.id,
     t.transaction_date,
     t.description,
-    ROUND(t.amount::NUMERIC, 2) AS amount,
+    t.amount,
     c.id AS category_id,
     c.code AS category_code,
     c.name AS category_name
@@ -224,7 +224,7 @@ SELECT
     blc.budget_line_id,
     t.id,
     t.transaction_date,
-    ROUND(t.amount::NUMERIC, 2) AS amount,
+    t.amount,
     t.description,
     t.notes,
     c.id AS category_id,
@@ -371,11 +371,6 @@ WHERE t.id = ANY(sqlc.arg(ids)::BIGINT[])
   AND (sqlc.arg(include_deleted)::bool OR t.deleted_at IS NULL)
 ORDER BY array_position(sqlc.arg(ids)::BIGINT[], t.id);
 
--- name: GetIdByTransactionId :one
-SELECT id FROM transaction
-WHERE transaction_id = $1;
-
-
 -- name: ListTransactionsByHousehold :many
 SELECT * FROM transaction
 WHERE transaction_type=2 AND household_id = $1;
@@ -432,7 +427,6 @@ INSERT INTO transaction
     category_id,
     description,
     transaction_date,
-    transaction_id,
     author_id,
     household_id,
     notes,
@@ -440,20 +434,15 @@ INSERT INTO transaction
     budget_month
 )
 VALUES
-($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
-
--- name: GetTransactionByIdForUpdate :one
-SELECT * FROM transaction
-WHERE id = sqlc.arg(id)::BIGINT
-FOR UPDATE;
 
 -- name: UpdateTransactionById :one
 UPDATE
     transaction
 SET
     amount = CASE
-        WHEN sqlc.arg(set_amount)::bool THEN sqlc.arg(amount)::real
+        WHEN sqlc.arg(set_amount)::bool THEN sqlc.arg(amount)::NUMERIC(12,2)
         ELSE amount
     END,
     author_id = CASE
@@ -487,10 +476,9 @@ SET
     budget_month = CASE
         WHEN sqlc.arg(set_budget_month)::bool THEN sqlc.narg(budget_month)::DATE
         ELSE budget_month
-    END,
-    transaction_id = $2
+    END
 WHERE
-    id = $1 RETURNING *;
+    id = sqlc.arg(id)::BIGINT RETURNING *;
 
 -- name: SoftDeleteTransactionsById :many
 UPDATE transaction

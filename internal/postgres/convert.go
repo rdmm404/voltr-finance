@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"errors"
-	"math"
 	"math/big"
 	"time"
 
@@ -53,9 +52,6 @@ func (m *Money) Optional(n pgtype.Numeric) *int64 {
 	value := m.Cents(n)
 	return &value
 }
-
-// RoundCents reads the transaction column, which is a float.
-func RoundCents(amount float32) int64 { return int64(math.Round(float64(amount) * 100)) }
 
 func Day(d pgtype.Date) cash.Date {
 	if !d.Valid {

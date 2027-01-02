@@ -27,15 +27,15 @@ func TestEveryCommandUsesOneAuthenticatedFeatureRequest(t *testing.T) {
 		input, response    string
 		status             int
 	}{
-		{"transaction create", http.MethodPost, "/v1/transactions", []string{"transactions", "create", "--amount=12.5", "--transaction-date=2026-07-01T00:00:00Z", "--household-id=2", "--author-id=1"}, "", `{}`, 200},
-		{"transaction create personal", http.MethodPost, "/v1/transactions", []string{"transactions", "create", "--amount=12.5", "--transaction-date=2026-07-01T00:00:00Z", "--author-id=1"}, "", `{}`, 200},
-		{"transaction create credit", http.MethodPost, "/v1/transactions", []string{"transactions", "create", "--amount", "-12.5", "--transaction-date=2026-07-01T00:00:00Z", "--household-id=2", "--author-id=1"}, "", `{}`, 200},
+		{"transaction create", http.MethodPost, "/v1/transactions", []string{"transactions", "create", "--amount=12.50", "--on=2026-07-01", "--household-id=2", "--author-id=1"}, "", `{}`, 200},
+		{"transaction create at", http.MethodPost, "/v1/transactions", []string{"transactions", "create", "--amount=12.50", "--at=2026-07-01T14:30:00-04:00", "--author-id=1"}, "", `{}`, 200},
+		{"transaction create credit", http.MethodPost, "/v1/transactions", []string{"transactions", "create", "--amount", "-9.77", "--on=2026-07-01", "--household-id=2", "--author-id=1"}, "", `{}`, 200},
 		{"transaction create bulk", http.MethodPost, "/v1/transactions/bulk", []string{"transactions", "create-bulk"}, `{"transactions":[]}`, `{"succeeded":[],"failed":[]}`, 200},
-		{"transaction update", http.MethodPatch, "/v1/transactions/1", []string{"transactions", "update", "--id=1", "--amount=13"}, "", `{}`, 200},
-		{"transaction update credit", http.MethodPatch, "/v1/transactions/1", []string{"transactions", "update", "--id=1", "--amount", "-13"}, "", `{}`, 200},
+		{"transaction update", http.MethodPatch, "/v1/transactions/1", []string{"transactions", "update", "--id=1", "--amount=13.00"}, "", `{}`, 200},
+		{"transaction update credit", http.MethodPatch, "/v1/transactions/1", []string{"transactions", "update", "--id=1", "--amount", "-13.25"}, "", `{}`, 200},
 		{"transaction update bulk", http.MethodPatch, "/v1/transactions/bulk", []string{"transactions", "update-bulk"}, `{"transactions":[]}`, `{"succeeded":[],"failed":[]}`, 200},
 		{"transaction get", http.MethodGet, "/v1/transactions", []string{"transactions", "get", "--ids=1"}, "", `[]`, 200},
-		{"transaction list", http.MethodGet, "/v1/transactions", []string{"transactions", "list"}, "", `[]`, 200},
+		{"transaction list", http.MethodGet, "/v1/transactions", []string{"transactions", "list", "--from-date=2027-01-01", "--to-date=2027-01-31"}, "", `[]`, 200},
 		{"transaction delete", http.MethodDelete, "/v1/transactions", []string{"transactions", "delete", "--ids=1", "--deleted-by-user-id=2"}, "", `{"succeeded":[],"failed":[]}`, 200},
 		{"transaction restore", http.MethodPost, "/v1/transactions/restore", []string{"transactions", "restore", "--ids=1", "--restored-by-user-id=2"}, "", `{"succeeded":[],"failed":[]}`, 200},
 		{"user create", http.MethodPost, "/v1/users", []string{"users", "create", "--name=Alice"}, "", `{}`, 200},
@@ -144,13 +144,36 @@ func TestBudgetMonthFlags(t *testing.T) {
 	defer server.Close()
 	client, _ := restclient.New(restclient.Config{BaseURL: server.URL, APIKey: "key"})
 	for want, args := range map[string][]string{
-		`"budgetMonth":"2027-01"`:   {"transactions", "create", "--amount=3", "--transaction-date=2026-12-26T18:00:00Z", "--author-id=1", "--budget-month=2027-01"},
+		`"budgetMonth":"2027-01"`:  {"transactions", "create", "--amount=3.00", "--at=2026-12-26T18:00:00Z", "--author-id=1", "--budget-month=2027-01"},
 		`{"budgetMonth":"2027-02"}`: {"transactions", "update", "--id=1", "--budget-month=2027-02"},
-		`{"clearBudgetMonth":true}`: {"transactions", "update", "--id=1", "--clear-budget-month"},
+		`{"budgetMonth":null}`:     {"transactions", "update", "--id=1", "--clear-budget-month"},
+		`{"description":null}`:     {"transactions", "update", "--id=1", "--clear-description"},
+		`{"notes":null}`:           {"transactions", "update", "--id=1", "--clear-notes"},
+		`{"categoryCode":null}`:    {"transactions", "update", "--id=1", "--clear-category"},
+		`{"householdId":null}`:     {"transactions", "update", "--id=1", "--clear-household"},
+		`{"account":null}`:         {"transactions", "update", "--id=1", "--clear-account"},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := Run(context.Background(), args, strings.NewReader(""), &stdout, &stderr, client); code != 0 || !strings.Contains(body, want) || !strings.Contains(stdout.String(), "2027-01") {
 			t.Errorf("%v: code %d, sent %s, %s%s", args, code, body, stdout.String(), stderr.String())
+		}
+	}
+
+	// Conflicting set + clear or on + at flags fail locally with exit code 2.
+	for _, badArgs := range [][]string{
+		{"transactions", "create", "--amount=10.00", "--on=2027-01-01", "--at=2027-01-01T12:00:00Z", "--author-id=1"},
+		{"transactions", "create", "--amount=10.00", "--author-id=1"},
+		{"transactions", "update", "--id=1", "--on=2027-01-01", "--at=2027-01-01T12:00:00Z"},
+		{"transactions", "update", "--id=1", "--notes=hi", "--clear-notes"},
+		{"transactions", "update", "--id=1", "--description=hi", "--clear-description"},
+		{"transactions", "update", "--id=1", "--category=food", "--clear-category"},
+		{"transactions", "update", "--id=1", "--household-id=1", "--clear-household"},
+		{"transactions", "update", "--id=1", "--account=visa", "--clear-account"},
+		{"transactions", "update", "--id=1", "--budget-month=2027-01", "--clear-budget-month"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := Run(context.Background(), badArgs, strings.NewReader(""), &stdout, &stderr, client); code != 2 {
+			t.Errorf("bad args %v: code=%d want 2 (stderr=%s)", badArgs, code, stderr.String())
 		}
 	}
 }
@@ -186,9 +209,9 @@ func TestUserIDDefaultsAcrossTransactionsAndBudgets(t *testing.T) {
 		args     []string
 		want     string
 	}{
-		{"config default", "", Defaults{UserID: 4}, []string{"transactions", "create", "--amount=10", "--transaction-date=2026-07-01T00:00:00Z"}, `"author":{"userId":4}`},
-		{"env overrides config", "5", Defaults{UserID: 4}, []string{"transactions", "create", "--amount=10", "--transaction-date=2026-07-01T00:00:00Z"}, `"author":{"userId":5}`},
-		{"flag overrides env", "5", Defaults{UserID: 4}, []string{"transactions", "create", "--amount=10", "--transaction-date=2026-07-01T00:00:00Z", "--author-id=6"}, `"author":{"userId":6}`},
+		{"config default", "", Defaults{UserID: 4}, []string{"transactions", "create", "--amount=10", "--on=2026-07-01"}, `"author":{"userId":4}`},
+		{"env overrides config", "5", Defaults{UserID: 4}, []string{"transactions", "create", "--amount=10", "--on=2026-07-01"}, `"author":{"userId":5}`},
+		{"flag overrides env", "5", Defaults{UserID: 4}, []string{"transactions", "create", "--amount=10", "--on=2026-07-01", "--author-id=6"}, `"author":{"userId":6}`},
 	} {
 		t.Run("create/"+test.name, func(t *testing.T) {
 			code, calls, stderr := run(t, test.envUser, test.defaults, `{}`, test.args...)
@@ -269,7 +292,7 @@ func TestUserIDDefaultsAcrossTransactionsAndBudgets(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"create", []string{"transactions", "create", "--amount=10", "--transaction-date=2026-07-01T00:00:00Z"}, "--author-id"},
+		{"create", []string{"transactions", "create", "--amount=10", "--on=2026-07-01"}, "--author-id"},
 		{"delete", []string{"transactions", "delete", "--ids=1"}, "--deleted-by-user-id"},
 		{"restore", []string{"transactions", "restore", "--ids=1"}, "--restored-by-user-id"},
 		{"budgets get", []string{"budgets", "get", "--month=2026-07"}, "--user-id"},

@@ -61,8 +61,8 @@ func TestBudgetMovesAndHistory(t *testing.T) {
 	food := line("Food", "100.00", code)
 	fun := line("Fun", "50.00")
 	// 21:00 Toronto on December 31 is January in UTC, and counts against December.
-	create("transaction", `INSERT INTO transaction(amount,author_id,category_id,transaction_date,transaction_id)
-		VALUES(60,$1,$2,'2027-01-01T02:00:00Z',$3) RETURNING id`, user, category, "moves-"+suffix)
+	create("transaction", `INSERT INTO transaction(amount,author_id,category_id,transaction_date)
+		VALUES(60,$1,$2,'2027-01-01T02:00:00Z') RETURNING id`, user, category)
 
 	move := func(amount string) (appbudgets.Change, error) {
 		return service.Move(ctx, appbudgets.MoveInput{BudgetID: budget, From: appbudgets.LineRef{Name: "food"},

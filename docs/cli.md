@@ -68,13 +68,16 @@ Create a transaction:
 ```bash
 $VOLTR transactions create \
   --amount 42.50 \
-  --transaction-date 2026-05-05T14:30:00-04:00 \
+  --on 2026-05-05 \
   --description "Groceries" \
   --notes "Costco" \
   --category groceries \
   --author-id 1 \
   --household-id 1
 ```
+
+Pass either `--on YYYY-MM-DD` (stored at local noon Toronto) or `--at RFC3339`
+(exact instant when time-of-day matters), never both.
 
 `--household-id` is optional. Omit it to create a personal transaction owned by
 the selected author; include it to create a household transaction.
@@ -96,12 +99,13 @@ last column of the CSV. To split one receipt over two months, log two transactio
 ```bash
 $VOLTR transactions create \
   --amount 18.00 \
-  --transaction-date 2026-05-05T14:30:00-04:00 \
+  --at 2026-05-05T14:30:00-04:00 \
   --description "Personal purchase" \
   --author-id 1
 ```
 
-Negative amounts represent credits and can use either `--amount -12.34` or
+Amounts are exact decimal strings (up to 2 decimal places). Negative amounts
+represent credits or refunds and can use either `--amount -12.34` or
 `--amount=-12.34`.
 
 Create transactions in bulk from a file, or omit `--input` to read from stdin:
@@ -110,14 +114,14 @@ Create transactions in bulk from a file, or omit `--input` to read from stdin:
 $VOLTR transactions create-bulk --input /tmp/transactions-create.json
 ```
 
-Expected JSON shape (`author` accepts `userId` or `name`):
+Expected JSON shape (`author` accepts `userId` or `name`; each item takes either `on` or `at`):
 
 ```json
 {
   "transactions": [
     {
-      "amount": 42.5,
-      "transactionDate": "2026-05-05T14:30:00-04:00",
+      "amount": "42.50",
+      "on": "2026-05-05",
       "description": "Groceries",
       "notes": "Costco",
       "categoryCode": "groceries",
@@ -136,12 +140,12 @@ $VOLTR transactions get --ids 101 --format compact
 $VOLTR transactions get --ids 101 --include-deleted
 ```
 
-List matching transactions as JSON:
+List matching transactions as JSON (`--from-date` and `--to-date` accept either `YYYY-MM-DD` — inclusive of the full local Toronto day — or `RFC3339`):
 
 ```bash
 $VOLTR transactions list \
-  --from-date 2026-05-01T00:00:00-04:00 \
-  --to-date 2026-05-31T23:59:59-04:00 \
+  --from-date 2026-05-01 \
+  --to-date 2026-05-31 \
   --search "Groceries" \
   --sort transaction_date \
   --order desc \
@@ -161,8 +165,8 @@ Useful list filters:
 
 - `--author-id INT-64`
 - `--household-id INT-64`
-- `--from-date RFC3339`
-- `--to-date RFC3339`
+- `--from-date YYYY-MM-DD|RFC3339`
+- `--to-date YYYY-MM-DD|RFC3339`
 - `--search STRING`
 - `--include-deleted`
 - `--only-deleted`
@@ -175,11 +179,12 @@ Update one transaction:
 $VOLTR transactions update \
   --id 101 \
   --amount 45.00 \
+  --on 2026-05-06 \
   --description "Updated groceries" \
   --category groceries
 ```
 
-Clear nullable fields:
+Clear nullable fields (encoded as explicit JSON `null` on the wire):
 
 ```bash
 $VOLTR transactions update \
@@ -192,21 +197,24 @@ $VOLTR transactions update \
   --clear-budget-month
 ```
 
+`--clear-household` is accepted as an alias for `--clear-household-id`.
+
 Update transactions in bulk from a file, or omit `--input` to read from stdin:
 
 ```bash
 $VOLTR transactions update-bulk --input /tmp/transactions-update.json
 ```
 
-Expected JSON shape:
+Expected JSON shape (omit a field to leave it unchanged, set it to `null` to clear it):
 
 ```json
 {
   "transactions": [
     {
       "id": 101,
-      "amount": 45.0,
-      "categoryCode": "groceries"
+      "amount": "45.00",
+      "categoryCode": "groceries",
+      "notes": null
     }
   ]
 }
@@ -401,11 +409,13 @@ Transactions matched or linked to a recurring bill count against that bill in th
 
 ## Dates and times
 
-A `transactionDate` of exactly midnight UTC (`2026-05-05T00:00:00Z`) is taken to
-be a date without a time and is stored as noon America/Toronto of that date, so
-responses show `12:00` with the Toronto offset. Any other value is stored as
-given. The same applies to `--at` and `--as-of` below: midnight UTC means that
-day. Cash days (`YYYY-MM-DD`) and month edges are America/Toronto.
+Transactions take either `--on YYYY-MM-DD` (stored at noon America/Toronto of
+that date) or `--at RFC3339` (stored as the exact instant given). For
+`transactions list`, `--from-date` and `--to-date` accept either `YYYY-MM-DD`
+(interpreted as 00:00:00 through the end of that day in America/Toronto) or an
+exact `RFC3339` timestamp. For cash commands below, `--at` and `--as-of` treat
+midnight UTC as that calendar day, and cash days (`YYYY-MM-DD`) and month edges
+are America/Toronto.
 
 ## Cash commands
 

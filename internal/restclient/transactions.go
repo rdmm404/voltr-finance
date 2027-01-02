@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"rdmm404/voltr-finance/internal/api"
 )
@@ -43,8 +42,12 @@ func (c *Client) ListTransactions(ctx context.Context, input api.ListTransaction
 	if input.Account != nil {
 		query.Set("account", *input.Account)
 	}
-	setTime(query, "fromDate", input.FromDate)
-	setTime(query, "toDate", input.ToDate)
+	if input.FromDate != nil {
+		query.Set("fromDate", *input.FromDate)
+	}
+	if input.ToDate != nil {
+		query.Set("toDate", *input.ToDate)
+	}
 	if input.Search != nil {
 		query.Set("search", *input.Search)
 	}
@@ -101,10 +104,5 @@ func replace(pattern, placeholder string, id int64) string {
 func setInt64(query url.Values, name string, value *int64) {
 	if value != nil {
 		query.Set(name, strconv.FormatInt(*value, 10))
-	}
-}
-func setTime(query url.Values, name string, value *time.Time) {
-	if value != nil {
-		query.Set(name, value.Format(time.RFC3339))
 	}
 }

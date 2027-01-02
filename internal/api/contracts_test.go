@@ -77,3 +77,58 @@ func TestCashPositionContractKeepsMissingResultsNull(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateTransactionNullableContract(t *testing.T) {
+	req := UpdateTransactionRequest{
+		Description: Some("Groceries"),
+		Notes:       Null[string](),
+		HouseholdID: Null[int64](),
+	}
+	encoded, err := json.Marshal(req)
+	if err != nil {
+		t.Fatalf("marshal update request: %v", err)
+	}
+	got := string(encoded)
+	for _, want := range []string{`"description":"Groceries"`, `"notes":null`, `"householdId":null`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("encoded = %s, want %s", got, want)
+		}
+	}
+	for _, omit := range []string{`"categoryId"`, `"categoryCode"`, `"account"`, `"accountId"`, `"budgetMonth"`, `"amount"`, `"on"`, `"at"`} {
+		if strings.Contains(got, omit) {
+			t.Fatalf("encoded = %s, unexpected field %s", got, omit)
+		}
+	}
+
+	var decoded UpdateTransactionRequest
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("unmarshal update request: %v", err)
+	}
+	if !decoded.Description.Set || decoded.Description.Value == nil || *decoded.Description.Value != "Groceries" {
+		t.Fatalf("description = %+v", decoded.Description)
+	}
+	if !decoded.Notes.Set || decoded.Notes.Value != nil {
+		t.Fatalf("notes = %+v", decoded.Notes)
+	}
+	if !decoded.HouseholdID.Set || decoded.HouseholdID.Value != nil {
+		t.Fatalf("householdId = %+v", decoded.HouseholdID)
+	}
+	if decoded.BudgetMonth.Set || decoded.CategoryID.Set || decoded.Account.Set {
+		t.Fatalf("unset fields should remain unset: %+v", decoded)
+	}
+
+	bulk := BulkUpdateTransactionsRequest{
+		Transactions: []BulkUpdateTransaction{{ID: 7, UpdateTransactionRequest: req}},
+	}
+	bulkEncoded, err := json.Marshal(bulk)
+	if err != nil {
+		t.Fatalf("marshal bulk update: %v", err)
+	}
+	var bulkDecoded BulkUpdateTransactionsRequest
+	if err := json.Unmarshal(bulkEncoded, &bulkDecoded); err != nil {
+		t.Fatalf("unmarshal bulk update: %v", err)
+	}
+	if len(bulkDecoded.Transactions) != 1 || bulkDecoded.Transactions[0].ID != 7 || !bulkDecoded.Transactions[0].Notes.Set || bulkDecoded.Transactions[0].Notes.Value != nil || bulkDecoded.Transactions[0].Account.Set {
+		t.Fatalf("bulk decoded = %+v", bulkDecoded)
+	}
+}

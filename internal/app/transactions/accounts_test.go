@@ -39,13 +39,13 @@ func TestTransactionsNameAnAccount(t *testing.T) {
 	var asked []string
 	service := NewService(repo, fakeIdentities{}, fakeCategories{}, fakeAccounts{strict: true, asked: &asked})
 	at, visa, other := time.Date(2026, 5, 5, 15, 0, 0, 0, time.UTC), "visa", "nope"
-	if _, err := service.Create(ctx, CreateInput{Amount: 3, TransactionDate: at}); err == nil || !strings.Contains(err.Error(), "name the account") {
+	if _, err := service.Create(ctx, CreateInput{Amount: "3.00", At: &at}); err == nil || !strings.Contains(err.Error(), "name the account") {
 		t.Fatalf("no account: %v", err)
 	}
-	if _, err := service.Create(ctx, CreateInput{Amount: 3, TransactionDate: at, Account: &AccountSelector{Name: &other}}); err == nil {
+	if _, err := service.Create(ctx, CreateInput{Amount: "3.00", At: &at, Account: &AccountSelector{Name: &other}}); err == nil {
 		t.Fatal("an unknown account was taken")
 	}
-	created, err := service.Create(ctx, CreateInput{Amount: 3, TransactionDate: at, Account: &AccountSelector{Name: &visa}})
+	created, err := service.Create(ctx, CreateInput{Amount: "3.00", At: &at, Account: &AccountSelector{Name: &visa}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestTransactionsNameAnAccount(t *testing.T) {
 	if _, err := service.Update(ctx, UpdateInput{ID: created.ID, Notes: patch.Set(notes)}); err != nil || len(asked) != 0 {
 		t.Fatalf("a note: %v, asked %v", err, asked)
 	}
-	if _, err := service.Update(ctx, UpdateInput{ID: created.ID, TransactionDate: &day}); err != nil || len(asked) != 1 {
+	if _, err := service.Update(ctx, UpdateInput{ID: created.ID, At: &day}); err != nil || len(asked) != 1 {
 		t.Fatalf("a new date: %v, asked %v", err, asked)
 	}
 }

@@ -10,7 +10,7 @@ type CategoryRef struct {
 
 type Transaction struct {
 	ID              int64        `json:"id"`
-	Amount          float32      `json:"amount"`
+	Amount          string       `json:"amount"`
 	TransactionDate time.Time    `json:"transactionDate"`
 	BudgetMonth     *string      `json:"budgetMonth,omitempty"` // like 2027-01; absent goes by the bill it paid, or its date
 	AuthorID        int64        `json:"authorId"`
@@ -29,17 +29,18 @@ type Transaction struct {
 }
 
 type CreateTransactionRequest struct {
-	Amount          float32          `json:"amount"`
-	TransactionDate time.Time        `json:"transactionDate"`
-	BudgetMonth     *string          `json:"budgetMonth,omitempty"`
-	Description     *string          `json:"description,omitempty"`
-	Notes           *string          `json:"notes,omitempty"`
-	CategoryID      *int64           `json:"categoryId,omitempty"`
-	CategoryCode    *string          `json:"categoryCode,omitempty"`
-	HouseholdID     *int64           `json:"householdId,omitempty"`
-	AccountID       *int64           `json:"accountId,omitempty"`
-	Account         *string          `json:"account,omitempty"` // name of one of the author's
-	Author          IdentitySelector `json:"author"`
+	Amount       string           `json:"amount"`
+	On           string           `json:"on,omitempty"`
+	At           *time.Time       `json:"at,omitempty"`
+	BudgetMonth  *string          `json:"budgetMonth,omitempty"`
+	Description  *string          `json:"description,omitempty"`
+	Notes        *string          `json:"notes,omitempty"`
+	CategoryID   *int64           `json:"categoryId,omitempty"`
+	CategoryCode *string          `json:"categoryCode,omitempty"`
+	HouseholdID  *int64           `json:"householdId,omitempty"`
+	AccountID    *int64           `json:"accountId,omitempty"`
+	Account      *string          `json:"account,omitempty"` // name of one of the author's
+	Author       IdentitySelector `json:"author"`
 }
 
 type BulkCreateTransactionsRequest struct {
@@ -47,24 +48,18 @@ type BulkCreateTransactionsRequest struct {
 }
 
 type UpdateTransactionRequest struct {
-	Amount          *float32          `json:"amount,omitempty"`
-	TransactionDate *time.Time        `json:"transactionDate,omitempty"`
-	BudgetMonth     *string           `json:"budgetMonth,omitempty"`
-	Description     *string           `json:"description,omitempty"`
-	Notes           *string           `json:"notes,omitempty"`
-	CategoryID      *int64            `json:"categoryId,omitempty"`
-	CategoryCode    *string           `json:"categoryCode,omitempty"`
-	HouseholdID     *int64            `json:"householdId,omitempty"`
-	AccountID       *int64            `json:"accountId,omitempty"`
-	Account         *string           `json:"account,omitempty"`
-	Author          *IdentitySelector `json:"author,omitempty"`
-
-	ClearDescription bool `json:"clearDescription,omitempty"`
-	ClearNotes       bool `json:"clearNotes,omitempty"`
-	ClearCategoryID  bool `json:"clearCategoryId,omitempty"`
-	ClearHouseholdID bool `json:"clearHouseholdId,omitempty"`
-	ClearAccount     bool `json:"clearAccount,omitempty"`
-	ClearBudgetMonth bool `json:"clearBudgetMonth,omitempty"`
+	Amount       *string           `json:"amount,omitempty"`
+	On           *string           `json:"on,omitempty"`
+	At           *time.Time        `json:"at,omitempty"`
+	BudgetMonth  Nullable[string]  `json:"budgetMonth,omitzero"`
+	Description  Nullable[string]  `json:"description,omitzero"`
+	Notes        Nullable[string]  `json:"notes,omitzero"`
+	CategoryID   Nullable[int64]   `json:"categoryId,omitzero"`
+	CategoryCode Nullable[string]  `json:"categoryCode,omitzero"`
+	HouseholdID  Nullable[int64]   `json:"householdId,omitzero"`
+	AccountID    Nullable[int64]   `json:"accountId,omitzero"`
+	Account      Nullable[string]  `json:"account,omitzero"`
+	Author       *IdentitySelector `json:"author,omitempty"`
 }
 
 type BulkUpdateTransaction struct {
@@ -92,17 +87,17 @@ type GetTransactionQuery struct {
 }
 
 type ListTransactionsQuery struct {
-	IDs            []int64    `query:"ids"`
-	AuthorID       *int64     `query:"authorId"`
-	HouseholdID    *int64     `query:"householdId"`
-	Account        *string    `query:"account"`
-	FromDate       *time.Time `query:"fromDate"`
-	ToDate         *time.Time `query:"toDate"`
-	Search         *string    `query:"search"`
-	Sort           string     `query:"sort"`
-	SortOrder      string     `query:"sortOrder"`
-	Limit          int32      `query:"limit"`
-	Offset         int32      `query:"offset"`
-	IncludeDeleted bool       `query:"includeDeleted"`
-	OnlyDeleted    bool       `query:"onlyDeleted"`
+	IDs            []int64 `query:"ids"`
+	AuthorID       *int64  `query:"authorId"`
+	HouseholdID    *int64  `query:"householdId"`
+	Account        *string `query:"account"`
+	FromDate       *string `query:"fromDate"`
+	ToDate         *string `query:"toDate"`
+	Search         *string `query:"search"`
+	Sort           string  `query:"sort"`
+	SortOrder      string  `query:"sortOrder"`
+	Limit          int32   `query:"limit"`
+	Offset         int32   `query:"offset"`
+	IncludeDeleted bool    `query:"includeDeleted"`
+	OnlyDeleted    bool    `query:"onlyDeleted"`
 }

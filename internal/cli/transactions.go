@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"time"
-
 	"rdmm404/voltr-finance/internal/api"
 )
 
@@ -18,15 +16,16 @@ type TransactionsCmd struct {
 }
 
 type TransactionCreateCmd struct {
-	Amount          float32   `required:"" help:"Transaction amount, in dollars."`
-	TransactionDate time.Time `required:"" placeholder:"RFC3339" help:"Transaction timestamp in RFC3339 format, for example 2026-05-05T14:30:00-04:00."`
-	BudgetMonth     *string   `placeholder:"YYYY-MM" help:"Month whose budget it counts in, when that is not the month of its date or of the bill it pays."`
-	Description     *string   `help:"Short transaction description."`
-	Notes           *string   `help:"Longer transaction notes."`
-	Category        *string   `help:"Category code."`
-	HouseholdID     *int64    `placeholder:"INT-64" help:"Internal household ID. Omit for a personal transaction."`
-	Account         *string   `help:"The author's account it was paid from or into. Needed once their accounts are set up."`
-	AuthorID        *int64    `placeholder:"INT-64" help:"Internal author user ID. Default: VOLTR_USER_ID, else defaults.userId in the config file."`
+	Amount      string  `required:"" placeholder:"DECIMAL" help:"Transaction amount in dollars, for example 12.34 or -9.77."`
+	On          string  `required:"" xor:"when" placeholder:"YYYY-MM-DD" help:"Transaction date in YYYY-MM-DD format (stored at local noon)."`
+	At          string  `required:"" xor:"when" placeholder:"RFC3339" help:"Exact transaction timestamp in RFC3339 format, for example 2026-05-05T14:30:00-04:00."`
+	BudgetMonth *string `placeholder:"YYYY-MM" help:"Month whose budget it counts in, when that is not the month of its date or of the bill it pays."`
+	Description *string `help:"Short transaction description."`
+	Notes       *string `help:"Longer transaction notes."`
+	Category    *string `help:"Category code."`
+	HouseholdID *int64  `placeholder:"INT-64" help:"Internal household ID. Omit for a personal transaction."`
+	Account     *string `help:"The author's account it was paid from or into. Needed once their accounts are set up."`
+	AuthorID    *int64  `placeholder:"INT-64" help:"Internal author user ID. Default: VOLTR_USER_ID, else defaults.userId in the config file."`
 }
 
 func (c *TransactionCreateCmd) Run(ctx *runContext) error {
@@ -34,8 +33,12 @@ func (c *TransactionCreateCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
+	at, err := instant("--at", c.At)
+	if err != nil {
+		return err
+	}
 	transaction, err := ctx.transactions.CreateTransaction(ctx.Context, api.CreateTransactionRequest{
-		Amount: c.Amount, TransactionDate: c.TransactionDate, BudgetMonth: c.BudgetMonth, Description: c.Description, Notes: c.Notes,
+		Amount: c.Amount, On: c.On, At: at, BudgetMonth: c.BudgetMonth, Description: c.Description, Notes: c.Notes,
 		CategoryCode: c.Category, HouseholdID: c.HouseholdID, Account: c.Account,
 		Author: api.IdentitySelector{UserID: &authorID},
 	})
@@ -62,40 +65,40 @@ func (c *TransactionCreateBulkCmd) Run(ctx *runContext) error {
 }
 
 type TransactionUpdateCmd struct {
-	ID               int64      `required:"" help:"Internal transaction ID."`
-	Amount           *float32   `placeholder:"FLOAT-32" help:"Replacement transaction amount, in dollars."`
-	TransactionDate  *time.Time `placeholder:"RFC3339" help:"Replacement transaction timestamp in RFC3339 format, for example 2026-05-05T14:30:00-04:00."`
-	BudgetMonth      *string    `placeholder:"YYYY-MM" help:"Month whose budget it counts in, whatever its date."`
-	Description      *string    `help:"Replacement short transaction description."`
-	Notes            *string    `help:"Replacement longer transaction notes."`
-	Category         *string    `help:"Replacement category code."`
-	HouseholdID      *int64     `placeholder:"INT-64" help:"Replacement internal household ID."`
-	Account          *string    `help:"Replacement account name."`
-	AuthorID         *int64     `placeholder:"INT-64" help:"Replacement internal author user ID."`
-	ClearDescription bool       `help:"Clear the transaction description."`
-	ClearNotes       bool       `help:"Clear the transaction notes."`
-	ClearCategory    bool       `help:"Clear the transaction category."`
-	ClearHouseholdID bool       `help:"Clear the household ID."`
-	ClearAccount     bool       `help:"Clear the account."`
-	ClearBudgetMonth bool       `help:"Count it in the month of its date, or of the bill it pays, again."`
+	ID               int64   `required:"" help:"Internal transaction ID."`
+	Amount           *string `placeholder:"DECIMAL" help:"Replacement transaction amount in dollars, for example 12.34 or -9.77."`
+	On               *string `xor:"when" placeholder:"YYYY-MM-DD" help:"Replacement transaction date in YYYY-MM-DD format (stored at local noon)."`
+	At               string  `xor:"when" placeholder:"RFC3339" help:"Replacement transaction timestamp in RFC3339 format, for example 2026-05-05T14:30:00-04:00."`
+	BudgetMonth      *string `xor:"budget-month" placeholder:"YYYY-MM" help:"Month whose budget it counts in, whatever its date."`
+	Description      *string `xor:"description" help:"Replacement short transaction description."`
+	Notes            *string `xor:"notes" help:"Replacement longer transaction notes."`
+	Category         *string `xor:"category" help:"Replacement category code."`
+	HouseholdID      *int64  `xor:"household" placeholder:"INT-64" help:"Replacement internal household ID."`
+	Account          *string `xor:"account" help:"Replacement account name."`
+	AuthorID         *int64  `placeholder:"INT-64" help:"Replacement internal author user ID."`
+	ClearDescription bool    `xor:"description" help:"Clear the transaction description."`
+	ClearNotes       bool    `xor:"notes" help:"Clear the transaction notes."`
+	ClearCategory    bool    `xor:"category" help:"Clear the transaction category."`
+	ClearHouseholdID bool    `xor:"household" aliases:"clear-household" help:"Clear the household ID."`
+	ClearAccount     bool    `xor:"account" help:"Clear the account."`
+	ClearBudgetMonth bool    `xor:"budget-month" help:"Count it in the month of its date, or of the bill it pays, again."`
 }
 
 func (c *TransactionUpdateCmd) Run(ctx *runContext) error {
+	at, err := instant("--at", c.At)
+	if err != nil {
+		return err
+	}
 	req := api.UpdateTransactionRequest{
-		Amount:           c.Amount,
-		TransactionDate:  c.TransactionDate,
-		Description:      c.Description,
-		Notes:            c.Notes,
-		CategoryCode:     c.Category,
-		HouseholdID:      c.HouseholdID,
-		ClearDescription: c.ClearDescription,
-		ClearNotes:       c.ClearNotes,
-		ClearCategoryID:  c.ClearCategory,
-		ClearHouseholdID: c.ClearHouseholdID,
-		Account:          c.Account,
-		ClearAccount:     c.ClearAccount,
-		BudgetMonth:      c.BudgetMonth,
-		ClearBudgetMonth: c.ClearBudgetMonth,
+		Amount:       c.Amount,
+		On:           c.On,
+		At:           at,
+		Description:  nullableFlag(c.Description, c.ClearDescription),
+		Notes:        nullableFlag(c.Notes, c.ClearNotes),
+		CategoryCode: nullableFlag(c.Category, c.ClearCategory),
+		HouseholdID:  nullableFlag(c.HouseholdID, c.ClearHouseholdID),
+		Account:      nullableFlag(c.Account, c.ClearAccount),
+		BudgetMonth:  nullableFlag(c.BudgetMonth, c.ClearBudgetMonth),
 	}
 	if c.AuthorID != nil {
 		req.Author = &api.IdentitySelector{UserID: c.AuthorID}
@@ -105,6 +108,16 @@ func (c *TransactionUpdateCmd) Run(ctx *runContext) error {
 		return err
 	}
 	return RenderJSON(ctx.stdout, transaction)
+}
+
+func nullableFlag[T any](value *T, clear bool) api.Nullable[T] {
+	if clear {
+		return api.Null[T]()
+	}
+	if value != nil {
+		return api.Some(*value)
+	}
+	return api.Nullable[T]{}
 }
 
 type TransactionUpdateBulkCmd struct {
@@ -145,19 +158,19 @@ func (c *TransactionGetCmd) Run(ctx *runContext) error {
 }
 
 type TransactionListCmd struct {
-	Format         string     `default:"json" enum:"json,csv" help:"Output format: json or csv."`
-	AuthorID       *int64     `placeholder:"INT-64" help:"Filter by internal author user ID."`
-	HouseholdID    *int64     `placeholder:"INT-64" help:"Filter by internal household ID."`
-	Account        *string    `help:"Filter by account name."`
-	FromDate       *time.Time `placeholder:"RFC3339" help:"Include transactions on or after this RFC3339 timestamp."`
-	ToDate         *time.Time `placeholder:"RFC3339" help:"Include transactions on or before this RFC3339 timestamp."`
-	Search         *string    `help:"Case-insensitive search across description and notes."`
-	Sort           string     `help:"Sort field: transaction_date, created_at, amount, or id. Defaults to transaction_date."`
-	Order          string     `name:"order" help:"Sort order: asc or desc. Defaults to desc."`
-	Limit          int32      `default:"100" help:"Maximum number of transactions to return."`
-	Offset         int32      `help:"Number of matching transactions to skip before returning results."`
-	IncludeDeleted bool       `help:"Include soft-deleted transactions."`
-	OnlyDeleted    bool       `help:"Return only soft-deleted transactions."`
+	Format         string  `default:"json" enum:"json,csv" help:"Output format: json or csv."`
+	AuthorID       *int64  `placeholder:"INT-64" help:"Filter by internal author user ID."`
+	HouseholdID    *int64  `placeholder:"INT-64" help:"Filter by internal household ID."`
+	Account        *string `help:"Filter by account name."`
+	FromDate       *string `placeholder:"YYYY-MM-DD|RFC3339" help:"Include transactions on or after this date (YYYY-MM-DD) or RFC3339 timestamp."`
+	ToDate         *string `placeholder:"YYYY-MM-DD|RFC3339" help:"Include transactions on or before this date (YYYY-MM-DD, inclusive through end of day) or RFC3339 timestamp."`
+	Search         *string `help:"Case-insensitive search across description and notes."`
+	Sort           string  `help:"Sort field: transaction_date, created_at, amount, or id. Defaults to transaction_date."`
+	Order          string  `name:"order" help:"Sort order: asc or desc. Defaults to desc."`
+	Limit          int32   `default:"100" help:"Maximum number of transactions to return."`
+	Offset         int32   `help:"Number of matching transactions to skip before returning results."`
+	IncludeDeleted bool    `help:"Include soft-deleted transactions."`
+	OnlyDeleted    bool    `help:"Return only soft-deleted transactions."`
 }
 
 func (c *TransactionListCmd) Run(ctx *runContext) error {
