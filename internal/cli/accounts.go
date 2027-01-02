@@ -42,17 +42,24 @@ func (c *AccountAddCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	request := api.CreateAccountRequest{UserID: userID, Name: c.Name, Kind: c.Kind, PaymentDay: c.PaymentDay, Balance: c.Balance, PocketOf: c.PocketOf}
+	request := api.CreateAccountRequest{Name: c.Name, Kind: c.Kind, PaymentDay: c.PaymentDay, Balance: c.Balance}
 	if request.AsOf, err = instant("--as-of", c.AsOf); err != nil {
 		return err
 	}
-	account, err := ctx.cash.CreateAccount(ctx.Context, request)
+	if c.PocketOf != "" {
+		parentID, err := ctx.resolveAccountID(userID, c.PocketOf)
+		if err != nil {
+			return err
+		}
+		request.PocketOfAccountID = &parentID
+	}
+	account, err := ctx.cash.CreateAccount(ctx.Context, userID, request)
 	return render(ctx, account, err)
 }
 
 type AccountEditCmd struct {
 	userFlag
-	Account    string  `arg:"" help:"Current name."`
+	Account    string  `arg:"" help:"Current name or ID."`
 	Name       *string `help:"New name."`
 	PaymentDay *int    `help:"Cards: day of the month it is paid; 31 is the last day of any month."`
 }
@@ -62,7 +69,11 @@ func (c *AccountEditCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	account, err := ctx.cash.UpdateAccount(ctx.Context, api.UpdateAccountRequest{UserID: userID, Account: c.Account, Name: c.Name, PaymentDay: c.PaymentDay})
+	accountID, err := ctx.resolveAccountID(userID, c.Account)
+	if err != nil {
+		return err
+	}
+	account, err := ctx.cash.UpdateAccount(ctx.Context, userID, accountID, api.UpdateAccountRequest{Name: c.Name, PaymentDay: c.PaymentDay})
 	return render(ctx, account, err)
 }
 
@@ -77,25 +88,34 @@ func (c *AccountCheckCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	request := api.CheckAccountsRequest{UserID: userID}
+	var names, amounts []string
 	for _, value := range c.Balances {
 		// The last "=" splits, so a name may contain one.
 		i := strings.LastIndex(value, "=")
 		if i < 1 || i == len(value)-1 {
 			return NewCLIError("balances are written name=amount, like chequing=1200.50; got " + value)
 		}
-		request.Balances = append(request.Balances, api.BalanceEntry{Account: value[:i], Amount: value[i+1:]})
+		names = append(names, value[:i])
+		amounts = append(amounts, value[i+1:])
 	}
+	request := api.CheckAccountsRequest{}
 	if request.AsOf, err = instant("--as-of", c.AsOf); err != nil {
 		return err
 	}
-	checked, err := ctx.cash.CheckAccounts(ctx.Context, request)
+	ids, err := ctx.resolveAccountIDs(userID, names)
+	if err != nil {
+		return err
+	}
+	for i, id := range ids {
+		request.Balances = append(request.Balances, api.BalanceEntry{AccountID: id, Amount: amounts[i]})
+	}
+	checked, err := ctx.cash.CheckAccounts(ctx.Context, userID, request)
 	return render(ctx, checked, err)
 }
 
 type AccountAcceptCmd struct {
 	userFlag
-	Account string `arg:"" help:"Account name."`
+	Account string `arg:"" help:"Account name or ID."`
 	Reason  string `help:"What it probably was."`
 	Undo    bool   `help:"Stop counting what was accepted at the last check."`
 }
@@ -105,13 +125,17 @@ func (c *AccountAcceptCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	account, err := ctx.cash.AcceptDifference(ctx.Context, api.AcceptDifferenceRequest{UserID: userID, Account: c.Account, Reason: c.Reason, Undo: c.Undo})
+	accountID, err := ctx.resolveAccountID(userID, c.Account)
+	if err != nil {
+		return err
+	}
+	account, err := ctx.cash.AcceptDifference(ctx.Context, userID, accountID, api.AcceptDifferenceRequest{Reason: c.Reason, Undo: c.Undo})
 	return render(ctx, account, err)
 }
 
 type AccountHistoryCmd struct {
 	userFlag
-	Account string `arg:"" help:"Account name."`
+	Account string `arg:"" help:"Account name or ID."`
 }
 
 func (c *AccountHistoryCmd) Run(ctx *runContext) error {
@@ -119,13 +143,17 @@ func (c *AccountHistoryCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	history, err := ctx.cash.GetAccountHistory(ctx.Context, userID, c.Account)
+	accountID, err := ctx.resolveAccountID(userID, c.Account)
+	if err != nil {
+		return err
+	}
+	history, err := ctx.cash.GetAccountHistory(ctx.Context, userID, accountID)
 	return render(ctx, history, err)
 }
 
 type AccountCloseCmd struct {
 	userFlag
-	Account string `arg:"" help:"Account name."`
+	Account string `arg:"" help:"Account name or ID."`
 	On      string `placeholder:"YYYY-MM-DD" help:"Closing day. Default: today."`
 }
 
@@ -134,7 +162,11 @@ func (c *AccountCloseCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	account, err := ctx.cash.CloseAccount(ctx.Context, api.CloseAccountRequest{UserID: userID, Account: c.Account, ClosedOn: c.On})
+	accountID, err := ctx.resolveAccountID(userID, c.Account)
+	if err != nil {
+		return err
+	}
+	account, err := ctx.cash.CloseAccount(ctx.Context, userID, accountID, api.CloseAccountRequest{ClosedOn: c.On})
 	return render(ctx, account, err)
 }
 
@@ -148,7 +180,7 @@ type TransfersCmd struct {
 
 type TransferListCmd struct {
 	userFlag
-	Account string `help:"Only this account's."`
+	Account string `help:"Only this account's (name or ID)."`
 }
 
 func (c *TransferListCmd) Run(ctx *runContext) error {
@@ -156,7 +188,15 @@ func (c *TransferListCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	transfers, err := ctx.cash.ListTransfers(ctx.Context, userID, c.Account)
+	var accountID *int64
+	if c.Account != "" {
+		id, err := ctx.resolveAccountID(userID, c.Account)
+		if err != nil {
+			return err
+		}
+		accountID = &id
+	}
+	transfers, err := ctx.cash.ListTransfers(ctx.Context, userID, accountID)
 	return render(ctx, transfers, err)
 }
 
@@ -185,8 +225,12 @@ func (c *TransferAddCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	transfer, err := ctx.cash.CreateTransfer(ctx.Context, api.CreateTransferRequest{
-		UserID: userID, From: c.From, To: c.To, Amount: c.Amount, On: c.On, At: at, Notes: c.Notes,
+	ids, err := ctx.resolveAccountIDs(userID, []string{c.From, c.To})
+	if err != nil {
+		return err
+	}
+	transfer, err := ctx.cash.CreateTransfer(ctx.Context, userID, api.CreateTransferRequest{
+		FromAccountID: ids[0], ToAccountID: ids[1], Amount: c.Amount, On: c.On, At: at, Notes: c.Notes,
 		Preview: c.Preview, HouseholdIDs: households,
 	})
 	if err != nil || c.Format == "json" {
@@ -205,6 +249,6 @@ func (c *TransferDeleteCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	deleted, err := ctx.cash.DeleteTransfer(ctx.Context, api.DeleteTransferRequest{UserID: userID, ID: c.ID})
+	deleted, err := ctx.cash.DeleteTransfer(ctx.Context, userID, c.ID)
 	return render(ctx, deleted, err)
 }

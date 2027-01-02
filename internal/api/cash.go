@@ -3,7 +3,8 @@ package api
 import "time"
 
 // Money is a decimal string such as "1234.56", calendar days are YYYY-MM-DD and
-// instants are RFC3339. Records are selected by name.
+// instants are RFC3339. Cash endpoints scope requests with ?userId=N and select
+// resources by numeric ID in the URL path or request body.
 
 type CashSettings struct {
 	CushionAmount              string `json:"cushionAmount"`
@@ -18,7 +19,6 @@ type CashSettings struct {
 
 // UpdateCashSettingsRequest changes only the fields that are present.
 type UpdateCashSettingsRequest struct {
-	UserID                     int64   `json:"userId"`
 	CushionAmount              *string `json:"cushionAmount,omitempty"`
 	UpcomingCostsDays          *int    `json:"upcomingCostsDays,omitempty"`
 	TransactionsStaleAfterDays *int    `json:"transactionsStaleAfterDays,omitempty"`
@@ -28,7 +28,6 @@ type UpdateCashSettingsRequest struct {
 }
 
 type SetCheckpointRequest struct {
-	UserID          int64  `json:"userId"`
 	CompleteThrough string `json:"completeThrough"`
 }
 
@@ -37,12 +36,13 @@ type Checkpoint struct {
 }
 
 type Account struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Kind       string `json:"kind"`
-	PaymentDay int    `json:"paymentDay,omitempty"` // cards; 31 is the last day of any month
-	ClosedOn   string `json:"closedOn,omitempty"`
-	PocketOf   string `json:"pocketOf,omitempty"` // the chequing or savings account a pocket is in
+	ID                int64  `json:"id"`
+	Name              string `json:"name"`
+	Kind              string `json:"kind"`
+	PaymentDay        int    `json:"paymentDay,omitempty"` // cards; 31 is the last day of any month
+	ClosedOn          string `json:"closedOn,omitempty"`
+	PocketOf          string `json:"pocketOf,omitempty"`          // the chequing or savings account a pocket is in
+	PocketOfAccountID *int64 `json:"pocketOfAccountId,omitempty"` // ID of that parent account
 }
 
 // AccountStatus is an account as it stands. Its balance is worked out from the
@@ -79,38 +79,32 @@ type AccountReading struct {
 // CreateAccountRequest may carry the opening balance; an account counts only
 // once it has one.
 type CreateAccountRequest struct {
-	UserID     int64      `json:"userId"`
 	Name       string     `json:"name"`
 	Kind       string     `json:"kind"`
 	PaymentDay int        `json:"paymentDay,omitempty"` // cards; the last day of the month if absent
 	Balance    *string    `json:"balance,omitempty"`
 	AsOf       *time.Time `json:"asOf,omitempty"` // now if absent
-	// PocketOf adds a pocket of that chequing or savings account, empty and without a balance
-	// or a kind.
-	PocketOf string `json:"pocketOf,omitempty"`
+	// PocketOfAccountID adds a pocket of that chequing or savings account, empty
+	// and without a balance or a kind.
+	PocketOfAccountID *int64 `json:"pocketOfAccountId,omitempty"`
 }
 
 type UpdateAccountRequest struct {
-	UserID     int64   `json:"userId"`
-	Account    string  `json:"account"`
 	Name       *string `json:"name,omitempty"`
 	PaymentDay *int    `json:"paymentDay,omitempty"`
 }
 
 type CloseAccountRequest struct {
-	UserID   int64  `json:"userId"`
-	Account  string `json:"account"`
 	ClosedOn string `json:"closedOn,omitempty"` // today if absent
 }
 
 type BalanceEntry struct {
-	Account string `json:"account"`
-	Amount  string `json:"amount"` // on cards, positive is owed
+	AccountID int64  `json:"accountId"`
+	Amount    string `json:"amount"` // on cards, positive is owed
 }
 
 // CheckAccountsRequest says what the bank shows at one moment, all or none.
 type CheckAccountsRequest struct {
-	UserID   int64          `json:"userId"`
 	Balances []BalanceEntry `json:"balances"`
 	AsOf     *time.Time     `json:"asOf,omitempty"` // now if absent
 }
@@ -125,38 +119,38 @@ type CheckedAccount struct {
 // AcceptDifferenceRequest counts what the last check found without explaining
 // it; Undo takes that back.
 type AcceptDifferenceRequest struct {
-	UserID  int64  `json:"userId"`
-	Account string `json:"account"`
-	Reason  string `json:"reason,omitempty"`
-	Undo    bool   `json:"undo,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	Undo   bool   `json:"undo,omitempty"`
 }
 
 // AccountHistory lists what the bank showed, newest first.
 type AccountHistory struct {
-	Account  string           `json:"account"`
-	Readings []AccountReading `json:"readings"`
+	AccountID int64            `json:"accountId"`
+	Account   string           `json:"account"`
+	Readings  []AccountReading `json:"readings"`
 }
 
 // Transfer is money between two of the user's accounts. Paying a card is one.
 type Transfer struct {
-	ID     int64      `json:"id"`
-	From   string     `json:"from"`
-	To     string     `json:"to"`
-	Amount string     `json:"amount"`
-	On     string     `json:"on"`
-	At     *time.Time `json:"at,omitempty"`
-	Notes  string     `json:"notes,omitempty"`
+	ID            int64      `json:"id"`
+	FromAccountID int64      `json:"fromAccountId"`
+	ToAccountID   int64      `json:"toAccountId"`
+	From          string     `json:"from"`
+	To            string     `json:"to"`
+	Amount        string     `json:"amount"`
+	On            string     `json:"on"`
+	At            *time.Time `json:"at,omitempty"`
+	Notes         string     `json:"notes,omitempty"`
 }
 
 type CreateTransferRequest struct {
-	UserID  int64      `json:"userId"`
-	From    string     `json:"from"`
-	To      string     `json:"to"`
-	Amount  string     `json:"amount"`
-	On      string     `json:"on,omitempty"`
-	At      *time.Time `json:"at,omitempty"`
-	Notes   string     `json:"notes,omitempty"`
-	Preview bool       `json:"preview,omitempty"` // only show what it would do
+	FromAccountID int64      `json:"fromAccountId"`
+	ToAccountID   int64      `json:"toAccountId"`
+	Amount        string     `json:"amount"`
+	On            string     `json:"on,omitempty"`
+	At            *time.Time `json:"at,omitempty"`
+	Notes         string     `json:"notes,omitempty"`
+	Preview       bool       `json:"preview,omitempty"` // only show what it would do
 	// HouseholdIDs are those whose budgets count next month.
 	HouseholdIDs []int64 `json:"householdIds,omitempty"`
 }
@@ -170,6 +164,7 @@ type AddedTransfer struct {
 }
 
 type PocketEffect struct {
+	PocketID  int64      `json:"pocketId,omitempty"`
 	Name      string     `json:"name"`
 	NextMonth string     `json:"nextMonth"` // YYYY-MM
 	Before    PocketSide `json:"before"`
@@ -184,11 +179,6 @@ type PocketSide struct {
 	// when no pay is known for next month.
 	FreeToSpend   *string `json:"freeToSpend"`
 	NextMonthLeft *string `json:"nextMonthLeft"`
-}
-
-type DeleteTransferRequest struct {
-	UserID int64 `json:"userId"`
-	ID     int64 `json:"id"`
 }
 
 type DeletedTransfer struct {
@@ -209,7 +199,6 @@ type PaySource struct {
 }
 
 type CreatePaySourceRequest struct {
-	UserID    int64  `json:"userId"`
 	Name      string `json:"name"`
 	Frequency string `json:"frequency"`
 	AnchorOn  string `json:"anchorOn"`
@@ -220,8 +209,6 @@ type CreatePaySourceRequest struct {
 }
 
 type UpdatePaySourceRequest struct {
-	UserID    int64   `json:"userId"`
-	Source    string  `json:"source"`
 	Name      *string `json:"name,omitempty"`
 	Frequency *string `json:"frequency,omitempty"`
 	AnchorOn  *string `json:"anchorOn,omitempty"`
@@ -231,6 +218,7 @@ type UpdatePaySourceRequest struct {
 
 // Payroll is what a job pays and holds back.
 type Payroll struct {
+	PaySourceID       int64          `json:"paySourceId"`
 	Source            string         `json:"source"`
 	Salaries          []SalaryRate   `json:"salaries"`
 	RetirementPercent float64        `json:"retirementPercent"`        // of gross
@@ -279,8 +267,6 @@ type WorkedPay struct {
 
 // UpdatePayrollRequest changes what it holds, all of it or nothing.
 type UpdatePayrollRequest struct {
-	UserID            int64          `json:"userId"`
-	Source            string         `json:"source,omitempty"`
 	RetirementPercent *float64       `json:"retirementPercent,omitempty"`
 	RetirementFrom    *string        `json:"retirementFrom,omitempty"` // YYYY-MM; empty is always
 	TaxAtSource       *bool          `json:"taxAtSource,omitempty"`
@@ -294,8 +280,6 @@ type UpdatePayrollRequest struct {
 }
 
 type EndPaySourceRequest struct {
-	UserID    int64  `json:"userId"`
-	Source    string `json:"source,omitempty"`
 	LastPayOn string `json:"lastPayOn"`
 }
 
@@ -420,17 +404,19 @@ type CashTotals struct {
 }
 
 type CashPay struct {
-	Source   string `json:"source"`
-	PayOn    string `json:"payOn"`
-	Date     string `json:"date"` // the day received, else payOn
-	Amount   string `json:"amount"`
-	Received bool   `json:"received"`
-	State    string `json:"state"`
-	Counted  string `json:"counted"`
-	Waiting  bool   `json:"waiting,omitempty"` // due, said not to have landed, and taken as coming
+	PaySourceID int64  `json:"paySourceId,omitempty"`
+	Source      string `json:"source"`
+	PayOn       string `json:"payOn"`
+	Date        string `json:"date"` // the day received, else payOn
+	Amount      string `json:"amount"`
+	Received    bool   `json:"received"`
+	State       string `json:"state"`
+	Counted     string `json:"counted"`
+	Waiting     bool   `json:"waiting,omitempty"` // due, said not to have landed, and taken as coming
 }
 
 type CashCostItem struct {
+	CostID          int64   `json:"costId,omitempty"`
 	Name            string  `json:"name"`
 	Kind            string  `json:"kind"`  // one_off, bill or subscription
 	DueOn           string  `json:"dueOn"` // identifies the occurrence
@@ -487,6 +473,7 @@ type CashDay struct {
 
 // Pay is one payday, derived or stored.
 type Pay struct {
+	PaySourceID    int64      `json:"paySourceId"`
 	Source         string     `json:"source"`
 	PayOn          string     `json:"payOn"`
 	State          string     `json:"state"` // as the position uses it
@@ -500,10 +487,10 @@ type Pay struct {
 }
 
 type ListPaysQuery struct {
-	UserID int64
-	Source string // empty lists every current source
-	From   string
-	To     string
+	UserID      int64
+	PaySourceID *int64 // nil lists every current source
+	From        string
+	To          string
 }
 
 type ScheduledPay struct {
@@ -512,35 +499,25 @@ type ScheduledPay struct {
 }
 
 type LoadPayScheduleRequest struct {
-	UserID int64          `json:"userId"`
-	Source string         `json:"source,omitempty"`
-	Pays   []ScheduledPay `json:"pays"`
+	Pays []ScheduledPay `json:"pays"`
 }
 
 type LoadedPaySchedule struct {
-	Source string `json:"source"`
-	Count  int    `json:"count"`
-	First  string `json:"first"`
-	Last   string `json:"last"`
+	PaySourceID int64  `json:"paySourceId"`
+	Source      string `json:"source"`
+	Count       int    `json:"count"`
+	First       string `json:"first"`
+	Last        string `json:"last"`
 }
 
 // Marks take a day (On), or the exact instant (At) when it is known, never both.
 // With neither, it happened today, at a time nobody said.
 
 type ReceivePayRequest struct {
-	UserID int64      `json:"userId"`
-	Source string     `json:"source,omitempty"`
-	PayOn  string     `json:"payOn"`
 	Amount string     `json:"amount"`
 	Gross  *string    `json:"gross,omitempty"` // absent is what the salary gives
 	On     string     `json:"on,omitempty"`
 	At     *time.Time `json:"at,omitempty"`
-}
-
-type PayRequest struct {
-	UserID int64  `json:"userId"`
-	Source string `json:"source,omitempty"`
-	PayOn  string `json:"payOn"`
 }
 
 // ---- planned costs, bills and subscriptions ----
@@ -570,7 +547,9 @@ type PlannedCost struct {
 	Category          string  `json:"category,omitempty"` // code
 	HouseholdID       *int64  `json:"householdId,omitempty"`
 	FromAccount       string  `json:"fromAccount,omitempty"`      // absent is chequing
+	FromAccountID     *int64  `json:"fromAccountId,omitempty"`    // ID of that account
 	Pocket            string  `json:"pocket,omitempty"`           // where it is saved up
+	PocketID          *int64  `json:"pocketId,omitempty"`         // ID of that pocket
 	StatementPattern  string  `json:"statementPattern,omitempty"` // a regular expression for what statements call it
 	SaveUp            *bool   `json:"saveUp,omitempty"`           // absent follows the settings
 	SaveFrom          string  `json:"saveFrom,omitempty"`         // YYYY-MM; absent is when it was added
@@ -618,7 +597,6 @@ type SuggestedPayment struct {
 }
 
 type CreatePlannedCostRequest struct {
-	UserID            int64  `json:"userId"`
 	Name              string `json:"name"`
 	Kind              string `json:"kind,omitempty"` // one_off, or bill when it repeats
 	Amount            string `json:"amount"`
@@ -628,8 +606,8 @@ type CreatePlannedCostRequest struct {
 	EndsOn            string `json:"endsOn,omitempty"`
 	Category          string `json:"category,omitempty"`
 	HouseholdID       *int64 `json:"householdId,omitempty"`
-	FromAccount       string `json:"fromAccount,omitempty"`
-	Pocket            string `json:"pocket,omitempty"` // one of its own in chequing if absent
+	FromAccountID     *int64 `json:"fromAccountId,omitempty"`
+	PocketID          *int64 `json:"pocketId,omitempty"` // one of its own in chequing if absent
 	StatementPattern  string `json:"statementPattern,omitempty"`
 	SaveUp            *bool  `json:"saveUp,omitempty"`
 	SaveFrom          string `json:"saveFrom,omitempty"` // YYYY-MM
@@ -638,8 +616,6 @@ type CreatePlannedCostRequest struct {
 }
 
 type UpdatePlannedCostRequest struct {
-	UserID int64   `json:"userId"`
-	Cost   string  `json:"cost"`
 	Name   *string `json:"name,omitempty"`
 	Kind   *string `json:"kind,omitempty"`
 	Amount *string `json:"amount,omitempty"`
@@ -654,9 +630,9 @@ type UpdatePlannedCostRequest struct {
 	ClearCategory     bool    `json:"clearCategory,omitempty"` // also clears the household and budget month
 	HouseholdID       *int64  `json:"householdId,omitempty"`
 	ClearHouseholdID  bool    `json:"clearHouseholdId,omitempty"`
-	FromAccount       *string `json:"fromAccount,omitempty"`
+	FromAccountID     *int64  `json:"fromAccountId,omitempty"`
 	ClearFromAccount  bool    `json:"clearFromAccount,omitempty"`
-	Pocket            *string `json:"pocket,omitempty"`
+	PocketID          *int64  `json:"pocketId,omitempty"`
 	ClearPocket       bool    `json:"clearPocket,omitempty"`      // back to one of its own in chequing
 	StatementPattern  *string `json:"statementPattern,omitempty"` // empty removes it
 	SaveUp            *bool   `json:"saveUp,omitempty"`
@@ -668,13 +644,18 @@ type UpdatePlannedCostRequest struct {
 }
 
 type EndPlannedCostRequest struct {
-	UserID int64  `json:"userId"`
-	Cost   string `json:"cost"`
 	LastOn string `json:"lastOn"`
+}
+
+type ListUpcomingCostsQuery struct {
+	UserID int64
+	CostID *int64
+	To     string
 }
 
 // Occurrence is one due date of a planned cost. DueOn identifies it, even when moved.
 type Occurrence struct {
+	CostID         int64   `json:"costId"`
 	Cost           string  `json:"cost"`
 	Kind           string  `json:"kind"`
 	DueOn          string  `json:"dueOn"`
@@ -689,18 +670,9 @@ type Occurrence struct {
 	MoreComing     bool    `json:"moreComing,omitempty"`
 }
 
-type OccurrenceRequest struct {
-	UserID int64  `json:"userId"`
-	Cost   string `json:"cost"`
-	DueOn  string `json:"dueOn"`
-}
-
 // ChangeOccurrenceRequest changes what is given and keeps the rest; Reset goes
 // back to the rule.
 type ChangeOccurrenceRequest struct {
-	UserID  int64   `json:"userId"`
-	Cost    string  `json:"cost"`
-	DueOn   string  `json:"dueOn"`
 	MovedTo string  `json:"movedTo,omitempty"`
 	Amount  *string `json:"amount,omitempty"`
 	Reset   bool    `json:"reset,omitempty"`
@@ -710,9 +682,6 @@ type ChangeOccurrenceRequest struct {
 // those linked before. Close says nothing more is coming, whatever they add up
 // to, and More that more is. Either may come without a transaction.
 type LinkTransactionRequest struct {
-	UserID         int64   `json:"userId"`
-	Cost           string  `json:"cost"`
-	DueOn          string  `json:"dueOn"`
 	TransactionIDs []int64 `json:"transactionIds,omitempty"`
 	Close          bool    `json:"close,omitempty"`
 	More           bool    `json:"more,omitempty"`
@@ -721,8 +690,5 @@ type LinkTransactionRequest struct {
 // UnlinkTransactionRequest says which transactions did not pay a cost, linked or
 // recognised by name. They are not recognised as it again.
 type UnlinkTransactionRequest struct {
-	UserID         int64   `json:"userId"`
-	Cost           string  `json:"cost"`
-	DueOn          string  `json:"dueOn"`
 	TransactionIDs []int64 `json:"transactionIds"`
 }

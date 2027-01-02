@@ -84,10 +84,21 @@ func (c *CostAddCmd) Run(ctx *runContext) error {
 	if err := c.check(ctx); err != nil {
 		return err
 	}
-	cost, err := ctx.cash.CreatePlannedCost(ctx.Context, api.CreatePlannedCostRequest{
-		UserID: userID, Name: c.Name, Kind: "one_off", Amount: c.Amount, Rough: c.Rough, FirstDueOn: c.Due,
+	var fromPtr, pocketPtr *string
+	if c.FromAccount != "" {
+		fromPtr = &c.FromAccount
+	}
+	if c.Pocket != "" {
+		pocketPtr = &c.Pocket
+	}
+	fromID, pocketID, err := ctx.resolveOptionalAccountPair(userID, fromPtr, pocketPtr)
+	if err != nil {
+		return err
+	}
+	cost, err := ctx.cash.CreatePlannedCost(ctx.Context, userID, api.CreatePlannedCostRequest{
+		Name: c.Name, Kind: "one_off", Amount: c.Amount, Rough: c.Rough, FirstDueOn: c.Due,
 		Category: c.Category, HouseholdID: c.HouseholdID, BudgetMonthOffset: c.offset(),
-		FromAccount: c.FromAccount, Pocket: c.Pocket, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, Notes: c.Notes,
+		FromAccountID: fromID, PocketID: pocketID, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, Notes: c.Notes,
 	})
 	return render(ctx, cost, err)
 }
@@ -111,11 +122,15 @@ type costEdits struct {
 	Notes           *string `help:"Notes."`
 }
 
-func (e costEdits) request(userID int64, cost string) api.UpdatePlannedCostRequest {
+func (e costEdits) request(ctx *runContext, userID int64) (api.UpdatePlannedCostRequest, error) {
+	fromID, pocketID, err := ctx.resolveOptionalAccountPair(userID, e.FromAccount, e.Pocket)
+	if err != nil {
+		return api.UpdatePlannedCostRequest{}, err
+	}
 	request := api.UpdatePlannedCostRequest{
-		UserID: userID, Cost: cost, Name: e.Name, FirstDueOn: e.Due, Category: e.Category, ClearCategory: e.NoCategory,
-		HouseholdID: e.HouseholdID, ClearHouseholdID: e.Personal, FromAccount: e.FromAccount, ClearFromAccount: e.FromChequing,
-		Pocket: e.Pocket, ClearPocket: e.OwnPocket, SaveUp: e.SaveUp, SaveFrom: e.SaveFrom, Rough: e.Rough, Notes: e.Notes,
+		Name: e.Name, FirstDueOn: e.Due, Category: e.Category, ClearCategory: e.NoCategory,
+		HouseholdID: e.HouseholdID, ClearHouseholdID: e.Personal, FromAccountID: fromID, ClearFromAccount: e.FromChequing,
+		PocketID: pocketID, ClearPocket: e.OwnPocket, SaveUp: e.SaveUp, SaveFrom: e.SaveFrom, Rough: e.Rough, Notes: e.Notes,
 	}
 	if e.NextMonthBudget != nil {
 		offset := 0
@@ -124,13 +139,13 @@ func (e costEdits) request(userID int64, cost string) api.UpdatePlannedCostReque
 		}
 		request.BudgetMonthOffset = &offset
 	}
-	return request
+	return request, nil
 }
 
 type CostEditCmd struct {
 	userFlag
 	costEdits
-	Cost   string  `arg:"" help:"Current name."`
+	Cost   string  `arg:"" help:"Current name or ID."`
 	Amount *string `help:"Amount."`
 }
 
@@ -139,15 +154,22 @@ func (c *CostEditCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	request := c.request(userID, c.Cost)
+	costID, err := ctx.resolveCostID(userID, c.Cost)
+	if err != nil {
+		return err
+	}
+	request, err := c.request(ctx, userID)
+	if err != nil {
+		return err
+	}
 	request.Amount = c.Amount
-	cost, err := ctx.cash.UpdatePlannedCost(ctx.Context, request)
+	cost, err := ctx.cash.UpdatePlannedCost(ctx.Context, userID, costID, request)
 	return render(ctx, cost, err)
 }
 
 type CostEndCmd struct {
 	userFlag
-	Cost string `arg:"" help:"Cost name."`
+	Cost string `arg:"" help:"Cost name or ID."`
 	Last string `required:"" placeholder:"YYYY-MM-DD" help:"No due dates after this day."`
 }
 
@@ -156,13 +178,18 @@ func (c *CostEndCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	cost, err := ctx.cash.EndPlannedCost(ctx.Context, api.EndPlannedCostRequest{UserID: userID, Cost: c.Cost, LastOn: c.Last})
+	costID, err := ctx.resolveCostID(userID, c.Cost)
+	if err != nil {
+		return err
+	}
+	cost, err := ctx.cash.EndPlannedCost(ctx.Context, userID, costID, api.EndPlannedCostRequest{LastOn: c.Last})
 	return render(ctx, cost, err)
 }
 
 type CostUpcomingCmd struct {
 	userFlag
-	To string `placeholder:"YYYY-MM-DD" help:"Default: 60 days ahead."`
+	Cost string `help:"Only this planned cost (name or ID)."`
+	To   string `placeholder:"YYYY-MM-DD" help:"Default: 60 days ahead."`
 }
 
 func (c *CostUpcomingCmd) Run(ctx *runContext) error {
@@ -170,13 +197,21 @@ func (c *CostUpcomingCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	items, err := ctx.cash.ListUpcomingCosts(ctx.Context, userID, c.To)
+	var costID *int64
+	if c.Cost != "" {
+		id, err := ctx.resolveCostID(userID, c.Cost)
+		if err != nil {
+			return err
+		}
+		costID = &id
+	}
+	items, err := ctx.cash.ListUpcomingCosts(ctx.Context, api.ListUpcomingCostsQuery{UserID: userID, CostID: costID, To: c.To})
 	return render(ctx, items, err)
 }
 
 // occurrenceArgs name one due date of a cost.
 type occurrenceArgs struct {
-	Cost  string `arg:"" help:"Cost name."`
+	Cost  string `arg:"" help:"Cost name or ID."`
 	DueOn string `arg:"" name:"date" help:"Its due date (YYYY-MM-DD), as 'costs upcoming' shows in dueOn."`
 }
 
@@ -190,7 +225,11 @@ func (c *CostSkipCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	item, err := ctx.cash.SkipOccurrence(ctx.Context, api.OccurrenceRequest{UserID: userID, Cost: c.Cost, DueOn: c.DueOn})
+	costID, err := ctx.resolveCostID(userID, c.Cost)
+	if err != nil {
+		return err
+	}
+	item, err := ctx.cash.SkipOccurrence(ctx.Context, userID, costID, c.DueOn)
 	return render(ctx, item, err)
 }
 
@@ -207,8 +246,12 @@ func (c *CostChangeCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	item, err := ctx.cash.ChangeOccurrence(ctx.Context, api.ChangeOccurrenceRequest{
-		UserID: userID, Cost: c.Cost, DueOn: c.DueOn, MovedTo: c.To, Amount: c.Amount, Reset: c.Reset,
+	costID, err := ctx.resolveCostID(userID, c.Cost)
+	if err != nil {
+		return err
+	}
+	item, err := ctx.cash.ChangeOccurrence(ctx.Context, userID, costID, c.DueOn, api.ChangeOccurrenceRequest{
+		MovedTo: c.To, Amount: c.Amount, Reset: c.Reset,
 	})
 	return render(ctx, item, err)
 }
@@ -229,8 +272,12 @@ func (c *CostLinkCmd) Run(ctx *runContext) error {
 	if len(c.TransactionID) == 0 && !c.Close && !c.More {
 		return NewCLIError("say which transaction paid it with --transaction-id N, or use --close or --more")
 	}
-	item, err := ctx.cash.LinkTransaction(ctx.Context, api.LinkTransactionRequest{
-		UserID: userID, Cost: c.Cost, DueOn: c.DueOn, TransactionIDs: c.TransactionID, Close: c.Close, More: c.More,
+	costID, err := ctx.resolveCostID(userID, c.Cost)
+	if err != nil {
+		return err
+	}
+	item, err := ctx.cash.LinkTransaction(ctx.Context, userID, costID, c.DueOn, api.LinkTransactionRequest{
+		TransactionIDs: c.TransactionID, Close: c.Close, More: c.More,
 	})
 	return render(ctx, item, err)
 }
@@ -246,8 +293,12 @@ func (c *CostUnlinkCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	item, err := ctx.cash.UnlinkTransaction(ctx.Context, api.UnlinkTransactionRequest{
-		UserID: userID, Cost: c.Cost, DueOn: c.DueOn, TransactionIDs: c.TransactionID,
+	costID, err := ctx.resolveCostID(userID, c.Cost)
+	if err != nil {
+		return err
+	}
+	item, err := ctx.cash.UnlinkTransaction(ctx.Context, userID, costID, c.DueOn, api.UnlinkTransactionRequest{
+		TransactionIDs: c.TransactionID,
 	})
 	return render(ctx, item, err)
 }
@@ -262,6 +313,10 @@ func (c *CostUndoCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	item, err := ctx.cash.UndoOccurrence(ctx.Context, api.OccurrenceRequest{UserID: userID, Cost: c.Cost, DueOn: c.DueOn})
+	costID, err := ctx.resolveCostID(userID, c.Cost)
+	if err != nil {
+		return err
+	}
+	item, err := ctx.cash.UndoOccurrence(ctx.Context, userID, costID, c.DueOn)
 	return render(ctx, item, err)
 }

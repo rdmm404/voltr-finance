@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strings"
 
 	"rdmm404/voltr-finance/internal/api"
 	appcash "rdmm404/voltr-finance/internal/app/cash"
@@ -23,43 +22,6 @@ func (h *Handler) paySource(item appcash.IncomeSource) api.PaySource {
 	return out
 }
 
-// resolveSource finds a source by name, or the only current one when no name is
-// given. An open source wins over an ended one of the same name.
-func (h *Handler) resolveSource(ctx context.Context, userID int64, name string) (appcash.IncomeSource, error) {
-	items, err := h.service.ListIncomeSources(ctx, userID)
-	if err != nil {
-		return appcash.IncomeSource{}, err
-	}
-	name = strings.TrimSpace(name)
-	var current, named []appcash.IncomeSource
-	known := []string{}
-	for _, item := range items {
-		open := item.EndsOn == "" || item.EndsOn >= h.today()
-		if open {
-			current = append(current, item)
-			known = append(known, item.Name)
-		}
-		if strings.EqualFold(item.Name, name) {
-			if item.EndsOn == "" {
-				return item, nil
-			}
-			named = append(named, item)
-		}
-	}
-	switch {
-	case name != "" && len(named) > 0:
-		return named[len(named)-1], nil
-	case name != "":
-		return appcash.IncomeSource{}, notFoundAmong("pay source", name, known)
-	case len(current) == 1:
-		return current[0], nil
-	case len(current) == 0:
-		return appcash.IncomeSource{}, apperrors.Validation("there is no pay source yet, add one first")
-	default:
-		return appcash.IncomeSource{}, apperrors.Validation("there is more than one pay source, name one of: " + strings.Join(known, ", "))
-	}
-}
-
 func (h *Handler) listPaySources(w http.ResponseWriter, request *http.Request) {
 	userID, ok := h.queryUser(w, request)
 	if !ok {
@@ -74,8 +36,12 @@ func (h *Handler) listPaySources(w http.ResponseWriter, request *http.Request) {
 }
 
 func (h *Handler) addPaySource(w http.ResponseWriter, request *http.Request) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
 	var body api.CreatePaySourceRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	if !h.support.Decode(w, request, &body) {
 		return
 	}
 	var item appcash.IncomeSource
@@ -89,7 +55,7 @@ func (h *Handler) addPaySource(w http.ResponseWriter, request *http.Request) {
 		err = dateErr
 	}
 	if err == nil {
-		item, err = h.service.AddIncomeSource(request.Context(), body.UserID, appcash.IncomeSourceInput{
+		item, err = h.service.AddIncomeSource(request.Context(), userID, appcash.IncomeSourceInput{
 			Name: body.Name, Frequency: appcash.Frequency(body.Frequency), AnchorOn: anchor,
 			SecondDay: body.SecondDay, SalaryCents: salary, FixedNetCents: net,
 		})
@@ -98,15 +64,23 @@ func (h *Handler) addPaySource(w http.ResponseWriter, request *http.Request) {
 }
 
 func (h *Handler) updatePaySource(w http.ResponseWriter, request *http.Request) {
-	var body api.UpdatePaySourceRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	item, err := h.editSource(request.Context(), body)
+	id, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	var body api.UpdatePaySourceRequest
+	if !h.support.Decode(w, request, &body) {
+		return
+	}
+	item, err := h.editSource(request.Context(), userID, id, body)
 	h.reply(w, request, http.StatusOK, h.paySource(item), err)
 }
 
-func (h *Handler) editSource(ctx context.Context, body api.UpdatePaySourceRequest) (appcash.IncomeSource, error) {
+func (h *Handler) editSource(ctx context.Context, userID, id int64, body api.UpdatePaySourceRequest) (appcash.IncomeSource, error) {
 	var edit appcash.IncomeSourcePatch
 	if body.Name == nil && body.Frequency == nil && body.AnchorOn == nil && body.SecondDay == nil && body.FixedNet == nil {
 		return appcash.IncomeSource{}, apperrors.Validation("give at least one thing to change")
@@ -141,14 +115,10 @@ func (h *Handler) editSource(ctx context.Context, body api.UpdatePaySourceReques
 		}
 		edit.FixedNetCents = patch.Set(net)
 	}
-	source, err := h.resolveSource(ctx, body.UserID, body.Source)
-	if err != nil {
-		return source, err
+	if err := h.service.EditIncomeSource(ctx, userID, appcash.Ref{ID: id}, edit); err != nil {
+		return appcash.IncomeSource{}, err
 	}
-	if err := h.service.EditIncomeSource(ctx, body.UserID, appcash.Ref{ID: source.ID}, edit); err != nil {
-		return source, err
-	}
-	return h.sourceByID(ctx, body.UserID, source.ID)
+	return h.sourceByID(ctx, userID, id)
 }
 
 func (h *Handler) sourceByID(ctx context.Context, userID, id int64) (appcash.IncomeSource, error) {
@@ -164,19 +134,26 @@ func (h *Handler) sourceByID(ctx context.Context, userID, id int64) (appcash.Inc
 }
 
 func (h *Handler) endPaySource(w http.ResponseWriter, request *http.Request) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
+	id, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
 	var body api.EndPaySourceRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	if !h.support.Decode(w, request, &body) {
 		return
 	}
 	ctx := request.Context()
 	var item appcash.IncomeSource
 	last, err := requiredDate("lastPayOn", body.LastPayOn)
 	if err == nil {
-		item, err = h.resolveSource(ctx, body.UserID, body.Source)
+		err = h.service.EndIncomeSource(ctx, userID, appcash.Ref{ID: id}, last)
 	}
 	if err == nil {
-		err = h.service.EndIncomeSource(ctx, body.UserID, appcash.Ref{ID: item.ID}, last)
-		item.EndsOn = last
+		item, err = h.sourceByID(ctx, userID, id)
 	}
 	h.reply(w, request, http.StatusOK, h.paySource(item), err)
 }

@@ -94,10 +94,21 @@ func (c *RecurringAddCmd) Run(ctx *runContext) error {
 	if c.Subscription {
 		kind = "subscription"
 	}
-	cost, err := ctx.cash.CreatePlannedCost(ctx.Context, api.CreatePlannedCostRequest{
-		UserID: userID, Name: c.Name, Kind: kind, Amount: c.Amount, Rough: c.Rough, FirstDueOn: c.Due, Every: repeats, EndsOn: c.Until,
-		Category: c.Category, HouseholdID: c.HouseholdID, BudgetMonthOffset: c.offset(), FromAccount: c.FromAccount,
-		Pocket: c.Pocket, StatementPattern: c.StatementPattern, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, Notes: c.Notes,
+	var fromPtr, pocketPtr *string
+	if c.FromAccount != "" {
+		fromPtr = &c.FromAccount
+	}
+	if c.Pocket != "" {
+		pocketPtr = &c.Pocket
+	}
+	fromID, pocketID, err := ctx.resolveOptionalAccountPair(userID, fromPtr, pocketPtr)
+	if err != nil {
+		return err
+	}
+	cost, err := ctx.cash.CreatePlannedCost(ctx.Context, userID, api.CreatePlannedCostRequest{
+		Name: c.Name, Kind: kind, Amount: c.Amount, Rough: c.Rough, FirstDueOn: c.Due, Every: repeats, EndsOn: c.Until,
+		Category: c.Category, HouseholdID: c.HouseholdID, BudgetMonthOffset: c.offset(), FromAccountID: fromID,
+		PocketID: pocketID, StatementPattern: c.StatementPattern, SaveUp: c.SaveUp, SaveFrom: c.SaveFrom, Notes: c.Notes,
 	})
 	return render(ctx, cost, err)
 }
@@ -105,7 +116,7 @@ func (c *RecurringAddCmd) Run(ctx *runContext) error {
 type RecurringEditCmd struct {
 	userFlag
 	costEdits
-	Payment          string  `arg:"" help:"Current name."`
+	Payment          string  `arg:"" help:"Current name or ID."`
 	Kind             *string `help:"bill or subscription."`
 	Every            string  `help:"How often: week, month, year, or a number of them like 2weeks or 3months."`
 	StatementPattern *string `placeholder:"REGEX" help:"What statements call it, a regular expression. Empty matches its own name only."`
@@ -119,24 +130,33 @@ func (c *RecurringEditCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	request := c.request(userID, c.Payment)
-	request.Kind, request.ClearSaveUp, request.EndsOn, request.StatementPattern = c.Kind, c.SaveUpBySettings, c.Until, c.StatementPattern
+	var parsedEvery *api.Every
 	if c.Every != "" {
-		if request.Every, err = every(c.Every); err != nil {
+		if parsedEvery, err = every(c.Every); err != nil {
 			return err
 		}
 	}
+	costID, err := ctx.resolveCostID(userID, c.Payment)
+	if err != nil {
+		return err
+	}
+	request, err := c.request(ctx, userID)
+	if err != nil {
+		return err
+	}
+	request.Kind, request.ClearSaveUp, request.EndsOn, request.StatementPattern = c.Kind, c.SaveUpBySettings, c.Until, c.StatementPattern
+	request.Every = parsedEvery
 	if c.NoEnd {
 		none := ""
 		request.EndsOn = &none
 	}
-	cost, err := ctx.cash.UpdatePlannedCost(ctx.Context, request)
+	cost, err := ctx.cash.UpdatePlannedCost(ctx.Context, userID, costID, request)
 	return render(ctx, cost, err)
 }
 
 type RecurringPriceCmd struct {
 	userFlag
-	Payment string `arg:"" help:"Name."`
+	Payment string `arg:"" help:"Name or ID."`
 	Amount  string `arg:"" help:"New price."`
 	From    string `placeholder:"YYYY-MM-DD" help:"First due date it applies to. Default: the next unpaid one."`
 }
@@ -146,7 +166,11 @@ func (c *RecurringPriceCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	cost, err := ctx.cash.UpdatePlannedCost(ctx.Context, api.UpdatePlannedCostRequest{UserID: userID, Cost: c.Payment, Amount: &c.Amount, PriceFrom: c.From})
+	costID, err := ctx.resolveCostID(userID, c.Payment)
+	if err != nil {
+		return err
+	}
+	cost, err := ctx.cash.UpdatePlannedCost(ctx.Context, userID, costID, api.UpdatePlannedCostRequest{Amount: &c.Amount, PriceFrom: c.From})
 	return render(ctx, cost, err)
 }
 

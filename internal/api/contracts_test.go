@@ -13,12 +13,13 @@ func TestVersionedRouteContracts(t *testing.T) {
 		HouseholdsPath, HouseholdPath, HouseholdUsersPath, HouseholdResolvePath,
 		CategoriesPath, CategoryPath,
 		MonthlyBudgetsPath, BudgetReportPath, BudgetLinesPath, BudgetLinePath, BudgetMovesPath, BudgetChangesPath,
-		CashSettingsPath, CashCheckpointsPath, CashAccountsPath, CashAccountClosePath, CashAccountCheckPath, CashAccountAcceptPath, CashAccountHistoryPath,
-		CashTransfersPath, CashTransferDeletePath, CashRecurringPath, CashSuggestionsPath,
-		CashPaySourcesPath, CashPaySourceEndPath, CashPayrollPath, CashPositionPath, CashPaysPath, CashPaySchedulePath,
-		CashPayReceivePath, CashPayUndoPath, CashPayWaitingPath, CashCostsPath,
-		CashCostEndPath, CashCostUpcomingPath, CashCostSkipPath, CashCostChangePath,
-		CashCostLinkPath, CashCostUndoPath,
+		CashSettingsPath, CashCheckpointsPath,
+		CashAccountsPath, CashAccountPath, CashAccountClosePath, CashAccountAcceptPath, CashAccountHistoryPath, CashAccountChecksPath,
+		CashTransfersPath, CashTransferPath, CashRecurringPath, CashSuggestionsPath,
+		CashPaySourcesPath, CashPaySourcePath, CashPaySourceEndPath, CashPaySourcePayrollPath, CashPaySourceSchedulePath,
+		CashPositionPath, CashPaysPath, CashPayReceivePath, CashPayUndoPath, CashPayWaitingPath,
+		CashCostsPath, CashCostPath, CashCostEndPath, CashCostUpcomingPath,
+		CashCostSkipPath, CashCostChangePath, CashCostLinkPath, CashCostUnlinkPath, CashCostUndoPath,
 	}
 	for _, route := range routes {
 		if !strings.HasPrefix(route, APIPrefix+"/") {

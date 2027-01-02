@@ -245,13 +245,13 @@ func position(item appcash.Position, n names) api.CashPosition {
 	orderNotices(result.Warnings, result.Accounts)
 	for _, v := range item.Pays {
 		result.Pays = append(result.Pays, api.CashPay{
-			Source: v.Source, PayOn: string(v.PayOn), Date: string(v.Date), Amount: money(v.AmountCents),
+			PaySourceID: v.IncomeSourceID, Source: v.Source, PayOn: string(v.PayOn), Date: string(v.Date), Amount: money(v.AmountCents),
 			Received: v.Received, State: string(v.State), Counted: money(v.CountedCents), Waiting: v.Waiting,
 		})
 	}
 	for _, v := range item.Costs {
 		cost := api.CashCostItem{
-			Name: v.Name, Kind: string(v.Kind), DueOn: string(v.DueOn), Date: string(v.Date), Amount: money(v.AmountCents), Status: string(v.Status),
+			CostID: v.PlannedCostID, Name: v.Name, Kind: string(v.Kind), DueOn: string(v.DueOn), Date: string(v.Date), Amount: money(v.AmountCents), Status: string(v.Status),
 			Paid: money(v.PaidCents), PaidOn: string(v.PaidOn), FromAccount: n.account(v.PaidFromAccountID), TransactionIDs: v.TransactionIDs, Matched: v.Matched, MoreComing: v.MoreComing,
 			Rough: v.Varies, FromSavings: v.FromSavings, Counted: money(v.CountedCents),
 		}

@@ -9,44 +9,44 @@ import (
 type cashClient interface {
 	GetCashPosition(context.Context, int64, []int64, bool) (api.CashPosition, error)
 	GetCashSettings(context.Context, int64) (api.CashSettings, error)
-	UpdateCashSettings(context.Context, api.UpdateCashSettingsRequest) (api.CashSettings, error)
-	SetCheckpoint(context.Context, api.SetCheckpointRequest) (api.Checkpoint, error)
+	UpdateCashSettings(context.Context, int64, api.UpdateCashSettingsRequest) (api.CashSettings, error)
+	SetCheckpoint(context.Context, int64, api.SetCheckpointRequest) (api.Checkpoint, error)
 
 	ListAccounts(context.Context, int64) ([]api.AccountStatus, error)
-	CreateAccount(context.Context, api.CreateAccountRequest) (api.AccountStatus, error)
-	UpdateAccount(context.Context, api.UpdateAccountRequest) (api.Account, error)
-	CloseAccount(context.Context, api.CloseAccountRequest) (api.Account, error)
-	CheckAccounts(context.Context, api.CheckAccountsRequest) ([]api.CheckedAccount, error)
-	AcceptDifference(context.Context, api.AcceptDifferenceRequest) (api.AccountStatus, error)
-	GetAccountHistory(context.Context, int64, string) (api.AccountHistory, error)
+	CreateAccount(context.Context, int64, api.CreateAccountRequest) (api.AccountStatus, error)
+	UpdateAccount(context.Context, int64, int64, api.UpdateAccountRequest) (api.Account, error)
+	CloseAccount(context.Context, int64, int64, api.CloseAccountRequest) (api.Account, error)
+	CheckAccounts(context.Context, int64, api.CheckAccountsRequest) ([]api.CheckedAccount, error)
+	AcceptDifference(context.Context, int64, int64, api.AcceptDifferenceRequest) (api.AccountStatus, error)
+	GetAccountHistory(context.Context, int64, int64) (api.AccountHistory, error)
 
-	ListTransfers(context.Context, int64, string) ([]api.Transfer, error)
-	CreateTransfer(context.Context, api.CreateTransferRequest) (api.AddedTransfer, error)
-	DeleteTransfer(context.Context, api.DeleteTransferRequest) (api.DeletedTransfer, error)
+	ListTransfers(context.Context, int64, *int64) ([]api.Transfer, error)
+	CreateTransfer(context.Context, int64, api.CreateTransferRequest) (api.AddedTransfer, error)
+	DeleteTransfer(context.Context, int64, int64) (api.DeletedTransfer, error)
 
 	ListPaySources(context.Context, int64) ([]api.PaySource, error)
-	CreatePaySource(context.Context, api.CreatePaySourceRequest) (api.PaySource, error)
-	UpdatePaySource(context.Context, api.UpdatePaySourceRequest) (api.PaySource, error)
-	EndPaySource(context.Context, api.EndPaySourceRequest) (api.PaySource, error)
+	CreatePaySource(context.Context, int64, api.CreatePaySourceRequest) (api.PaySource, error)
+	UpdatePaySource(context.Context, int64, int64, api.UpdatePaySourceRequest) (api.PaySource, error)
+	EndPaySource(context.Context, int64, int64, api.EndPaySourceRequest) (api.PaySource, error)
 
-	GetPayroll(context.Context, int64, string) (api.Payroll, error)
-	UpdatePayroll(context.Context, api.UpdatePayrollRequest) (api.Payroll, error)
+	GetPayroll(context.Context, int64, int64) (api.Payroll, error)
+	UpdatePayroll(context.Context, int64, int64, api.UpdatePayrollRequest) (api.Payroll, error)
 	ListPays(context.Context, api.ListPaysQuery) ([]api.Pay, error)
-	LoadPaySchedule(context.Context, api.LoadPayScheduleRequest) (api.LoadedPaySchedule, error)
-	ReceivePay(context.Context, api.ReceivePayRequest) (api.Pay, error)
-	UndoReceivePay(context.Context, api.PayRequest) (api.Pay, error)
-	WaitForPay(context.Context, api.PayRequest) (api.Pay, error)
+	LoadPaySchedule(context.Context, int64, int64, api.LoadPayScheduleRequest) (api.LoadedPaySchedule, error)
+	ReceivePay(context.Context, int64, int64, string, api.ReceivePayRequest) (api.Pay, error)
+	UndoReceivePay(context.Context, int64, int64, string) (api.Pay, error)
+	WaitForPay(context.Context, int64, int64, string) (api.Pay, error)
 
 	ListPlannedCosts(context.Context, int64) ([]api.PlannedCost, error)
-	CreatePlannedCost(context.Context, api.CreatePlannedCostRequest) (api.PlannedCost, error)
-	UpdatePlannedCost(context.Context, api.UpdatePlannedCostRequest) (api.PlannedCost, error)
-	EndPlannedCost(context.Context, api.EndPlannedCostRequest) (api.PlannedCost, error)
-	ListUpcomingCosts(context.Context, int64, string) ([]api.Occurrence, error)
-	SkipOccurrence(context.Context, api.OccurrenceRequest) (api.Occurrence, error)
-	ChangeOccurrence(context.Context, api.ChangeOccurrenceRequest) (api.Occurrence, error)
-	LinkTransaction(context.Context, api.LinkTransactionRequest) (api.Occurrence, error)
-	UnlinkTransaction(context.Context, api.UnlinkTransactionRequest) (api.Occurrence, error)
-	UndoOccurrence(context.Context, api.OccurrenceRequest) (api.Occurrence, error)
+	CreatePlannedCost(context.Context, int64, api.CreatePlannedCostRequest) (api.PlannedCost, error)
+	UpdatePlannedCost(context.Context, int64, int64, api.UpdatePlannedCostRequest) (api.PlannedCost, error)
+	EndPlannedCost(context.Context, int64, int64, api.EndPlannedCostRequest) (api.PlannedCost, error)
+	ListUpcomingCosts(context.Context, api.ListUpcomingCostsQuery) ([]api.Occurrence, error)
+	SkipOccurrence(context.Context, int64, int64, string) (api.Occurrence, error)
+	ChangeOccurrence(context.Context, int64, int64, string, api.ChangeOccurrenceRequest) (api.Occurrence, error)
+	LinkTransaction(context.Context, int64, int64, string, api.LinkTransactionRequest) (api.Occurrence, error)
+	UnlinkTransaction(context.Context, int64, int64, string, api.UnlinkTransactionRequest) (api.Occurrence, error)
+	UndoOccurrence(context.Context, int64, int64, string) (api.Occurrence, error)
 
 	ListRecurring(context.Context, int64, []int64) (api.RecurringPayments, error)
 	SuggestRecurring(context.Context, int64) ([]api.SuggestedPayment, error)
@@ -127,8 +127,8 @@ func (c *CashSettingsSetCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	settings, err := ctx.cash.UpdateCashSettings(ctx.Context, api.UpdateCashSettingsRequest{
-		UserID: userID, CushionAmount: c.CushionAmount, UpcomingCostsDays: c.UpcomingCostsDays, TransactionsStaleAfterDays: c.TransactionsStaleAfterDays,
+	settings, err := ctx.cash.UpdateCashSettings(ctx.Context, userID, api.UpdateCashSettingsRequest{
+		CushionAmount: c.CushionAmount, UpcomingCostsDays: c.UpcomingCostsDays, TransactionsStaleAfterDays: c.TransactionsStaleAfterDays,
 		BankCheckEveryDays: c.BankCheckEveryDays, AutoSaveMinIntervalMonths: c.AutoSaveMinIntervalMonths, AutoSaveMinAmount: c.AutoSaveMinAmount,
 	})
 	return render(ctx, settings, err)
@@ -144,6 +144,6 @@ func (c *CashReviewedCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	checkpoint, err := ctx.cash.SetCheckpoint(ctx.Context, api.SetCheckpointRequest{UserID: userID, CompleteThrough: c.Through})
+	checkpoint, err := ctx.cash.SetCheckpoint(ctx.Context, userID, api.SetCheckpointRequest{CompleteThrough: c.Through})
 	return render(ctx, checkpoint, err)
 }

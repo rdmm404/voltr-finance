@@ -79,15 +79,15 @@ func (c *PaySourceAddCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	source, err := ctx.cash.CreatePaySource(ctx.Context, api.CreatePaySourceRequest{
-		UserID: userID, Name: c.Name, Frequency: c.Frequency, AnchorOn: c.Anchor, SecondDay: c.SecondDay, Salary: c.Salary, FixedNet: c.Net,
+	source, err := ctx.cash.CreatePaySource(ctx.Context, userID, api.CreatePaySourceRequest{
+		Name: c.Name, Frequency: c.Frequency, AnchorOn: c.Anchor, SecondDay: c.SecondDay, Salary: c.Salary, FixedNet: c.Net,
 	})
 	return render(ctx, source, err)
 }
 
 type PaySourceEditCmd struct {
 	userFlag
-	Source    string  `arg:"" help:"Current name."`
+	Source    string  `arg:"" help:"Current name or ID."`
 	Name      *string `help:"New name."`
 	Frequency *string `help:"weekly, biweekly, semimonthly or monthly."`
 	Anchor    *string `placeholder:"YYYY-MM-DD" help:"One real payday."`
@@ -100,15 +100,19 @@ func (c *PaySourceEditCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	source, err := ctx.cash.UpdatePaySource(ctx.Context, api.UpdatePaySourceRequest{
-		UserID: userID, Source: c.Source, Name: c.Name, Frequency: c.Frequency, AnchorOn: c.Anchor, SecondDay: c.SecondDay, FixedNet: c.Net,
+	sourceID, err := ctx.resolvePaySourceID(userID, c.Source, false)
+	if err != nil {
+		return err
+	}
+	source, err := ctx.cash.UpdatePaySource(ctx.Context, userID, sourceID, api.UpdatePaySourceRequest{
+		Name: c.Name, Frequency: c.Frequency, AnchorOn: c.Anchor, SecondDay: c.SecondDay, FixedNet: c.Net,
 	})
 	return render(ctx, source, err)
 }
 
 type PaySourceEndCmd struct {
 	userFlag
-	Source string `arg:"" help:"Source name."`
+	Source string `arg:"" help:"Source name or ID."`
 	Last   string `required:"" placeholder:"YYYY-MM-DD" help:"The last payday."`
 }
 
@@ -117,7 +121,11 @@ func (c *PaySourceEndCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	source, err := ctx.cash.EndPaySource(ctx.Context, api.EndPaySourceRequest{UserID: userID, Source: c.Source, LastPayOn: c.Last})
+	sourceID, err := ctx.resolvePaySourceID(userID, c.Source, false)
+	if err != nil {
+		return err
+	}
+	source, err := ctx.cash.EndPaySource(ctx.Context, userID, sourceID, api.EndPaySourceRequest{LastPayOn: c.Last})
 	return render(ctx, source, err)
 }
 
@@ -125,7 +133,7 @@ func (c *PaySourceEndCmd) Run(ctx *runContext) error {
 
 type PayListCmd struct {
 	userFlag
-	Source string `help:"Only this pay source."`
+	Source string `help:"Only this pay source (name or ID)."`
 	From   string `placeholder:"YYYY-MM-DD" help:"Default: the start of this month."`
 	To     string `placeholder:"YYYY-MM-DD" help:"Default: 60 days ahead."`
 }
@@ -135,13 +143,21 @@ func (c *PayListCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	pays, err := ctx.cash.ListPays(ctx.Context, api.ListPaysQuery{UserID: userID, Source: c.Source, From: c.From, To: c.To})
+	var sourceID *int64
+	if c.Source != "" {
+		id, err := ctx.resolvePaySourceID(userID, c.Source, false)
+		if err != nil {
+			return err
+		}
+		sourceID = &id
+	}
+	pays, err := ctx.cash.ListPays(ctx.Context, api.ListPaysQuery{UserID: userID, PaySourceID: sourceID, From: c.From, To: c.To})
 	return render(ctx, pays, err)
 }
 
 type PayLoadCmd struct {
 	userFlag
-	Source string  `help:"Pay source name; needed only when there is more than one."`
+	Source string  `help:"Pay source name or ID; needed only when there is more than one."`
 	Input  *string `help:"JSON or CSV file (date, optional amount). Default: stdin."`
 }
 
@@ -163,7 +179,11 @@ func (c *PayLoadCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return NewCLIError("cannot read the schedule: " + err.Error() + `. Give lines like 2026-01-15,1234.56 (amount optional) or JSON {"pays":[{"date":"2026-01-15","amount":"1234.56"}]}`)
 	}
-	loaded, err := ctx.cash.LoadPaySchedule(ctx.Context, api.LoadPayScheduleRequest{UserID: userID, Source: c.Source, Pays: pays})
+	sourceID, err := ctx.resolvePaySourceID(userID, c.Source, true)
+	if err != nil {
+		return err
+	}
+	loaded, err := ctx.cash.LoadPaySchedule(ctx.Context, userID, sourceID, api.LoadPayScheduleRequest{Pays: pays})
 	return render(ctx, loaded, err)
 }
 
@@ -242,8 +262,12 @@ func (c *PayReceiveCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	pay, err := ctx.cash.ReceivePay(ctx.Context, api.ReceivePayRequest{
-		UserID: userID, Source: c.Source, PayOn: c.PayOn, Amount: c.Amount, Gross: c.Gross, On: c.On, At: at,
+	sourceID, err := ctx.resolvePaySourceID(userID, c.Source, true)
+	if err != nil {
+		return err
+	}
+	pay, err := ctx.cash.ReceivePay(ctx.Context, userID, sourceID, c.PayOn, api.ReceivePayRequest{
+		Amount: c.Amount, Gross: c.Gross, On: c.On, At: at,
 	})
 	return render(ctx, pay, err)
 }
@@ -251,7 +275,7 @@ func (c *PayReceiveCmd) Run(ctx *runContext) error {
 type PayUndoCmd struct {
 	userFlag
 	PayOn  string `arg:"" name:"date" help:"The payday (YYYY-MM-DD)."`
-	Source string `help:"Pay source name; needed only when there is more than one."`
+	Source string `help:"Pay source name or ID; needed only when there is more than one."`
 }
 
 func (c *PayUndoCmd) Run(ctx *runContext) error {
@@ -259,14 +283,18 @@ func (c *PayUndoCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	pay, err := ctx.cash.UndoReceivePay(ctx.Context, api.PayRequest{UserID: userID, Source: c.Source, PayOn: c.PayOn})
+	sourceID, err := ctx.resolvePaySourceID(userID, c.Source, true)
+	if err != nil {
+		return err
+	}
+	pay, err := ctx.cash.UndoReceivePay(ctx.Context, userID, sourceID, c.PayOn)
 	return render(ctx, pay, err)
 }
 
 type PayWaitingCmd struct {
 	userFlag
 	PayOn  string `arg:"" name:"date" help:"The payday that is due (YYYY-MM-DD)."`
-	Source string `help:"Pay source name; needed only when there is more than one."`
+	Source string `help:"Pay source name or ID; needed only when there is more than one."`
 }
 
 func (c *PayWaitingCmd) Run(ctx *runContext) error {
@@ -274,6 +302,10 @@ func (c *PayWaitingCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	pay, err := ctx.cash.WaitForPay(ctx.Context, api.PayRequest{UserID: userID, Source: c.Source, PayOn: c.PayOn})
+	sourceID, err := ctx.resolvePaySourceID(userID, c.Source, true)
+	if err != nil {
+		return err
+	}
+	pay, err := ctx.cash.WaitForPay(ctx.Context, userID, sourceID, c.PayOn)
 	return render(ctx, pay, err)
 }
