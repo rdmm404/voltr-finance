@@ -8,7 +8,7 @@ import (
 )
 
 type sourceFlag struct {
-	Source string `help:"Pay source name; needed only when there is more than one."`
+	Source string `help:"Pay source name or ID; needed only when there is more than one."`
 }
 
 func editPayroll(ctx *runContext, user userFlag, source sourceFlag, input api.UpdatePayrollRequest) error {
@@ -16,8 +16,11 @@ func editPayroll(ctx *runContext, user userFlag, source sourceFlag, input api.Up
 	if err != nil {
 		return err
 	}
-	input.UserID, input.Source = userID, source.Source
-	payroll, err := ctx.cash.UpdatePayroll(ctx.Context, input)
+	sourceID, err := ctx.resolvePaySourceID(userID, source.Source, true)
+	if err != nil {
+		return err
+	}
+	payroll, err := ctx.cash.UpdatePayroll(ctx.Context, userID, sourceID, input)
 	return render(ctx, payroll, err)
 }
 
@@ -70,7 +73,11 @@ func (c *PayrollShowCmd) Run(ctx *runContext) error {
 	if err != nil {
 		return err
 	}
-	payroll, err := ctx.cash.GetPayroll(ctx.Context, userID, c.Source)
+	sourceID, err := ctx.resolvePaySourceID(userID, c.Source, true)
+	if err != nil {
+		return err
+	}
+	payroll, err := ctx.cash.GetPayroll(ctx.Context, userID, sourceID)
 	return render(ctx, payroll, err)
 }
 

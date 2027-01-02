@@ -13,7 +13,7 @@ import (
 func (h *Handler) payroll(source appcash.IncomeSource) api.Payroll {
 	p := source.Payroll
 	out := api.Payroll{
-		Source: source.Name, Salaries: []api.SalaryRate{}, Match: []api.MatchTier{}, Deductions: []api.PayDeduction{},
+		PaySourceID: source.ID, Source: source.Name, Salaries: []api.SalaryRate{}, Match: []api.MatchTier{}, Deductions: []api.PayDeduction{},
 		RetirementPercent: p.RetirementPercent, TaxAtSource: p.TaxAtSource, WithholdingScale: p.WithholdingScale, Note: p.Note,
 	}
 	if out.WithholdingScale == 0 {
@@ -46,20 +46,32 @@ func (h *Handler) getPayroll(w http.ResponseWriter, request *http.Request) {
 	if !ok {
 		return
 	}
-	source, err := h.resolveSource(request.Context(), userID, request.URL.Query().Get("source"))
+	id, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	source, err := h.sourceByID(request.Context(), userID, id)
 	h.reply(w, request, http.StatusOK, h.payroll(source), err)
 }
 
 func (h *Handler) updatePayroll(w http.ResponseWriter, request *http.Request) {
-	var body api.UpdatePayrollRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	source, err := h.editPayroll(request.Context(), body)
+	id, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	var body api.UpdatePayrollRequest
+	if !h.support.Decode(w, request, &body) {
+		return
+	}
+	source, err := h.editPayroll(request.Context(), userID, id, body)
 	h.reply(w, request, http.StatusOK, h.payroll(source), err)
 }
 
-func (h *Handler) editPayroll(ctx context.Context, body api.UpdatePayrollRequest) (appcash.IncomeSource, error) {
+func (h *Handler) editPayroll(ctx context.Context, userID, id int64, body api.UpdatePayrollRequest) (appcash.IncomeSource, error) {
 	var none appcash.IncomeSource
 	edit := appcash.PayrollPatch{
 		RetirementPercent: body.RetirementPercent, TaxAtSource: body.TaxAtSource, WithholdingScale: body.WithholdingScale,
@@ -110,12 +122,8 @@ func (h *Handler) editPayroll(ctx context.Context, body api.UpdatePayrollRequest
 		}
 		edit.Match = &tiers
 	}
-	source, err := h.resolveSource(ctx, body.UserID, body.Source)
-	if err != nil {
-		return source, err
+	if err := h.service.EditPayroll(ctx, userID, appcash.Ref{ID: id}, edit); err != nil {
+		return none, err
 	}
-	if err := h.service.EditPayroll(ctx, body.UserID, appcash.Ref{ID: source.ID}, edit); err != nil {
-		return source, err
-	}
-	return h.sourceByID(ctx, body.UserID, source.ID)
+	return h.sourceByID(ctx, userID, id)
 }

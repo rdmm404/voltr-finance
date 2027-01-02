@@ -2,8 +2,11 @@
 package cash
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -90,31 +93,31 @@ func (h *Handler) Register(router *httpapi.Router) {
 	router.HandleFunc(http.MethodPost, api.CashCheckpointsPath, h.setCheckpoint)
 	router.HandleFunc(http.MethodGet, api.CashAccountsPath, h.listAccounts)
 	router.HandleFunc(http.MethodPost, api.CashAccountsPath, h.addAccount)
-	router.HandleFunc(http.MethodPatch, api.CashAccountsPath, h.updateAccount)
+	router.HandleFunc(http.MethodPatch, api.CashAccountPath, h.updateAccount)
 	router.HandleFunc(http.MethodPost, api.CashAccountClosePath, h.closeAccount)
-	router.HandleFunc(http.MethodPost, api.CashAccountCheckPath, h.checkAccounts)
 	router.HandleFunc(http.MethodPost, api.CashAccountAcceptPath, h.acceptDifference)
 	router.HandleFunc(http.MethodGet, api.CashAccountHistoryPath, h.accountHistory)
+	router.HandleFunc(http.MethodPost, api.CashAccountChecksPath, h.checkAccounts)
 	router.HandleFunc(http.MethodGet, api.CashTransfersPath, h.listTransfers)
 	router.HandleFunc(http.MethodPost, api.CashTransfersPath, h.addTransfer)
-	router.HandleFunc(http.MethodPost, api.CashTransferDeletePath, h.deleteTransfer)
+	router.HandleFunc(http.MethodDelete, api.CashTransferPath, h.deleteTransfer)
 	router.HandleFunc(http.MethodGet, api.CashRecurringPath, h.recurring)
 	router.HandleFunc(http.MethodGet, api.CashSuggestionsPath, h.suggestions)
 	router.HandleFunc(http.MethodGet, api.CashPaySourcesPath, h.listPaySources)
 	router.HandleFunc(http.MethodPost, api.CashPaySourcesPath, h.addPaySource)
-	router.HandleFunc(http.MethodPatch, api.CashPaySourcesPath, h.updatePaySource)
+	router.HandleFunc(http.MethodPatch, api.CashPaySourcePath, h.updatePaySource)
 	router.HandleFunc(http.MethodPost, api.CashPaySourceEndPath, h.endPaySource)
-	router.HandleFunc(http.MethodGet, api.CashPayrollPath, h.getPayroll)
-	router.HandleFunc(http.MethodPatch, api.CashPayrollPath, h.updatePayroll)
+	router.HandleFunc(http.MethodGet, api.CashPaySourcePayrollPath, h.getPayroll)
+	router.HandleFunc(http.MethodPatch, api.CashPaySourcePayrollPath, h.updatePayroll)
+	router.HandleFunc(http.MethodPost, api.CashPaySourceSchedulePath, h.loadSchedule)
 	router.HandleFunc(http.MethodGet, api.CashPositionPath, h.position)
 	router.HandleFunc(http.MethodGet, api.CashPaysPath, h.listPays)
-	router.HandleFunc(http.MethodPost, api.CashPaySchedulePath, h.loadSchedule)
 	router.HandleFunc(http.MethodPost, api.CashPayReceivePath, h.receivePay)
 	router.HandleFunc(http.MethodPost, api.CashPayUndoPath, h.undoPay)
 	router.HandleFunc(http.MethodPost, api.CashPayWaitingPath, h.waitForPay)
 	router.HandleFunc(http.MethodGet, api.CashCostsPath, h.listCosts)
 	router.HandleFunc(http.MethodPost, api.CashCostsPath, h.addCost)
-	router.HandleFunc(http.MethodPatch, api.CashCostsPath, h.updateCost)
+	router.HandleFunc(http.MethodPatch, api.CashCostPath, h.updateCost)
 	router.HandleFunc(http.MethodPost, api.CashCostEndPath, h.endCost)
 	router.HandleFunc(http.MethodGet, api.CashCostUpcomingPath, h.upcoming)
 	router.HandleFunc(http.MethodPost, api.CashCostSkipPath, h.skipCost)
@@ -133,13 +136,6 @@ func (h *Handler) reply(w http.ResponseWriter, request *http.Request, status int
 	httpapi.WriteJSON(w, status, value)
 }
 
-func requireUser(userID int64) error {
-	if userID < 1 {
-		return apperrors.Validation("userId is required")
-	}
-	return nil
-}
-
 func (h *Handler) queryUser(w http.ResponseWriter, request *http.Request) (int64, bool) {
 	userID, err := httpapi.QueryInt64(request, "userId")
 	if err != nil {
@@ -153,16 +149,44 @@ func (h *Handler) queryUser(w http.ResponseWriter, request *http.Request) (int64
 	return *userID, true
 }
 
-// body decodes a write and checks who it is for.
-func (h *Handler) body(w http.ResponseWriter, request *http.Request, value any, userID *int64) bool {
-	if !h.support.Decode(w, request, value) {
-		return false
+func (h *Handler) pathID(w http.ResponseWriter, request *http.Request) (int64, bool) {
+	id, err := httpapi.ParsePathID(request, "id")
+	if err != nil {
+		httpapi.WriteValidationError(w, err.Error())
+		return 0, false
 	}
-	if err := requireUser(*userID); err != nil {
+	return id, true
+}
+
+func (h *Handler) pathDate(w http.ResponseWriter, request *http.Request) (appcash.Date, bool) {
+	day, err := requiredDate("date", request.PathValue("date"))
+	if err != nil {
 		h.support.Fail(w, request, err)
+		return "", false
+	}
+	return day, true
+}
+
+// optionalBody decodes a JSON body when one is present, leaving value untouched on an empty body.
+func (h *Handler) optionalBody(w http.ResponseWriter, request *http.Request, value any) bool {
+	if request.Body == nil {
+		return true
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(w, request.Body, 1<<20))
+	if err != nil {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			httpapi.WriteValidationError(w, "request body exceeds 1048576 bytes")
+			return false
+		}
+		httpapi.WriteValidationError(w, "invalid JSON body: "+err.Error())
 		return false
 	}
-	return true
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return true
+	}
+	request.Body = io.NopCloser(bytes.NewReader(raw))
+	return h.support.Decode(w, request, value)
 }
 
 func (h *Handler) today() appcash.Date { return appcash.DateOf(h.now()) }
@@ -200,16 +224,20 @@ func (h *Handler) getSettings(w http.ResponseWriter, request *http.Request) {
 }
 
 func (h *Handler) updateSettings(w http.ResponseWriter, request *http.Request) {
-	var body api.UpdateCashSettingsRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	item, err := h.saveSettings(request.Context(), body)
+	var body api.UpdateCashSettingsRequest
+	if !h.support.Decode(w, request, &body) {
+		return
+	}
+	item, err := h.saveSettings(request.Context(), userID, body)
 	h.reply(w, request, http.StatusOK, settings(item), err)
 }
 
-func (h *Handler) saveSettings(ctx context.Context, body api.UpdateCashSettingsRequest) (appcash.Settings, error) {
-	if body == (api.UpdateCashSettingsRequest{UserID: body.UserID}) {
+func (h *Handler) saveSettings(ctx context.Context, userID int64, body api.UpdateCashSettingsRequest) (appcash.Settings, error) {
+	if body == (api.UpdateCashSettingsRequest{}) {
 		return appcash.Settings{}, apperrors.Validation("give at least one of cushionAmount, upcomingCostsDays, transactionsStaleAfterDays, bankCheckEveryDays, autoSaveMinIntervalMonths or autoSaveMinAmount")
 	}
 	var cushion int64
@@ -226,7 +254,7 @@ func (h *Handler) saveSettings(ctx context.Context, body api.UpdateCashSettingsR
 			return appcash.Settings{}, err
 		}
 	}
-	return h.service.ChangeSettings(ctx, body.UserID, func(item *appcash.Settings) {
+	return h.service.ChangeSettings(ctx, userID, func(item *appcash.Settings) {
 		if body.CushionAmount != nil {
 			item.CushionCents = cushion
 		}
@@ -249,13 +277,17 @@ func (h *Handler) saveSettings(ctx context.Context, body api.UpdateCashSettingsR
 }
 
 func (h *Handler) setCheckpoint(w http.ResponseWriter, request *http.Request) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
 	var body api.SetCheckpointRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	if !h.support.Decode(w, request, &body) {
 		return
 	}
 	through, err := requiredDate("completeThrough", body.CompleteThrough)
 	if err == nil {
-		err = h.service.SetCheckpoint(request.Context(), body.UserID, through)
+		err = h.service.SetCheckpoint(request.Context(), userID, through)
 	}
 	h.reply(w, request, http.StatusCreated, api.Checkpoint{CompleteThrough: string(through)}, err)
 }

@@ -9,6 +9,7 @@ import (
 	"rdmm404/voltr-finance/internal/api"
 	appcash "rdmm404/voltr-finance/internal/app/cash"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
+	"rdmm404/voltr-finance/internal/httpapi"
 )
 
 type payKey struct {
@@ -53,7 +54,7 @@ func pay(source appcash.IncomeSource, item appcash.Payday, state appcash.PayStat
 		gross = &item.Worked.Gross
 	}
 	result := api.Pay{
-		Source: source.Name, PayOn: string(item.PayOn), State: string(state), ExpectedAmount: money(item.NetCents), GrossAmount: optionalMoney(gross),
+		PaySourceID: source.ID, Source: source.Name, PayOn: string(item.PayOn), State: string(state), ExpectedAmount: money(item.NetCents), GrossAmount: optionalMoney(gross),
 		FromSchedule: item.Origin == appcash.OriginSchedule,
 		ReceivedOn:   string(item.ReceivedOn()), ReceivedAmount: optionalMoney(item.ReceivedCents), WaitingAsOf: item.WaitingAsOf,
 	}
@@ -68,13 +69,18 @@ func (h *Handler) listPays(w http.ResponseWriter, request *http.Request) {
 	if !ok {
 		return
 	}
+	paySourceID, err := httpapi.QueryInt64(request, "paySourceId")
+	if err != nil {
+		httpapi.WriteValidationError(w, err.Error())
+		return
+	}
 	query := request.URL.Query()
-	result, err := h.pays(request.Context(), userID, query.Get("source"), query.Get("from"), query.Get("to"))
+	result, err := h.pays(request.Context(), userID, paySourceID, query.Get("from"), query.Get("to"))
 	h.reply(w, request, http.StatusOK, result, err)
 }
 
 // pays lists paydays, by default from the start of this month to 60 days ahead.
-func (h *Handler) pays(ctx context.Context, userID int64, name, fromValue, toValue string) ([]api.Pay, error) {
+func (h *Handler) pays(ctx context.Context, userID int64, paySourceID *int64, fromValue, toValue string) ([]api.Pay, error) {
 	from, err := date("from", fromValue)
 	if err != nil {
 		return nil, err
@@ -90,8 +96,8 @@ func (h *Handler) pays(ctx context.Context, userID int64, name, fromValue, toVal
 		to = max(h.today(), from).AddDays(60)
 	}
 	var sources []appcash.IncomeSource
-	if strings.TrimSpace(name) != "" {
-		source, err := h.resolveSource(ctx, userID, name)
+	if paySourceID != nil {
+		source, err := h.sourceByID(ctx, userID, *paySourceID)
 		if err != nil {
 			return nil, err
 		}
@@ -129,15 +135,23 @@ func (h *Handler) pays(ctx context.Context, userID int64, name, fromValue, toVal
 }
 
 func (h *Handler) loadSchedule(w http.ResponseWriter, request *http.Request) {
-	var body api.LoadPayScheduleRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	result, err := h.load(request.Context(), body)
+	sourceID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	var body api.LoadPayScheduleRequest
+	if !h.support.Decode(w, request, &body) {
+		return
+	}
+	result, err := h.load(request.Context(), userID, sourceID, body)
 	h.reply(w, request, http.StatusOK, result, err)
 }
 
-func (h *Handler) load(ctx context.Context, body api.LoadPayScheduleRequest) (api.LoadedPaySchedule, error) {
+func (h *Handler) load(ctx context.Context, userID, sourceID int64, body api.LoadPayScheduleRequest) (api.LoadedPaySchedule, error) {
 	var result api.LoadedPaySchedule
 	if len(body.Pays) == 0 {
 		return result, apperrors.Validation("the schedule is empty")
@@ -162,21 +176,17 @@ func (h *Handler) load(ctx context.Context, body api.LoadPayScheduleRequest) (ap
 		}
 		result.Last = max(result.Last, entry.Date)
 	}
-	source, err := h.resolveSource(ctx, body.UserID, body.Source)
+	source, err := h.sourceByID(ctx, userID, sourceID)
 	if err != nil {
 		return result, err
 	}
-	result.Source, result.Count = source.Name, len(items)
-	return result, h.service.LoadSchedule(ctx, body.UserID, appcash.Ref{ID: source.ID}, items)
+	result.PaySourceID, result.Source, result.Count = source.ID, source.Name, len(items)
+	return result, h.service.LoadSchedule(ctx, userID, appcash.Ref{ID: source.ID}, items)
 }
 
 // markPay applies a write to one payday and returns it as it now stands.
-func (h *Handler) markPay(ctx context.Context, userID int64, name, payOn string, write func(appcash.Ref, appcash.Date) error) (api.Pay, error) {
-	on, err := requiredDate("payOn", payOn)
-	if err != nil {
-		return api.Pay{}, err
-	}
-	source, err := h.resolveSource(ctx, userID, name)
+func (h *Handler) markPay(ctx context.Context, userID, sourceID int64, on appcash.Date, write func(appcash.Ref, appcash.Date) error) (api.Pay, error) {
+	source, err := h.sourceByID(ctx, userID, sourceID)
 	if err != nil {
 		return api.Pay{}, err
 	}
@@ -200,8 +210,20 @@ func (h *Handler) markPay(ctx context.Context, userID int64, name, payOn string,
 }
 
 func (h *Handler) receivePay(w http.ResponseWriter, request *http.Request) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
+	sourceID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	payOn, ok := h.pathDate(w, request)
+	if !ok {
+		return
+	}
 	var body api.ReceivePayRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	if !h.support.Decode(w, request, &body) {
 		return
 	}
 	ctx := request.Context()
@@ -216,33 +238,49 @@ func (h *Handler) receivePay(w http.ResponseWriter, request *http.Request) {
 		err = whenErr
 	}
 	if err == nil {
-		result, err = h.markPay(ctx, body.UserID, body.Source, body.PayOn, func(ref appcash.Ref, payOn appcash.Date) error {
-			return h.service.ReceivePay(ctx, body.UserID, ref, payOn, amount, gross, at)
+		result, err = h.markPay(ctx, userID, sourceID, payOn, func(ref appcash.Ref, payOn appcash.Date) error {
+			return h.service.ReceivePay(ctx, userID, ref, payOn, amount, gross, at)
 		})
 	}
 	h.reply(w, request, http.StatusOK, result, err)
 }
 
 func (h *Handler) undoPay(w http.ResponseWriter, request *http.Request) {
-	var body api.PayRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
+	sourceID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	payOn, ok := h.pathDate(w, request)
+	if !ok {
 		return
 	}
 	ctx := request.Context()
-	result, err := h.markPay(ctx, body.UserID, body.Source, body.PayOn, func(ref appcash.Ref, payOn appcash.Date) error {
-		return h.service.UndoReceivePay(ctx, body.UserID, ref, payOn)
+	result, err := h.markPay(ctx, userID, sourceID, payOn, func(ref appcash.Ref, payOn appcash.Date) error {
+		return h.service.UndoReceivePay(ctx, userID, ref, payOn)
 	})
 	h.reply(w, request, http.StatusOK, result, err)
 }
 
 func (h *Handler) waitForPay(w http.ResponseWriter, request *http.Request) {
-	var body api.PayRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
+	sourceID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	payOn, ok := h.pathDate(w, request)
+	if !ok {
 		return
 	}
 	ctx := request.Context()
-	result, err := h.markPay(ctx, body.UserID, body.Source, body.PayOn, func(ref appcash.Ref, payOn appcash.Date) error {
-		return h.service.WaitForPay(ctx, body.UserID, ref, payOn)
+	result, err := h.markPay(ctx, userID, sourceID, payOn, func(ref appcash.Ref, payOn appcash.Date) error {
+		return h.service.WaitForPay(ctx, userID, ref, payOn)
 	})
 	h.reply(w, request, http.StatusOK, result, err)
 }

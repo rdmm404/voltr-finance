@@ -410,7 +410,8 @@ day. Cash days (`YYYY-MM-DD`) and month edges are America/Toronto.
 ## Cash commands
 
 Money is written like `1234.56`, without `$` or commas. Accounts, pay sources,
-payments and costs are selected by name, ignoring case. Output is JSON.
+payments and costs can be selected by friendly name (ignoring case, including
+`Parent/Pocket` for pockets) or by numeric ID. Output is JSON.
 
 The user is `--user-id`, else `VOLTR_USER_ID`, else `defaults.userId`. Households
 are `--household-id` (repeatable), else `VOLTR_HOUSEHOLD_ID` (comma-separated),
@@ -693,6 +694,7 @@ $VOLTR costs edit "Festival pass" --amount 420.00 --from-account chequing
 $VOLTR costs end "Festival pass" --last 2026-08-31
 $VOLTR costs list
 $VOLTR costs upcoming --to 2026-09-30
+$VOLTR costs upcoming --cost "Festival pass" --to 2026-09-30
 $VOLTR costs link "Festival pass" 2026-09-01 --transaction-id 101
 $VOLTR costs change "Festival pass" 2026-09-01 --to 2026-09-05   # or --reset
 $VOLTR costs add Trip --amount 3000.00 --due 2026-11-20 --pocket Buffer/Trip

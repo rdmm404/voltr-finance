@@ -11,6 +11,7 @@ import (
 	appcash "rdmm404/voltr-finance/internal/app/cash"
 	apperrors "rdmm404/voltr-finance/internal/app/errors"
 	"rdmm404/voltr-finance/internal/app/patch"
+	"rdmm404/voltr-finance/internal/httpapi"
 )
 
 // ListOccurrences reaches at most this far.
@@ -58,12 +59,19 @@ func (l labels) pocket(id *int64) string {
 	return l.accounts[*id]
 }
 
+func (l labels) pocketID(id *int64) *int64 {
+	if id == nil || l.closed[*id] {
+		return nil
+	}
+	return id
+}
+
 func (l labels) cost(item appcash.PlannedCost, today appcash.Date) api.PlannedCost {
 	result := api.PlannedCost{
 		ID: item.ID, Name: item.Name, Kind: string(item.Kind), Amount: money(item.PriceOn(max(today, item.FirstDueOn))),
 		Rough: item.Varies, FirstDueOn: string(item.FirstDueOn), EndsOn: string(item.EndsOn), HouseholdID: item.HouseholdID,
-		StatementPattern: item.Statement, Pocket: l.pocket(item.PocketID), SaveUp: item.SaveUp, SaveFrom: month(item.SaveFrom),
-		FromAccount: l.account(item.PaidFromAccountID), BudgetMonthOffset: item.BudgetMonthOffset,
+		StatementPattern: item.Statement, Pocket: l.pocket(item.PocketID), PocketID: l.pocketID(item.PocketID), SaveUp: item.SaveUp, SaveFrom: month(item.SaveFrom),
+		FromAccount: l.account(item.PaidFromAccountID), FromAccountID: item.PaidFromAccountID, BudgetMonthOffset: item.BudgetMonthOffset,
 		Notes: item.Notes,
 	}
 	if item.CategoryID != nil {
@@ -88,37 +96,23 @@ func (h *Handler) costReply(ctx context.Context, userID int64, item appcash.Plan
 
 func (l labels) occurrence(item appcash.CostItem, today appcash.Date) api.Occurrence {
 	return api.Occurrence{
-		Cost: item.Name, Kind: string(item.Kind), DueOn: string(item.DueOn), Date: string(item.Date), Amount: money(item.AmountCents), Status: string(item.Status),
+		CostID: item.PlannedCostID, Cost: item.Name, Kind: string(item.Kind), DueOn: string(item.DueOn), Date: string(item.Date), Amount: money(item.AmountCents), Status: string(item.Status),
 		Overdue: item.Status == appcash.Expected && item.Date < today,
 		Paid:    money(item.PaidCents), PaidOn: string(item.PaidOn), FromAccount: l.account(item.PaidFromAccountID),
 		TransactionIDs: item.TransactionIDs, MoreComing: item.MoreComing,
 	}
 }
 
-// resolveCost finds a cost by name; one that has not ended wins.
-func (h *Handler) resolveCost(ctx context.Context, userID int64, name string) (appcash.PlannedCost, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return appcash.PlannedCost{}, apperrors.Validation("cost is required")
-	}
+func (h *Handler) costByID(ctx context.Context, userID, id int64) (appcash.PlannedCost, error) {
 	items, err := h.service.ListPlannedCosts(ctx, userID)
 	if err != nil {
 		return appcash.PlannedCost{}, err
 	}
-	var found *appcash.PlannedCost
-	known := []string{}
-	for i, item := range items {
-		if item.EndsOn == "" || item.EndsOn >= h.today() {
-			known = append(known, item.Name)
-		}
-		if strings.EqualFold(item.Name, name) && (found == nil || item.EndsOn == "") {
-			found = &items[i]
-		}
+	i := slices.IndexFunc(items, func(item appcash.PlannedCost) bool { return item.ID == id })
+	if i < 0 {
+		return appcash.PlannedCost{}, apperrors.NotFound(appcash.CodeNotFound, "planned cost was not found", nil)
 	}
-	if found == nil {
-		return appcash.PlannedCost{}, notFoundAmong("planned cost", name, known)
-	}
-	return *found, nil
+	return items[i], nil
 }
 
 // findOccurrence returns one due date, or says which dates would work.
@@ -153,12 +147,8 @@ func (h *Handler) findOccurrence(ctx context.Context, userID int64, cost appcash
 }
 
 // markCost applies a write to one due date and returns it as it now stands.
-func (h *Handler) markCost(ctx context.Context, userID int64, name, dueValue string, write func(appcash.Ref, appcash.Date) error) (api.Occurrence, error) {
-	dueOn, err := requiredDate("dueOn", dueValue)
-	if err != nil {
-		return api.Occurrence{}, err
-	}
-	cost, err := h.resolveCost(ctx, userID, name)
+func (h *Handler) markCost(ctx context.Context, userID, costID int64, dueOn appcash.Date, write func(appcash.Ref, appcash.Date) error) (api.Occurrence, error) {
+	cost, err := h.costByID(ctx, userID, costID)
 	if err != nil {
 		return api.Occurrence{}, err
 	}
@@ -196,11 +186,15 @@ func (h *Handler) listCosts(w http.ResponseWriter, request *http.Request) {
 }
 
 func (h *Handler) addCost(w http.ResponseWriter, request *http.Request) {
-	var body api.CreatePlannedCostRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	result, err := h.createCost(request.Context(), body)
+	var body api.CreatePlannedCostRequest
+	if !h.support.Decode(w, request, &body) {
+		return
+	}
+	result, err := h.createCost(request.Context(), userID, body)
 	h.reply(w, request, http.StatusCreated, result, err)
 }
 
@@ -223,7 +217,7 @@ func every(value *api.Every) *appcash.Every {
 	return &appcash.Every{Count: value.Count, Unit: appcash.Unit(value.Unit)}
 }
 
-func (h *Handler) createCost(ctx context.Context, body api.CreatePlannedCostRequest) (api.PlannedCost, error) {
+func (h *Handler) createCost(ctx context.Context, userID int64, body api.CreatePlannedCostRequest) (api.PlannedCost, error) {
 	input := appcash.PlannedCostInput{
 		Name: body.Name, Kind: appcash.CostKind(body.Kind), Varies: body.Rough, Every: every(body.Every),
 		CategoryCode: body.Category, HouseholdID: body.HouseholdID, Statement: body.StatementPattern, SaveUp: body.SaveUp,
@@ -242,30 +236,39 @@ func (h *Handler) createCost(ctx context.Context, body api.CreatePlannedCostRequ
 	if input.SaveFrom, err = monthStart("saveFrom", body.SaveFrom); err != nil {
 		return api.PlannedCost{}, err
 	}
-	if body.FromAccount != "" {
-		input.PaidFrom = &appcash.Ref{Name: body.FromAccount}
+	if body.FromAccountID != nil {
+		if *body.FromAccountID < 1 {
+			return api.PlannedCost{}, apperrors.Validation("fromAccountId must be a positive integer")
+		}
+		input.PaidFrom = &appcash.Ref{ID: *body.FromAccountID}
 	}
-	if body.Pocket != "" {
-		input.Pocket = &appcash.Ref{Name: body.Pocket}
+	if body.PocketID != nil {
+		if *body.PocketID < 1 {
+			return api.PlannedCost{}, apperrors.Validation("pocketId must be a positive integer")
+		}
+		input.Pocket = &appcash.Ref{ID: *body.PocketID}
 	}
-	created, err := h.service.AddPlannedCost(ctx, body.UserID, input)
+	created, err := h.service.AddPlannedCost(ctx, userID, input)
 	if err != nil {
-		return api.PlannedCost{}, h.unknownAccount(ctx, body.UserID, err, given(body.FromAccount, body.Pocket)...)
+		return api.PlannedCost{}, err
 	}
-	return h.costReply(ctx, body.UserID, created)
-}
-
-// given drops the names that were left out.
-func given(names ...string) []string {
-	return slices.DeleteFunc(names, func(name string) bool { return name == "" })
+	return h.costReply(ctx, userID, created)
 }
 
 func (h *Handler) updateCost(w http.ResponseWriter, request *http.Request) {
-	var body api.UpdatePlannedCostRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	result, err := h.editCost(request.Context(), body)
+	costID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	var body api.UpdatePlannedCostRequest
+	if !h.support.Decode(w, request, &body) {
+		return
+	}
+	result, err := h.editCost(request.Context(), userID, costID, body)
 	h.reply(w, request, http.StatusOK, result, err)
 }
 
@@ -377,17 +380,23 @@ func (h *Handler) costPatch(ctx context.Context, body api.UpdatePlannedCostReque
 		edit.HouseholdID, edit.BudgetMonthOffset = patch.Clear[int64](), patch.Clear[int]()
 	}
 	var account *appcash.Ref
-	if body.FromAccount != nil {
-		account = &appcash.Ref{Name: *body.FromAccount}
+	if body.FromAccountID != nil {
+		if *body.FromAccountID < 1 {
+			return edit, apperrors.Validation("fromAccountId must be a positive integer")
+		}
+		account = &appcash.Ref{ID: *body.FromAccountID}
 	}
-	if edit.PaidFrom, err = field(account, body.ClearFromAccount, "fromAccount"); err != nil {
+	if edit.PaidFrom, err = field(account, body.ClearFromAccount, "fromAccountId"); err != nil {
 		return edit, err
 	}
 	var pocket *appcash.Ref
-	if body.Pocket != nil {
-		pocket = &appcash.Ref{Name: *body.Pocket}
+	if body.PocketID != nil {
+		if *body.PocketID < 1 {
+			return edit, apperrors.Validation("pocketId must be a positive integer")
+		}
+		pocket = &appcash.Ref{ID: *body.PocketID}
 	}
-	if edit.Pocket, err = field(pocket, body.ClearPocket, "pocket"); err != nil {
+	if edit.Pocket, err = field(pocket, body.ClearPocket, "pocketId"); err != nil {
 		return edit, err
 	}
 	if body.Notes != nil {
@@ -396,50 +405,43 @@ func (h *Handler) costPatch(ctx context.Context, body api.UpdatePlannedCostReque
 	return edit, nil
 }
 
-func (h *Handler) editCost(ctx context.Context, body api.UpdatePlannedCostRequest) (api.PlannedCost, error) {
-	unchanged := api.UpdatePlannedCostRequest{UserID: body.UserID, Cost: body.Cost}
-	if body == unchanged {
+func (h *Handler) editCost(ctx context.Context, userID, costID int64, body api.UpdatePlannedCostRequest) (api.PlannedCost, error) {
+	if body == (api.UpdatePlannedCostRequest{}) {
 		return api.PlannedCost{}, apperrors.Validation("give at least one thing to change")
 	}
 	edit, err := h.costPatch(ctx, body)
 	if err != nil {
 		return api.PlannedCost{}, err
 	}
-	cost, err := h.resolveCost(ctx, body.UserID, body.Cost)
+	item, err := h.service.EditPlannedCost(ctx, userID, appcash.Ref{ID: costID}, edit)
 	if err != nil {
 		return api.PlannedCost{}, err
 	}
-	item, err := h.service.EditPlannedCost(ctx, body.UserID, appcash.Ref{ID: cost.ID}, edit)
-	if err != nil {
-		var names []string
-		for _, name := range []*string{body.FromAccount, body.Pocket} {
-			if name != nil {
-				names = append(names, *name)
-			}
-		}
-		return api.PlannedCost{}, h.unknownAccount(ctx, body.UserID, err, names...)
-	}
-	return h.costReply(ctx, body.UserID, item)
+	return h.costReply(ctx, userID, item)
 }
 
 func (h *Handler) endCost(w http.ResponseWriter, request *http.Request) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
+	costID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
 	var body api.EndPlannedCostRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	if !h.support.Decode(w, request, &body) {
 		return
 	}
 	ctx := request.Context()
 	var result api.PlannedCost
-	var cost appcash.PlannedCost
 	var item appcash.PlannedCost
 	last, err := requiredDate("lastOn", body.LastOn)
 	if err == nil {
-		cost, err = h.resolveCost(ctx, body.UserID, body.Cost)
+		item, err = h.service.EndPlannedCost(ctx, userID, appcash.Ref{ID: costID}, last)
 	}
 	if err == nil {
-		item, err = h.service.EndPlannedCost(ctx, body.UserID, appcash.Ref{ID: cost.ID}, last)
-	}
-	if err == nil {
-		result, err = h.costReply(ctx, body.UserID, item)
+		result, err = h.costReply(ctx, userID, item)
 	}
 	h.reply(w, request, http.StatusOK, result, err)
 }
@@ -449,13 +451,18 @@ func (h *Handler) upcoming(w http.ResponseWriter, request *http.Request) {
 	if !ok {
 		return
 	}
-	result, err := h.unpaid(request.Context(), userID, request.URL.Query().Get("to"))
+	costID, err := httpapi.QueryInt64(request, "costId")
+	if err != nil {
+		httpapi.WriteValidationError(w, err.Error())
+		return
+	}
+	result, err := h.unpaid(request.Context(), userID, costID, request.URL.Query().Get("to"))
 	h.reply(w, request, http.StatusOK, result, err)
 }
 
 // unpaid lists what is still owed up to a day, overdue included, 60 days ahead
 // by default.
-func (h *Handler) unpaid(ctx context.Context, userID int64, toValue string) ([]api.Occurrence, error) {
+func (h *Handler) unpaid(ctx context.Context, userID int64, costID *int64, toValue string) ([]api.Occurrence, error) {
 	to, err := date("to", toValue)
 	if err != nil {
 		return nil, err
@@ -463,7 +470,11 @@ func (h *Handler) unpaid(ctx context.Context, userID int64, toValue string) ([]a
 	if to == "" {
 		to = h.today().AddDays(60)
 	}
-	items, err := h.service.Dues(ctx, userID, nil, to)
+	var ref *appcash.Ref
+	if costID != nil {
+		ref = &appcash.Ref{ID: *costID}
+	}
+	items, err := h.service.Dues(ctx, userID, ref, to)
 	if err != nil {
 		return nil, err
 	}
@@ -482,32 +493,60 @@ func (h *Handler) unpaid(ctx context.Context, userID int64, toValue string) ([]a
 }
 
 func (h *Handler) skipCost(w http.ResponseWriter, request *http.Request) {
-	var body api.OccurrenceRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
+	costID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	dueOn, ok := h.pathDate(w, request)
+	if !ok {
 		return
 	}
 	ctx := request.Context()
-	result, err := h.markCost(ctx, body.UserID, body.Cost, body.DueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
-		return h.service.SkipOccurrence(ctx, body.UserID, ref, dueOn)
+	result, err := h.markCost(ctx, userID, costID, dueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
+		return h.service.SkipOccurrence(ctx, userID, ref, dueOn)
 	})
 	h.reply(w, request, http.StatusOK, result, err)
 }
 
 func (h *Handler) undoCost(w http.ResponseWriter, request *http.Request) {
-	var body api.OccurrenceRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
+	costID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	dueOn, ok := h.pathDate(w, request)
+	if !ok {
 		return
 	}
 	ctx := request.Context()
-	result, err := h.markCost(ctx, body.UserID, body.Cost, body.DueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
-		return h.service.UndoOccurrence(ctx, body.UserID, ref, dueOn)
+	result, err := h.markCost(ctx, userID, costID, dueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
+		return h.service.UndoOccurrence(ctx, userID, ref, dueOn)
 	})
 	h.reply(w, request, http.StatusOK, result, err)
 }
 
 func (h *Handler) changeCost(w http.ResponseWriter, request *http.Request) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
+	costID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	dueOn, ok := h.pathDate(w, request)
+	if !ok {
+		return
+	}
 	var body api.ChangeOccurrenceRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	if !h.support.Decode(w, request, &body) {
 		return
 	}
 	ctx := request.Context()
@@ -524,36 +563,60 @@ func (h *Handler) changeCost(w http.ResponseWriter, request *http.Request) {
 		amount = &cents
 	}
 	if err == nil {
-		result, err = h.markCost(ctx, body.UserID, body.Cost, body.DueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
+		result, err = h.markCost(ctx, userID, costID, dueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
 			if body.Reset {
-				return h.service.ResetOccurrence(ctx, body.UserID, ref, dueOn)
+				return h.service.ResetOccurrence(ctx, userID, ref, dueOn)
 			}
-			return h.service.ChangeOccurrence(ctx, body.UserID, ref, dueOn, movedTo, amount)
+			return h.service.ChangeOccurrence(ctx, userID, ref, dueOn, movedTo, amount)
 		})
 	}
 	h.reply(w, request, http.StatusOK, result, err)
 }
 
 func (h *Handler) linkCost(w http.ResponseWriter, request *http.Request) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
+	costID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	dueOn, ok := h.pathDate(w, request)
+	if !ok {
+		return
+	}
 	var body api.LinkTransactionRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	if !h.support.Decode(w, request, &body) {
 		return
 	}
 	ctx := request.Context()
-	result, err := h.markCost(ctx, body.UserID, body.Cost, body.DueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
-		return h.service.LinkTransactions(ctx, body.UserID, ref, dueOn, appcash.Link{TransactionIDs: body.TransactionIDs, Close: body.Close, More: body.More})
+	result, err := h.markCost(ctx, userID, costID, dueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
+		return h.service.LinkTransactions(ctx, userID, ref, dueOn, appcash.Link{TransactionIDs: body.TransactionIDs, Close: body.Close, More: body.More})
 	})
 	h.reply(w, request, http.StatusOK, result, err)
 }
 
 func (h *Handler) unlinkCost(w http.ResponseWriter, request *http.Request) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
+		return
+	}
+	costID, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	dueOn, ok := h.pathDate(w, request)
+	if !ok {
+		return
+	}
 	var body api.UnlinkTransactionRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	if !h.support.Decode(w, request, &body) {
 		return
 	}
 	ctx := request.Context()
-	result, err := h.markCost(ctx, body.UserID, body.Cost, body.DueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
-		return h.service.UnlinkTransactions(ctx, body.UserID, ref, dueOn, body.TransactionIDs)
+	result, err := h.markCost(ctx, userID, costID, dueOn, func(ref appcash.Ref, dueOn appcash.Date) error {
+		return h.service.UnlinkTransactions(ctx, userID, ref, dueOn, body.TransactionIDs)
 	})
 	h.reply(w, request, http.StatusOK, result, err)
 }

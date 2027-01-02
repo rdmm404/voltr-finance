@@ -16,7 +16,10 @@ import (
 )
 
 func account(item appcash.Account) api.Account {
-	return api.Account{ID: item.ID, Name: item.Name, Kind: string(item.Kind), PaymentDay: item.PaymentDay, ClosedOn: string(item.ClosedOn), PocketOf: item.Parent}
+	return api.Account{
+		ID: item.ID, Name: item.Name, Kind: string(item.Kind), PaymentDay: item.PaymentDay,
+		ClosedOn: string(item.ClosedOn), PocketOf: item.Parent, PocketOfAccountID: item.ParentID,
+	}
 }
 
 func reading(item appcash.Reading) api.AccountReading {
@@ -47,36 +50,6 @@ func accountStatus(item appcash.AccountState, today appcash.Date) api.AccountSta
 		result.DaysSinceCheck = appcash.DaysBetween(appcash.DateOf(item.LastCheck.AsOf), today)
 	}
 	return result
-}
-
-func findAccount(items []appcash.Account, name string) bool {
-	name = strings.TrimSpace(name)
-	return slices.ContainsFunc(items, func(item appcash.Account) bool {
-		return strings.EqualFold(item.Name, name) || strings.EqualFold(item.FullName(), name)
-	})
-}
-
-// unknownAccount replaces "account was not found" with the names that would work.
-func (h *Handler) unknownAccount(ctx context.Context, userID int64, err error, names ...string) error {
-	if apperrors.CodeOf(err) != appcash.CodeNotFound {
-		return err
-	}
-	items, listErr := h.accounts(ctx, userID)
-	if listErr != nil {
-		return err
-	}
-	called, known := appcash.Names(items), make([]string, 0, len(items))
-	for _, item := range items {
-		if item.ClosedOn == "" {
-			known = append(known, called[item.ID])
-		}
-	}
-	for _, name := range names {
-		if !findAccount(items, name) {
-			return notFoundAmong("account", name, known)
-		}
-	}
-	return err
 }
 
 func notFoundAmong(what, name string, known []string) error {
@@ -127,18 +100,25 @@ func (h *Handler) listing(ctx context.Context, userID int64) ([]api.AccountStatu
 }
 
 func (h *Handler) addAccount(w http.ResponseWriter, request *http.Request) {
-	var body api.CreateAccountRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	result, err := h.createAccount(request.Context(), body)
+	var body api.CreateAccountRequest
+	if !h.support.Decode(w, request, &body) {
+		return
+	}
+	result, err := h.createAccount(request.Context(), userID, body)
 	h.reply(w, request, http.StatusCreated, result, err)
 }
 
-func (h *Handler) createAccount(ctx context.Context, body api.CreateAccountRequest) (api.AccountStatus, error) {
+func (h *Handler) createAccount(ctx context.Context, userID int64, body api.CreateAccountRequest) (api.AccountStatus, error) {
 	input := appcash.AccountInput{Name: body.Name, Kind: appcash.AccountKind(body.Kind), PaymentDay: body.PaymentDay}
-	if body.PocketOf != "" {
-		input.PocketOf = &appcash.Ref{Name: body.PocketOf}
+	if body.PocketOfAccountID != nil {
+		if *body.PocketOfAccountID < 1 {
+			return api.AccountStatus{}, apperrors.Validation("pocketOfAccountId must be a positive integer")
+		}
+		input.PocketOf = &appcash.Ref{ID: *body.PocketOfAccountID}
 	}
 	switch {
 	case body.Balance != nil:
@@ -150,14 +130,11 @@ func (h *Handler) createAccount(ctx context.Context, body api.CreateAccountReque
 	case body.AsOf != nil:
 		return api.AccountStatus{}, apperrors.Validation("asOf says when the balance was read; give the balance too")
 	}
-	created, err := h.service.AddAccount(ctx, body.UserID, input)
+	created, err := h.service.AddAccount(ctx, userID, input)
 	if err != nil {
-		if body.PocketOf != "" {
-			err = h.unknownAccount(ctx, body.UserID, err, body.PocketOf)
-		}
 		return api.AccountStatus{}, err
 	}
-	states, err := h.service.Accounts(ctx, body.UserID)
+	states, err := h.service.Accounts(ctx, userID)
 	if err != nil {
 		return api.AccountStatus{}, err
 	}
@@ -169,11 +146,18 @@ func (h *Handler) createAccount(ctx context.Context, body api.CreateAccountReque
 }
 
 func (h *Handler) updateAccount(w http.ResponseWriter, request *http.Request) {
-	var body api.UpdateAccountRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	ctx := request.Context()
+	id, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	var body api.UpdateAccountRequest
+	if !h.support.Decode(w, request, &body) {
+		return
+	}
 	if body.Name == nil && body.PaymentDay == nil {
 		h.support.Fail(w, request, apperrors.Validation("give a name, a paymentDay or both"))
 		return
@@ -185,25 +169,27 @@ func (h *Handler) updateAccount(w http.ResponseWriter, request *http.Request) {
 	if body.PaymentDay != nil {
 		edit.PaymentDay = patch.Set(*body.PaymentDay)
 	}
-	item, err := h.service.EditAccount(ctx, body.UserID, appcash.Ref{Name: body.Account}, edit)
-	if err != nil {
-		err = h.unknownAccount(ctx, body.UserID, err, body.Account)
-	}
+	item, err := h.service.EditAccount(request.Context(), userID, appcash.Ref{ID: id}, edit)
 	h.reply(w, request, http.StatusOK, account(item), err)
 }
 
 func (h *Handler) closeAccount(w http.ResponseWriter, request *http.Request) {
-	var body api.CloseAccountRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	ctx := request.Context()
+	id, ok := h.pathID(w, request)
+	if !ok {
+		return
+	}
+	var body api.CloseAccountRequest
+	if !h.optionalBody(w, request, &body) {
+		return
+	}
 	var item appcash.Account
 	on, err := date("closedOn", body.ClosedOn)
 	if err == nil {
-		if item, err = h.service.CloseAccount(ctx, body.UserID, appcash.Ref{Name: body.Account}, on); err != nil {
-			err = h.unknownAccount(ctx, body.UserID, err, body.Account)
-		}
+		item, err = h.service.CloseAccount(request.Context(), userID, appcash.Ref{ID: id}, on)
 	}
 	h.reply(w, request, http.StatusOK, account(item), err)
 }
@@ -224,28 +210,33 @@ func (h *Handler) asOf(at *time.Time) appcash.When {
 }
 
 func (h *Handler) checkAccounts(w http.ResponseWriter, request *http.Request) {
-	var body api.CheckAccountsRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	result, err := h.check(request.Context(), body)
+	var body api.CheckAccountsRequest
+	if !h.support.Decode(w, request, &body) {
+		return
+	}
+	result, err := h.check(request.Context(), userID, body)
 	h.reply(w, request, http.StatusCreated, result, err)
 }
 
-func (h *Handler) check(ctx context.Context, body api.CheckAccountsRequest) ([]api.CheckedAccount, error) {
+func (h *Handler) check(ctx context.Context, userID int64, body api.CheckAccountsRequest) ([]api.CheckedAccount, error) {
 	inputs := make([]appcash.ReadingInput, 0, len(body.Balances))
-	names := make([]string, 0, len(body.Balances))
 	for _, entry := range body.Balances {
-		cents, err := parseMoney("amount for "+entry.Account, entry.Amount)
+		if entry.AccountID < 1 {
+			return nil, apperrors.Validation("accountId must be a positive integer")
+		}
+		cents, err := parseMoney(fmt.Sprintf("amount for account %d", entry.AccountID), entry.Amount)
 		if err != nil {
 			return nil, err
 		}
-		inputs = append(inputs, appcash.ReadingInput{Account: appcash.Ref{Name: entry.Account}, AmountCents: cents})
-		names = append(names, entry.Account)
+		inputs = append(inputs, appcash.ReadingInput{Account: appcash.Ref{ID: entry.AccountID}, AmountCents: cents})
 	}
-	items, err := h.service.CheckAccounts(ctx, body.UserID, inputs, h.asOf(body.AsOf), "manual")
+	items, err := h.service.CheckAccounts(ctx, userID, inputs, h.asOf(body.AsOf), "manual")
 	if err != nil {
-		return nil, h.unknownAccount(ctx, body.UserID, err, names...)
+		return nil, err
 	}
 	result := make([]api.CheckedAccount, 0, len(items))
 	for _, item := range items {
@@ -255,15 +246,19 @@ func (h *Handler) check(ctx context.Context, body api.CheckAccountsRequest) ([]a
 }
 
 func (h *Handler) acceptDifference(w http.ResponseWriter, request *http.Request) {
-	var body api.AcceptDifferenceRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	ctx := request.Context()
-	item, err := h.service.AcceptDifference(ctx, body.UserID, appcash.Ref{Name: body.Account}, body.Reason, body.Undo)
-	if err != nil {
-		err = h.unknownAccount(ctx, body.UserID, err, body.Account)
+	id, ok := h.pathID(w, request)
+	if !ok {
+		return
 	}
+	var body api.AcceptDifferenceRequest
+	if !h.optionalBody(w, request, &body) {
+		return
+	}
+	item, err := h.service.AcceptDifference(request.Context(), userID, appcash.Ref{ID: id}, body.Reason, body.Undo)
 	h.reply(w, request, http.StatusOK, accountStatus(item, h.today()), err)
 }
 
@@ -272,18 +267,16 @@ func (h *Handler) accountHistory(w http.ResponseWriter, request *http.Request) {
 	if !ok {
 		return
 	}
-	ctx := request.Context()
-	name := request.URL.Query().Get("account")
-	if name == "" {
-		httpapi.WriteValidationError(w, "account is required")
+	id, ok := h.pathID(w, request)
+	if !ok {
 		return
 	}
-	account, items, err := h.service.ListReadings(ctx, userID, appcash.Ref{Name: name})
+	account, items, err := h.service.ListReadings(request.Context(), userID, appcash.Ref{ID: id})
 	if err != nil {
-		h.support.Fail(w, request, h.unknownAccount(ctx, userID, err, name))
+		h.support.Fail(w, request, err)
 		return
 	}
-	result := api.AccountHistory{Account: account.FullName(), Readings: make([]api.AccountReading, 0, len(items))}
+	result := api.AccountHistory{AccountID: account.ID, Account: account.FullName(), Readings: make([]api.AccountReading, 0, len(items))}
 	for _, item := range items {
 		result.Readings = append(result.Readings, reading(item))
 	}
@@ -294,7 +287,8 @@ func (h *Handler) accountHistory(w http.ResponseWriter, request *http.Request) {
 
 func transfer(item appcash.Transfer, accounts map[int64]string) api.Transfer {
 	return api.Transfer{
-		ID: item.ID, From: accounts[item.FromAccountID], To: accounts[item.ToAccountID], Amount: money(item.AmountCents),
+		ID: item.ID, FromAccountID: item.FromAccountID, ToAccountID: item.ToAccountID,
+		From: accounts[item.FromAccountID], To: accounts[item.ToAccountID], Amount: money(item.AmountCents),
 		On: string(appcash.DateOf(item.At)), At: appcash.Exact(item.At), Notes: item.Notes,
 	}
 }
@@ -309,17 +303,18 @@ func (h *Handler) listTransfers(w http.ResponseWriter, request *http.Request) {
 	if !ok {
 		return
 	}
+	accountID, err := httpapi.QueryInt64(request, "accountId")
+	if err != nil {
+		httpapi.WriteValidationError(w, err.Error())
+		return
+	}
 	ctx := request.Context()
 	var ref *appcash.Ref
-	name := request.URL.Query().Get("account")
-	if name != "" {
-		ref = &appcash.Ref{Name: name}
+	if accountID != nil {
+		ref = &appcash.Ref{ID: *accountID}
 	}
 	items, err := h.service.ListTransfers(ctx, userID, ref)
 	if err != nil {
-		if ref != nil {
-			err = h.unknownAccount(ctx, userID, err, name)
-		}
 		h.support.Fail(w, request, err)
 		return
 	}
@@ -332,11 +327,15 @@ func (h *Handler) listTransfers(w http.ResponseWriter, request *http.Request) {
 }
 
 func (h *Handler) addTransfer(w http.ResponseWriter, request *http.Request) {
-	var body api.CreateTransferRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	result, err := h.createTransfer(request.Context(), body)
+	var body api.CreateTransferRequest
+	if !h.support.Decode(w, request, &body) {
+		return
+	}
+	result, err := h.createTransfer(request.Context(), userID, body)
 	status := http.StatusCreated
 	if body.Preview {
 		status = http.StatusOK
@@ -344,8 +343,14 @@ func (h *Handler) addTransfer(w http.ResponseWriter, request *http.Request) {
 	h.reply(w, request, status, result, err)
 }
 
-func (h *Handler) createTransfer(ctx context.Context, body api.CreateTransferRequest) (api.AddedTransfer, error) {
-	if err := h.requireMember(ctx, body.UserID, body.HouseholdIDs); err != nil {
+func (h *Handler) createTransfer(ctx context.Context, userID int64, body api.CreateTransferRequest) (api.AddedTransfer, error) {
+	if body.FromAccountID < 1 {
+		return api.AddedTransfer{}, apperrors.Validation("fromAccountId must be a positive integer")
+	}
+	if body.ToAccountID < 1 {
+		return api.AddedTransfer{}, apperrors.Validation("toAccountId must be a positive integer")
+	}
+	if err := h.requireMember(ctx, userID, body.HouseholdIDs); err != nil {
 		return api.AddedTransfer{}, err
 	}
 	cents, err := parseMoney("amount", body.Amount)
@@ -356,17 +361,17 @@ func (h *Handler) createTransfer(ctx context.Context, body api.CreateTransferReq
 	if err != nil {
 		return api.AddedTransfer{}, err
 	}
-	item, err := h.service.AddTransfer(ctx, body.UserID, appcash.TransferInput{
-		From: appcash.Ref{Name: body.From}, To: appcash.Ref{Name: body.To}, AmountCents: cents, When: at, Notes: body.Notes,
+	item, err := h.service.AddTransfer(ctx, userID, appcash.TransferInput{
+		From: appcash.Ref{ID: body.FromAccountID}, To: appcash.Ref{ID: body.ToAccountID}, AmountCents: cents, When: at, Notes: body.Notes,
 		HouseholdIDs: body.HouseholdIDs, Preview: body.Preview,
 	})
 	if err != nil {
-		return api.AddedTransfer{}, h.unknownAccount(ctx, body.UserID, err, body.From, body.To)
+		return api.AddedTransfer{}, err
 	}
-	names, err := h.accountNames(ctx, body.UserID)
+	names, err := h.accountNames(ctx, userID)
 	result := api.AddedTransfer{Transfer: transfer(item.Transfer, names), Logged: item.Saved}
 	if e := item.Effect; e != nil {
-		result.Pocket = &api.PocketEffect{Name: names[e.PocketID], NextMonth: month(e.Next), Before: pocketSide(e.Before), After: pocketSide(e.After)}
+		result.Pocket = &api.PocketEffect{PocketID: e.PocketID, Name: names[e.PocketID], NextMonth: month(e.Next), Before: pocketSide(e.Before), After: pocketSide(e.After)}
 	}
 	return result, err
 }
@@ -379,14 +384,14 @@ func pocketSide(s appcash.PocketSide) api.PocketSide {
 }
 
 func (h *Handler) deleteTransfer(w http.ResponseWriter, request *http.Request) {
-	var body api.DeleteTransferRequest
-	if !h.body(w, request, &body, &body.UserID) {
+	userID, ok := h.queryUser(w, request)
+	if !ok {
 		return
 	}
-	if body.ID < 1 {
-		h.support.Fail(w, request, apperrors.Validation("id is required"))
+	id, ok := h.pathID(w, request)
+	if !ok {
 		return
 	}
-	err := h.service.DeleteTransfer(request.Context(), body.UserID, body.ID)
-	h.reply(w, request, http.StatusOK, api.DeletedTransfer{ID: body.ID}, err)
+	err := h.service.DeleteTransfer(request.Context(), userID, id)
+	h.reply(w, request, http.StatusOK, api.DeletedTransfer{ID: id}, err)
 }
