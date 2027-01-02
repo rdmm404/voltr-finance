@@ -9,13 +9,25 @@ import (
 )
 
 func BearerAPIKey(apiKey string, next http.Handler) http.Handler {
+	return BearerAPIKeys(apiKey, "", next)
+}
+
+func BearerAPIKeys(apiKey, readOnlyAPIKey string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		if !validBearer(request.Header.Values("Authorization"), apiKey) {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			WriteJSON(w, http.StatusUnauthorized, api.ErrorResponse{Error: api.Error{Code: "authentication_error", Message: "authentication required"}})
+		if validBearer(request.Header.Values("Authorization"), apiKey) {
+			next.ServeHTTP(w, request)
 			return
 		}
-		next.ServeHTTP(w, request)
+		if readOnlyAPIKey != "" && validBearer(request.Header.Values("Authorization"), readOnlyAPIKey) {
+			if request.Method != http.MethodGet && request.Method != http.MethodHead {
+				WriteJSON(w, http.StatusForbidden, api.ErrorResponse{Error: api.Error{Code: "forbidden", Message: "read-only API key cannot modify resources"}})
+				return
+			}
+			next.ServeHTTP(w, request)
+			return
+		}
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		WriteJSON(w, http.StatusUnauthorized, api.ErrorResponse{Error: api.Error{Code: "authentication_error", Message: "authentication required"}})
 	})
 }
 

@@ -157,3 +157,44 @@ func TestServerAppliesTimeoutDefaultsAndOverrides(t *testing.T) {
 		t.Fatal("NewServer accepted empty API key")
 	}
 }
+
+func TestReadOnlyAPIKeyAllowsReadsAndBlocksWrites(t *testing.T) {
+	server, err := NewServer(Config{APIKey: "rw-secret", ReadOnlyAPIKey: "ro-secret"}, func(router *Router) {
+		router.HandleFunc(http.MethodGet, "/v1/test", func(w http.ResponseWriter, _ *http.Request) {
+			WriteJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		})
+		router.HandleFunc(http.MethodPost, "/v1/test", func(w http.ResponseWriter, _ *http.Request) {
+			WriteJSON(w, http.StatusCreated, map[string]bool{"created": true})
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Read-only key succeeds on GET.
+	getReq := httptest.NewRequest(http.MethodGet, "/v1/test", nil)
+	getReq.Header.Set("Authorization", "Bearer ro-secret")
+	getRec := httptest.NewRecorder()
+	server.Handler.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("ro GET status=%d body=%s", getRec.Code, getRec.Body.String())
+	}
+
+	// Read-only key is forbidden on POST.
+	postReq := httptest.NewRequest(http.MethodPost, "/v1/test", nil)
+	postReq.Header.Set("Authorization", "Bearer ro-secret")
+	postRec := httptest.NewRecorder()
+	server.Handler.ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusForbidden {
+		t.Fatalf("ro POST status=%d body=%s", postRec.Code, postRec.Body.String())
+	}
+
+	// Primary key still succeeds on POST.
+	rwPostReq := httptest.NewRequest(http.MethodPost, "/v1/test", nil)
+	rwPostReq.Header.Set("Authorization", "Bearer rw-secret")
+	rwPostRec := httptest.NewRecorder()
+	server.Handler.ServeHTTP(rwPostRec, rwPostReq)
+	if rwPostRec.Code != http.StatusCreated {
+		t.Fatalf("rw POST status=%d body=%s", rwPostRec.Code, rwPostRec.Body.String())
+	}
+}

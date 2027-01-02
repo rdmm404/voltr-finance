@@ -49,7 +49,11 @@ func main() {
 
 func loadConfig() config {
 	return config{
-		API: httpapi.Config{Address: env("VOLTR_API_ADDRESS", ":8080"), APIKey: os.Getenv("VOLTR_API_KEY")},
+		API: httpapi.Config{
+			Address:        env("VOLTR_API_ADDRESS", ":8080"),
+			APIKey:         os.Getenv("VOLTR_API_KEY"),
+			ReadOnlyAPIKey: os.Getenv("VOLTR_READONLY_API_KEY"),
+		},
 		UI:  webui.Config{DefaultUserID: int64(envInt("VOLTR_UI_DEFAULT_USER_ID", 0)), DefaultHouseholdID: int64(envInt("VOLTR_UI_DEFAULT_HOUSEHOLD_ID", 0))},
 		Database: database.Config{
 			User: os.Getenv("DB_USER"), Password: os.Getenv("DB_PASSWORD"), Host: os.Getenv("DB_HOST"),

@@ -1,0 +1,13 @@
+# Android build outputs and local machine paths
+.gradle/
+build/
+app/build/
+local.properties
+keystore.properties
+*.iml
+.idea/
+.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks

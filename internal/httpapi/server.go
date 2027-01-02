@@ -56,6 +56,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 type Config struct {
 	Address           string
 	APIKey            string
+	ReadOnlyAPIKey    string
 	ReadHeaderTimeout time.Duration
 	ReadTimeout       time.Duration
 	WriteTimeout      time.Duration
@@ -93,7 +94,10 @@ func (c Config) Validate() error {
 type RegisterRoutes func(*Router)
 
 func NewHandler(apiKey string, register RegisterRoutes) (http.Handler, error) {
-	config := Config{APIKey: apiKey}
+	return newHandler(Config{APIKey: apiKey}, register)
+}
+
+func newHandler(config Config, register RegisterRoutes) (http.Handler, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
@@ -105,7 +109,7 @@ func NewHandler(apiKey string, register RegisterRoutes) (http.Handler, error) {
 	root.HandleFunc("GET "+api.LivePath, func(w http.ResponseWriter, _ *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	authenticated := BearerAPIKey(apiKey, apiRouter)
+	authenticated := BearerAPIKeys(config.APIKey, config.ReadOnlyAPIKey, apiRouter)
 	root.Handle(api.APIPrefix, authenticated)
 	root.Handle(api.APIPrefix+"/", authenticated)
 	return root, nil
@@ -116,7 +120,7 @@ func NewServer(config Config, register RegisterRoutes) (*http.Server, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	handler, err := NewHandler(config.APIKey, register)
+	handler, err := newHandler(config, register)
 	if err != nil {
 		return nil, err
 	}
